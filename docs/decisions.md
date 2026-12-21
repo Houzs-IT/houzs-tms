@@ -108,10 +108,13 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
 - The TMS verifies `X-Session-Pass` with the shared `SESSION_SIGNING_KEY` (Cloudflare secret). There is no ERP verify endpoint.
 - On a missing or expired pass the TMS answers 401. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+- The pass belongs to one login: the frontend sends the login token (`Authorization: Bearer`) with it, and the TMS checks the pass's `sid` against that token, as the ERP does.
+- Sign-outs and role changes reach the TMS at once: the TMS reads the ERP's revocation list in KV `SESSION_CACHE` (read-only binding) and refuses a pass issued before a revocation. If KV fails, the request goes through, as in the ERP (owner, 2026-12-21).
 
 ### D9. Companies go in the pass
 
-- The ERP adds a `companies` claim to the pass, moving the claims version from 3 to 4.
+- The ERP adds a `companies` claim to the pass, moving the claims version from 5 to 6.
+- The TMS accepts version 6 or newer, so later ERP version bumps do not lock users out (owner, 2026-12-21).
 - The TMS checks `X-Company-Id` against it locally.
 
 ### D10. Courier access follows the DO rules
@@ -119,16 +122,17 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 The TMS applies the ERP's DO check in the same order, from the pass only:
 
 1. `*` passes.
-2. Sales staff are capped at view, using the ERP's Sales test: position group, department name, position name.
-3. Staff without per-area access set up need `scm.access`.
-4. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
+2. Sales staff are refused, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking on the ERP's DO pages (owner, 2026-12-21).
+3. Staff need SCM access: `scm.access`, or any SCM page granted.
+4. Staff whose position has no SCM page matrix set up pass (HC-0305).
+5. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
 
 | Endpoint | Needs |
 | --- | --- |
 | list, pickup slots, fee estimate, read settings | view |
 | create, cancel, print AWB, mark picked up | edit |
 | AWB scan | `scm.do.load` position capability, or edit |
-| change settings | `scm.config.write` |
+| change settings | `scm.config.write`, or a position the ERP lets write SCM config |
 | fake courier tester | edit, courier FAKE, not production |
 
 All these permissions already exist in the ERP. Nothing new to grant.
