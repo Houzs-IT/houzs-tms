@@ -24,7 +24,7 @@ Words: SO = sales order. DO = delivery order. Postage DO = a DO with delivery ty
 
 ### D3. Postage DO lifecycle
 
-- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. No stock moves while it is DRAFT. The ERP has no DO-level reservation; the SO line keeps its batch claim, if it has one, until the DO ships.
+- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. No stock moves while it is DRAFT. The ERP has no DO-level reservation; the SO line keeps its batch claim, if it has one, until the DO ships. The stock rule is the same as for lorry DOs (owner, 2026-12-21).
 - Pickup (SPX 2001): the ERP deducts stock from the sending warehouse on its existing ship path, which also clears the SO line's batch claim, and moves DRAFT to IN_TRANSIT.
 - Delivered (SPX 4001): the ERP moves IN_TRANSIT to DELIVERED. The SO becomes Delivered once all its postage DOs are delivered.
 - Cancel before pickup: DRAFT to CANCELLED, no stock movement.
