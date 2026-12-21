@@ -1,0 +1,1252 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "Houzs ERP internal endpoints for the TMS",
+    "version": "0.1.0",
+    "summary": "The eight endpoints of D15, built by the ERP and called by the TMS.",
+    "description": "Reached only through the Cloudflare service binding (D12). Rules that a schema cannot hold (retries, repeat safety, who gets an alert) are in docs/erp-contract.md.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "/internal/tms",
+      "description": "ERP Worker, through the service binding"
+    }
+  ],
+  "security": [
+    {
+      "tmsServiceToken": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Delivery orders",
+      "description": "Postage DOs: read lines, create drafts, move status."
+    },
+    {
+      "name": "Sales orders",
+      "description": "Read an SO's postage DOs."
+    },
+    {
+      "name": "Warehouses",
+      "description": "Read the company's warehouses."
+    },
+    {
+      "name": "Alerts",
+      "description": "Bell alerts in the ERP."
+    }
+  ],
+  "paths": {
+    "/delivery-orders/lines": {
+      "get": {
+        "operationId": "getPostageDoLines",
+        "summary": "1. Postage DO lines",
+        "tags": [
+          "Delivery orders"
+        ],
+        "description": "Lines of up to 100 postage DOs. An id that is not a postage DO of this company is left out.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "style": "form",
+            "explode": false,
+            "description": "Comma-separated DO ids, 1 to 100.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostageDoLines"
+                },
+                "example": {
+                  "deliveryOrders": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "soNumber": "SO-2612-0107",
+                      "status": "DRAFT",
+                      "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "lines": [
+                        {
+                          "lineId": "1b2c3d4e-0000-4000-8000-000000000010",
+                          "itemCode": "ACC-PILLOW-01",
+                          "description": "Pillow",
+                          "qty": 2,
+                          "uom": "UNIT",
+                          "unitPriceSen": 5900
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/sales-orders/{soNumber}/postage-delivery-orders": {
+      "get": {
+        "operationId": "getSoPostageDos",
+        "summary": "2. An SO's postage DOs",
+        "tags": [
+          "Sales orders"
+        ],
+        "description": "For the public tracking page (D21). Postage DOs only, newest first, cancelled included. No prices.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "name": "soNumber",
+            "in": "path",
+            "required": true,
+            "description": "The SO's document number (doc_no).",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoPostageDos"
+                },
+                "example": {
+                  "soNumber": "SO-2612-0107",
+                  "customerName": "Tan Mei Ling",
+                  "deliveryOrders": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "status": "IN_TRANSIT",
+                      "dispatchedAt": "2026-12-22T03:15:00.000Z",
+                      "deliveredAt": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/warehouses": {
+      "get": {
+        "operationId": "listWarehouses",
+        "summary": "3. Warehouses",
+        "tags": [
+          "Warehouses"
+        ],
+        "description": "The company's warehouses, active and inactive, for the courier settings screen.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Warehouses"
+                },
+                "example": {
+                  "warehouses": [
+                    {
+                      "id": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "code": "PG",
+                      "name": "Penang",
+                      "isActive": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/delivery-orders/postage-drafts": {
+      "post": {
+        "operationId": "createPostageDrafts",
+        "summary": "4. Create draft postage DOs",
+        "tags": [
+          "Delivery orders"
+        ],
+        "description": "One DRAFT DO per parcel, delivery_type POSTAGE, customer and address from the SO. All parcels or none. No stock moves. A repeat with the same Idempotency-Key gets the first answer back with header Idempotent-Replay: true.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePostageDraftsRequest"
+              },
+              "example": {
+                "parcels": [
+                  {
+                    "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                    "lines": [
+                      {
+                        "soItemId": "4d5e6f70-0000-4000-8000-000000000020",
+                        "qty": 2
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePostageDraftsResult"
+                },
+                "example": {
+                  "parcels": [
+                    {
+                      "index": 0,
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "409": {
+            "$ref": "#/components/responses/CreateConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/delivery-orders/{doId}/picked-up": {
+      "post": {
+        "operationId": "markPostagePickedUp",
+        "summary": "5. Postage picked up",
+        "description": "DRAFT to IN_TRANSIT, stock deducted on the ERP's existing ship path, dispatched_at = pickedUpAt. Never refused for short stock. From IN_TRANSIT or DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
+        "tags": [
+          "Delivery orders"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "name": "doId",
+            "in": "path",
+            "required": true,
+            "description": "The DO's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PickedUpRequest"
+              },
+              "example": {
+                "pickedUpAt": "2026-12-22T03:15:00.000Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveResult"
+                },
+                "example": {
+                  "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                  "status": "IN_TRANSIT",
+                  "dispatchedAt": "2026-12-22T03:15:00.000Z",
+                  "deliveredAt": null,
+                  "soDelivered": false,
+                  "alreadyDone": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotPostageOrWrongStatus"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/delivery-orders/{doId}/delivered": {
+      "post": {
+        "operationId": "markPostageDelivered",
+        "summary": "6. Postage delivered",
+        "description": "IN_TRANSIT to DELIVERED, delivered_at = deliveredAt, then the SO check. From DRAFT: does the pickup step first. From DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
+        "tags": [
+          "Delivery orders"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "name": "doId",
+            "in": "path",
+            "required": true,
+            "description": "The DO's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveredRequest"
+              },
+              "example": {
+                "deliveredAt": "2026-12-24T06:40:00.000Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveResult"
+                },
+                "example": {
+                  "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                  "status": "DELIVERED",
+                  "dispatchedAt": "2026-12-22T03:15:00.000Z",
+                  "deliveredAt": "2026-12-24T06:40:00.000Z",
+                  "soDelivered": true,
+                  "alreadyDone": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotPostageOrWrongStatus"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/delivery-orders/{doId}/cancel": {
+      "post": {
+        "operationId": "cancelPostageDo",
+        "summary": "7. Cancel postage DO",
+        "description": "DRAFT to CANCELLED, no stock movement. From CANCELLED: alreadyDone true. From any other status: 409 wrong_status.",
+        "tags": [
+          "Delivery orders"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          },
+          {
+            "name": "doId",
+            "in": "path",
+            "required": true,
+            "description": "The DO's id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelRequest"
+              },
+              "example": {
+                "reason": "Customer changed the address"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveResult"
+                },
+                "example": {
+                  "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                  "status": "CANCELLED",
+                  "dispatchedAt": null,
+                  "deliveredAt": null,
+                  "soDelivered": false,
+                  "alreadyDone": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "409": {
+            "$ref": "#/components/responses/NotPostageOrWrongStatus"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/alerts": {
+      "post": {
+        "operationId": "raiseBellAlert",
+        "summary": "8. Bell alert",
+        "tags": [
+          "Alerts"
+        ],
+        "description": "Posted through the ERP's personal-notice bell. COURIER_PROBLEM goes to users with scm.do.problems; UNKNOWN_STATUS_CODE and CREATE_FAILED go to IT. A repeat dedupeKey sends nothing and answers alreadySent true.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertRequest"
+              },
+              "example": {
+                "kind": "COURIER_PROBLEM",
+                "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                "title": "Parcel DO-2612-0042: delivery failed",
+                "body": "SPX code 5001. Customer not at home.",
+                "dedupeKey": "COURIER_PROBLEM:6f1c2a3e-0000-4000-8000-000000000001:5001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertResult"
+                },
+                "example": {
+                  "sent": true,
+                  "alreadySent": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "tmsServiceToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "TMS_SERVICE_TOKEN, compared in constant time."
+      }
+    },
+    "parameters": {
+      "CompanyId": {
+        "name": "X-Company-Id",
+        "in": "header",
+        "required": true,
+        "description": "companies.id as a decimal string. Every read and write is limited to it.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      },
+      "ActingUser": {
+        "name": "X-Acting-User",
+        "in": "header",
+        "required": true,
+        "description": "The sub of the user's session pass, or system:webhook, or system:cron.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "A UUID made by the TMS per create request, reused on every retry of it.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "schemas": {
+      "DoStatus": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "LOADED",
+          "DISPATCHED",
+          "IN_TRANSIT",
+          "SIGNED",
+          "DELIVERED",
+          "INVOICED",
+          "CANCELLED"
+        ],
+        "description": "scm.do_status."
+      },
+      "Sen": {
+        "type": "integer",
+        "description": "Money in sen; 100 sen = RM 1."
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DoStatus"
+          },
+          "soItemId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ]
+      },
+      "PostageDoLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemCode": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qty": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "uom": {
+            "type": "string"
+          },
+          "unitPriceSen": {
+            "$ref": "#/components/schemas/Sen"
+          }
+        },
+        "required": [
+          "lineId",
+          "itemCode",
+          "description",
+          "qty",
+          "uom",
+          "unitPriceSen"
+        ]
+      },
+      "PostageDoLines": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deliveryOrders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "doNumber": {
+                  "type": "string"
+                },
+                "soNumber": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/DoStatus"
+                },
+                "warehouseId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PostageDoLine"
+                  }
+                }
+              },
+              "required": [
+                "doId",
+                "doNumber",
+                "soNumber",
+                "status",
+                "warehouseId",
+                "lines"
+              ]
+            }
+          }
+        },
+        "required": [
+          "deliveryOrders"
+        ]
+      },
+      "SoPostageDos": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "soNumber": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "deliveryOrders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "doNumber": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/DoStatus"
+                },
+                "dispatchedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "deliveredAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "doId",
+                "doNumber",
+                "status",
+                "dispatchedAt",
+                "deliveredAt"
+              ]
+            }
+          }
+        },
+        "required": [
+          "soNumber",
+          "customerName",
+          "deliveryOrders"
+        ]
+      },
+      "Warehouses": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "warehouses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "isActive": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "code",
+                "name",
+                "isActive"
+              ]
+            }
+          }
+        },
+        "required": [
+          "warehouses"
+        ]
+      },
+      "CreatePostageDraftsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parcels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "warehouseId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "lines": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "soItemId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "qty": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "soItemId",
+                      "qty"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "warehouseId",
+                "lines"
+              ]
+            }
+          }
+        },
+        "required": [
+          "parcels"
+        ]
+      },
+      "CreatePostageDraftsResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parcels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "doNumber": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "doId",
+                "doNumber"
+              ]
+            }
+          }
+        },
+        "required": [
+          "parcels"
+        ]
+      },
+      "PickedUpRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pickedUpAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "pickedUpAt"
+        ]
+      },
+      "DeliveredRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "deliveredAt"
+        ]
+      },
+      "CancelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
+      "MoveResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "doId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DoStatus"
+          },
+          "dispatchedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "deliveredAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "soDelivered": {
+            "type": "boolean"
+          },
+          "alreadyDone": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "doId",
+          "status",
+          "dispatchedAt",
+          "deliveredAt",
+          "soDelivered",
+          "alreadyDone"
+        ]
+      },
+      "AlertRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "COURIER_PROBLEM",
+              "UNKNOWN_STATUS_CODE",
+              "CREATE_FAILED"
+            ]
+          },
+          "doId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Required for COURIER_PROBLEM and UNKNOWN_STATUS_CODE; the ERP answers 400 invalid_body without it. Optional for CREATE_FAILED."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "dedupeKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "body",
+          "dedupeKey"
+        ]
+      },
+      "AlertResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sent": {
+            "type": "boolean"
+          },
+          "alreadySent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sent",
+          "alreadySent"
+        ]
+      }
+    },
+    "responses": {
+      "InvalidBody": {
+        "description": "The body or query does not match this contract. Not retried.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "invalid_body": {
+                "value": {
+                  "error": "invalid_body",
+                  "message": "parcels[0].lines is empty"
+                }
+              }
+            }
+          }
+        }
+      },
+      "BadServiceToken": {
+        "description": "Token missing or wrong. Not retried; IT is alerted.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "bad_service_token": {
+                "value": {
+                  "error": "bad_service_token",
+                  "message": "Service token missing or wrong"
+                }
+              }
+            }
+          }
+        }
+      },
+      "NotFoundInCompany": {
+        "description": "Not found in X-Company-Id. Not retried.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "not_found_in_company": {
+                "value": {
+                  "error": "not_found_in_company",
+                  "message": "No such DO in this company"
+                }
+              }
+            }
+          }
+        }
+      },
+      "NotPostageOrWrongStatus": {
+        "description": "The DO is not postage, or its status cannot make this move. Not retried.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "not_postage": {
+                "value": {
+                  "error": "not_postage",
+                  "message": "DO-2612-0042 is a lorry DO"
+                }
+              },
+              "wrong_status": {
+                "value": {
+                  "error": "wrong_status",
+                  "message": "DO-2612-0042 is CANCELLED",
+                  "status": "CANCELLED"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreateConflict": {
+        "description": "Too many units, or the Idempotency-Key is busy or reused with a different body.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "over_remaining": {
+                "value": {
+                  "error": "over_remaining",
+                  "message": "SO line has 1 unit left to deliver",
+                  "soItemId": "4d5e6f70-0000-4000-8000-000000000020"
+                }
+              },
+              "idempotency_conflict": {
+                "value": {
+                  "error": "idempotency_conflict",
+                  "message": "This key is still in progress"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "ERP fault. Retried with the same request and key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "load_failed": {
+                "value": {
+                  "error": "load_failed",
+                  "message": "Could not read the DO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "ERP busy or a stock transaction was refused. Retried with the same request and key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "stock_busy": {
+                "value": {
+                  "error": "stock_busy",
+                  "message": "Stock is being updated, try again"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

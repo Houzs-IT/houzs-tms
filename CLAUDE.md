@@ -55,6 +55,7 @@ npm test
 npm run test:rules
 npm run check:size
 npm run check:migrations
+npm run check:contract
 ```
 
 A new workflow is not done until it has run green once.

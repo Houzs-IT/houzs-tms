@@ -14,13 +14,15 @@
     "test:rules": "node --test scripts/eslint/houzs-plugin.test.mjs scripts/checks.test.mjs",
     "check:size": "node scripts/check-file-size.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
-    "types": "wrangler types"
+    "types": "wrangler types",
+    "check:contract": "redocly lint --format=stylish"
   },
   "dependencies": {
     "hono": "5.0.4"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",
+    "@redocly/cli": "2.97.0",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
