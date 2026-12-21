@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { courierAccess } from '../../src/auth/access';
+import { courierAccess, CourierNeed } from '../../src/auth/access';
 import { operationsClaims } from './passes';
 
 const viewer = (overrides: Parameters<typeof operationsClaims>[0]) =>
@@ -8,7 +8,7 @@ const viewer = (overrides: Parameters<typeof operationsClaims>[0]) =>
 describe('courierAccess', () => {
   it('lets a wildcard holder do everything, Sales or not', () => {
     const owner = operationsClaims({ permissions: ['*'], department_name: 'Sales', page_access: {} });
-    for (const need of ['view', 'edit', 'scan', 'settings'] as const) expect(courierAccess(owner, need)).toEqual({ ok: true });
+    for (const need of Object.values(CourierNeed)) expect(courierAccess(owner, need)).toEqual({ ok: true });
   });
 
   it.each([
@@ -16,38 +16,38 @@ describe('courierAccess', () => {
     ['department name contains sales', { department_name: 'Sales KL' }],
     ['position name starts with sales', { department_name: null, position_name: 'Sales Director' }],
   ])('refuses Sales staff even with edit access (%s)', (_label, overrides) => {
-    expect(courierAccess(operationsClaims(overrides), 'view')).toEqual({ ok: false, reason: 'sales_staff' });
+    expect(courierAccess(operationsClaims(overrides), CourierNeed.VIEW)).toEqual({ ok: false, reason: 'sales_staff' });
   });
 
   it('refuses a user with no SCM access at all', () => {
-    expect(courierAccess(operationsClaims({ permissions: [], page_access: {} }), 'view')).toEqual({ ok: false, reason: 'no_scm_access' });
+    expect(courierAccess(operationsClaims({ permissions: [], page_access: {} }), CourierNeed.VIEW)).toEqual({ ok: false, reason: 'no_scm_access' });
   });
 
   it('counts any granted SCM page as SCM access', () => {
-    expect(courierAccess(viewer({ permissions: [] }), 'view')).toEqual({ ok: true });
+    expect(courierAccess(viewer({ permissions: [] }), CourierNeed.VIEW)).toEqual({ ok: true });
   });
 
   it('lets a viewer read but not change', () => {
-    expect(courierAccess(viewer({}), 'view')).toEqual({ ok: true });
-    expect(courierAccess(viewer({}), 'edit')).toEqual({ ok: false, reason: 'needs_edit' });
+    expect(courierAccess(viewer({}), CourierNeed.VIEW)).toEqual({ ok: true });
+    expect(courierAccess(viewer({}), CourierNeed.EDIT)).toEqual({ ok: false, reason: 'needs_edit' });
   });
 
   it('lets view on Sales Orders stand in for view on Delivery Orders', () => {
-    expect(courierAccess(viewer({ page_access: { 'scm.sales.orders': 'view' } }), 'view')).toEqual({ ok: true });
+    expect(courierAccess(viewer({ page_access: { 'scm.sales.orders': 'view' } }), CourierNeed.VIEW)).toEqual({ ok: true });
   });
 
   it('refuses a user whose matrix sets Delivery Orders to none', () => {
-    expect(courierAccess(viewer({ page_access: { 'scm.sales.delivery': 'none', 'scm.inventory': 'view' } }), 'view')).toEqual({ ok: false, reason: 'needs_view' });
+    expect(courierAccess(viewer({ page_access: { 'scm.sales.delivery': 'none', 'scm.inventory': 'view' } }), CourierNeed.VIEW)).toEqual({ ok: false, reason: 'needs_view' });
   });
 
   it('skips the page matrix for a position whose SCM matrix is not set up (HC-0305)', () => {
-    expect(courierAccess(viewer({ scm_l2_configured: false, page_access: {} }), 'edit')).toEqual({ ok: true });
+    expect(courierAccess(viewer({ scm_l2_configured: false, page_access: {} }), CourierNeed.EDIT)).toEqual({ ok: true });
   });
 
   it('lets the scan through with the load capability and no edit access', () => {
     const loader = viewer({ position_capabilities: ['scm.do.load'] });
-    expect(courierAccess(loader, 'scan')).toEqual({ ok: true });
-    expect(courierAccess(viewer({}), 'scan')).toEqual({ ok: false, reason: 'needs_edit' });
+    expect(courierAccess(loader, CourierNeed.AWB_SCAN)).toEqual({ ok: true });
+    expect(courierAccess(viewer({}), CourierNeed.AWB_SCAN)).toEqual({ ok: false, reason: 'needs_edit' });
   });
 
   it.each([
@@ -59,6 +59,6 @@ describe('courierAccess', () => {
     ['a restricted position row even with the right name', { position_policy: { cohort: 'restricted' as const, can_write_config: true } }, false],
     ['an ordinary position', { position_name: 'Storekeeper' }, false],
   ])('settings: %s', (_label, overrides, allowed) => {
-    expect(courierAccess(operationsClaims(overrides), 'settings').ok).toBe(allowed);
+    expect(courierAccess(operationsClaims(overrides), CourierNeed.CHANGE_SETTINGS).ok).toBe(allowed);
   });
 });

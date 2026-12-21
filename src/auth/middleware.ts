@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { courierAccess, type CourierNeed } from './access';
+import { courierAccess, CourierNeed } from './access';
 import { verifyPass, type PassClaims } from './pass';
 
 export interface AuthBindings {

@@ -1,12 +1,13 @@
 import { env } from 'cloudflare:workers';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
+import { CourierNeed } from '../../src/auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../../src/auth/middleware';
 import { LOGIN_TOKEN, operationsClaims, signedPass } from './passes';
 
 const app = new Hono<{ Bindings: AuthBindings; Variables: AuthVariables }>();
-app.get('/parcels', requireCourierAccess('view'), (c) => c.json({ uid: c.get('user').uid, companyId: c.get('companyId') }));
-app.post('/settings', requireCourierAccess('settings'), (c) => c.json({ ok: true }));
+app.get('/parcels', requireCourierAccess(CourierNeed.VIEW), (c) => c.json({ uid: c.get('user').uid, companyId: c.get('companyId') }));
+app.post('/settings', requireCourierAccess(CourierNeed.CHANGE_SETTINGS), (c) => c.json({ ok: true }));
 
 const farFuture = { exp: 4_000_000_000_000, iat: Date.now() - 1_000 };
 
