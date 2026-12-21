@@ -242,7 +242,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - CI on every PR: typecheck, tests, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, every database client wrapped by `egress-tracking`, and the shared auth test file.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
-- The shared auth test file is fetched from `Houzs-Century/Houzs-ERP` with a read-only fine-grained token, `ERP_READ_TOKEN`, created by the owner.
+- The shared auth test file is fetched from `Houzs-Century/Houzs-ERP`, which is a public repo, so no token is needed.
 - Tools: Hono 5, TypeScript 6.0.3, ESLint 10, Vitest 4.1, postgres.js 3.4, Wrangler 4, Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.2.
 - Why these versions: the latest that fit. TypeScript 7 is not yet supported by `typescript-eslint`, Vitest 5 not by Cloudflare's Workers test runner, postgres.js 4 not by `egress-tracking`. If the first CI run shows a real problem, Hono 4 and ESLint 9 are the fallbacks.
 
@@ -272,4 +272,4 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 6. Endpoints in task order spx-09, 22, 10, 11, 12, 13, 14, 15, 16, 17, 18.
 7. Real SPX (spx-19 to 21) when the API key arrives.
 
-Before step 2 the owner creates the GitHub repo, and later the database logins, Hyperdrive configs, Cloudflare secrets and the read token.
+Before step 2 the owner creates the GitHub repo, and later the database logins, Hyperdrive configs, and Cloudflare secrets.
