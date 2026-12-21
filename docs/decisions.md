@@ -24,10 +24,10 @@ Words: SO = sales order. DO = delivery order. Postage DO = a DO with delivery ty
 
 ### D3. Postage DO lifecycle
 
-- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. Stock stays reserved.
-- Pickup (SPX 2001): the ERP deducts stock from the sending warehouse, releases the reservation, and moves DRAFT to IN_TRANSIT.
+- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. No stock moves while it is DRAFT. The ERP has no DO-level reservation; the SO line keeps its batch claim, if it has one, until the DO ships.
+- Pickup (SPX 2001): the ERP deducts stock from the sending warehouse on its existing ship path, which also clears the SO line's batch claim, and moves DRAFT to IN_TRANSIT.
 - Delivered (SPX 4001): the ERP moves IN_TRANSIT to DELIVERED. The SO becomes Delivered once all its postage DOs are delivered.
-- Cancel before pickup: DRAFT to CANCELLED, no stock movement, the reservation stays.
+- Cancel before pickup: DRAFT to CANCELLED, no stock movement.
 - Matches requirements section 11 and artifact steps 5.2 and 7.
 
 ### D4. Columns and tables
@@ -164,7 +164,7 @@ All these permissions already exist in the ERP. Nothing new to grant.
 
 - The TMS will become the single owner of all DOs, postage and lorry.
 - Phase 1 is courier only. Lorry DOs move later as their own requirement, with their routes and screens.
-- Stock always stays in the ERP. The TMS calls the ERP to reserve or deduct.
+- Stock always stays in the ERP. The TMS calls the ERP to deduct.
 - There is never a time with two writers for the same column.
 
 ### D15. Eight internal ERP endpoints for Phase 1
@@ -176,12 +176,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | 1 | postage DO lines | read | item code, name, quantity, unit price, SO number |
 | 2 | an SO's postage DOs | read | customer name and the SO's postage DOs, for the tracking page |
 | 3 | warehouses | read | the company's warehouses, for settings |
-| 4 | create draft postage DOs | change | one DRAFT DO per parcel, reservation kept |
-| 5 | postage picked up | change | deduct stock, release reservation, DRAFT to IN_TRANSIT, dispatch time |
+| 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement |
+| 5 | postage picked up | change | deduct stock, DRAFT to IN_TRANSIT, dispatch time |
 | 6 | postage delivered | change | IN_TRANSIT to DELIVERED, POD time, SO Delivered when all are done |
 | 7 | cancel postage DO | change | DRAFT to CANCELLED, no stock movement |
 | 8 | bell alert | change | PROBLEM, unknown code, create failure |
 
+- Request and response shapes: `docs/erp-contract.md`.
 - Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
 
 ### D16. Snapshot of what was sent to the courier
