@@ -1,0 +1,276 @@
+# Houzs TMS - decision record
+
+Decisions agreed with the owner on 2026-12-21, before the repo was built. Each one says what was decided, why, and which older document it changes. Older documents are not rewritten; they carry a pointer to the decision here.
+
+Sources read: the TMS kickoff prompt, `tms-plan/tms-roadmap.md` (draft v3), `houzs/TMS/Phase 1/Backend requirements.md` (sections 1-22), tasks spx-01 to spx-22, the artifact "SPX parcel flow - Phase 1", and the ERP code on `Houzs-Century/Houzs-ERP` main.
+
+Words: SO = sales order. DO = delivery order. Postage DO = a DO with delivery type POSTAGE. One parcel = one postage DO = one courier order = one tracking number.
+
+## Data
+
+### D1. Courier data lives on the ERP's delivery orders, in the shared database
+
+- The TMS and the ERP use the same Supabase Postgres database.
+- Courier data is stored as new columns on `scm.delivery_orders`. There is no separate shipment or parcel table: a postage DO is the parcel.
+- Why: one record per parcel, no copy to keep in step, and the ERP screens already show DOs.
+- Changes: roadmap decision 16 (TMS-owned shipment and parcel tables).
+
+### D2. One owner per column: the TMS owns `courier_*`
+
+- The TMS owns, migrates and writes only columns named `courier_*` on `scm.delivery_orders`.
+- The ERP owns every other column, including `status`, the timestamps, POD, money, items, customer, address, the existing lorry and sea-freight columns, and the new `delivery_type`.
+- CI in the TMS refuses any write or migration on `scm` outside `courier_*`. CI in the ERP refuses any write or migration on `courier_*`.
+- At pickup (2001) and delivery (4001) the TMS updates `courier_status`, then calls the ERP to move `status`.
+
+### D3. Postage DO lifecycle
+
+- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. No stock moves while it is DRAFT. The ERP has no DO-level reservation; the SO line keeps its batch claim, if it has one, until the DO ships. The stock rule is the same as for lorry DOs (owner, 2026-12-21).
+- Pickup (SPX 2001): the ERP deducts stock from the sending warehouse on its existing ship path, which also clears the SO line's batch claim, and moves DRAFT to IN_TRANSIT.
+- Delivered (SPX 4001): the ERP moves IN_TRANSIT to DELIVERED. The SO becomes Delivered once all its postage DOs are delivered.
+- Cancel before pickup: DRAFT to CANCELLED, no stock movement.
+- Matches requirements section 11 and artifact steps 5.2 and 7.
+
+### D4. Columns and tables
+
+ERP-owned, added by an ERP migration:
+
+- `scm.delivery_type` enum `LORRY`, `POSTAGE`, and column `delivery_type` on `scm.delivery_orders`, set at Convert to postage.
+
+TMS-owned columns on `scm.delivery_orders`:
+
+| Column | Holds |
+| --- | --- |
+| `courier_code` | which courier (enum) |
+| `courier_order_ref` | our order ref, max 31 characters, reused on retry |
+| `courier_tracking_no` | unique per courier |
+| `courier_status`, `courier_status_code`, `courier_status_at` | our status, the courier's raw code, when |
+| `courier_booked_at` | when the courier order was created |
+| `courier_pickup_slot_start`, `courier_pickup_slot_end` | chosen pickup slot |
+| `courier_return_warehouse_id` | where returns go |
+| `courier_weight_g`, `courier_length_mm`, `courier_width_mm`, `courier_height_mm` | parcel weight and size |
+| `courier_declared_value_sen`, `courier_fee_estimate_sen`, `courier_fee_actual_sen` | money in sen |
+| `courier_packed_at`, `courier_packed_by` | AWB scan |
+| `courier_last_error_kind`, `courier_last_error_msg` | last failure |
+| `courier_cancel_reason` | why cancelled |
+
+Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at the DO by `delivery_order_id` with no foreign key into `scm`.
+
+| Table | Holds |
+| --- | --- |
+| `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time. Unique on courier, tracking number and raw code. |
+| `tms.courier_create_attempts` | every create attempt: order ref, who, when, outcome, error, the request sent (D16), the courier's reply, when IT was told |
+| `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id and result |
+| `tms.courier_settings` | per company and warehouse: sender name, phone and address, delivery man name and phone |
+| `tms.tracking_links` | one code per SO for the public tracking page (D21) |
+
+- Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
+- Not covered here and still ERP-side in spx-01: product weight and size, last typed weight and size per item, SO address status and the customer's raw reply.
+
+### D5. Our own courier status
+
+`courier_status` is our status. Courier codes are mapped inside the courier adapter, and nothing outside it knows SPX codes.
+
+| SPX code | Our status | Effect |
+| --- | --- | --- |
+| create success, 1001 | BOOKED | |
+| our AWB scan | PACKED | WhatsApp to the delivery man |
+| 2001 | IN_TRANSIT | ERP picked-up call, tracking link to the customer |
+| 2006 | DELIVERING | |
+| 4001 | DELIVERED | ERP delivered call |
+| 3001, 5001, 5002, 5003, 6001, 6002, 6003 | PROBLEM | red, one bell alert per DO per code |
+| 7001 | CANCELLED | |
+| unknown | unchanged | stored, IT alerted once |
+
+Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
+
+### D6. Uppercase enums
+
+- Every fixed-value column is an uppercase Postgres enum in `tms`. Input is uppercased at the API edge and an unknown value gets a 400. Adding a value is an IRREVERSIBLE migration.
+- `tms.courier_code` FAKE, SPX
+- `tms.courier_status` BOOKED, PACKED, IN_TRANSIT, DELIVERING, DELIVERED, PROBLEM, CANCELLED
+- `tms.courier_error_kind` DATA, SYSTEM
+- `tms.courier_event_source` WEBHOOK, HOURLY_CHECK, MANUAL, FAKE
+- `tms.courier_attempt_outcome` OK, DATA_ERROR, SYSTEM_ERROR
+- `tms.whatsapp_send_status` SENT, FAILED
+- `courier_status_code` stays text, because courier codes are not ours.
+
+## Auth and access
+
+### D7. Which endpoints need a signed-in user
+
+- Signed-in user: list postage DOs, pickup slots, fee estimate, create orders, cancel, batch AWB, AWB scan, mark picked up (later), settings, and the fake courier tester (only while the courier is FAKE and never in production).
+- Courier signature: the webhook.
+- No caller: the cron jobs.
+- Random code: the public tracking page.
+- Convert to postage (spx-22) is an ERP endpoint.
+
+### D8. The TMS checks the pass locally, with no ERP call
+
+- The TMS verifies `X-Session-Pass` with the shared `SESSION_SIGNING_KEY` (Cloudflare secret). There is no ERP verify endpoint.
+- On a missing or expired pass the TMS answers 401. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+
+### D9. Companies go in the pass
+
+- The ERP adds a `companies` claim to the pass, moving the claims version from 3 to 4.
+- The TMS checks `X-Company-Id` against it locally.
+
+### D10. Courier access follows the DO rules
+
+The TMS applies the ERP's DO check in the same order, from the pass only:
+
+1. `*` passes.
+2. Sales staff are capped at view, using the ERP's Sales test: position group, department name, position name.
+3. Staff without per-area access set up need `scm.access`.
+4. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
+
+| Endpoint | Needs |
+| --- | --- |
+| list, pickup slots, fee estimate, read settings | view |
+| create, cancel, print AWB, mark picked up | edit |
+| AWB scan | `scm.do.load` position capability, or edit |
+| change settings | `scm.config.write` |
+| fake courier tester | edit, courier FAKE, not production |
+
+All these permissions already exist in the ERP. Nothing new to grant.
+
+### D11. Auth code is copied for now, tested against the ERP
+
+- The pass check, claim types and the DO access rule are copied into the TMS.
+- A shared test-case file (users and expected allow or deny) is mastered in the ERP. TMS CI fetches it and fails if its copy differs.
+- They move to a shared `@houzs/auth` package when the Auth repo is built.
+- Changes: roadmap decision 7 (Auth repo before the TMS repo). The TMS starts first.
+
+### D12. The TMS calls the ERP with its own key over a service binding
+
+- A new `TMS_SERVICE_TOKEN` Cloudflare secret in both Workers. The ERP maps it to a TMS-only identity that can reach only `/internal/tms/*`.
+- A Cloudflare service binding carries the calls, so these endpoints are not reachable from outside.
+- The ERP records "done by TMS" plus the user who acted, passed along by the TMS.
+
+## Boundaries with the ERP
+
+### D13. ERP data comes through ERP endpoints; the TMS database login is narrow
+
+- Everything the TMS reads or changes in the ERP goes through internal ERP endpoints, except the DO columns below.
+- Phase 1 database login `tms_app`, enforced by Postgres grants:
+
+| On | Read | Write |
+| --- | --- | --- |
+| `scm.delivery_orders`: `id`, `company_id`, DO number, `delivery_type`, `status`, sending warehouse, SO id, customer name, address, phone, all `courier_*` | yes | `courier_*` only |
+| other `scm.delivery_orders` columns | no | no |
+| other `scm` tables | no | no |
+| `tms` schema | yes | yes |
+
+### D14. The TMS will own all DOs, in stages
+
+- The TMS will become the single owner of all DOs, postage and lorry.
+- Phase 1 is courier only. Lorry DOs move later as their own requirement, with their routes and screens.
+- Stock always stays in the ERP. The TMS calls the ERP to deduct.
+- There is never a time with two writers for the same column.
+
+### D15. Eight internal ERP endpoints for Phase 1
+
+All under `/internal/tms/*`, reachable only through the service binding with the TMS key. Every change endpoint is safe to repeat.
+
+| # | Endpoint | Kind | The ERP |
+| --- | --- | --- | --- |
+| 1 | postage DO lines | read | item code, name, quantity, unit price, SO number |
+| 2 | an SO's postage DOs | read | customer name and the SO's postage DOs, for the tracking page |
+| 3 | warehouses | read | the company's warehouses, for settings |
+| 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement |
+| 5 | postage picked up | change | deduct stock, DRAFT to IN_TRANSIT, dispatch time |
+| 6 | postage delivered | change | IN_TRANSIT to DELIVERED, POD time, SO Delivered when all are done |
+| 7 | cancel postage DO | change | DRAFT to CANCELLED, no stock movement |
+| 8 | bell alert | change | PROBLEM, unknown code, create failure |
+
+- Request and response shapes: `docs/erp-contract.md`.
+- Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
+
+### D16. Snapshot of what was sent to the courier
+
+- `tms.courier_create_attempts.request` (jsonb) holds the exact order sent: items, quantities, declared value, addresses. It is never synced or edited.
+- Successful attempts: after 12 months the name, phone and address are blanked and the rest kept. Failed attempts: the whole snapshot is deleted after 90 days. Both periods are settings.
+- Why: disputes need a record of what the courier was told. The main reason to blank is personal data law (PDPA), not space.
+- The 12 months is waiting for management to confirm.
+
+### D17. A postage DO is locked once it has a tracking number
+
+- The ERP refuses edits to lines, quantities, warehouse and address on a postage DO with `courier_tracking_no` set.
+- To change it: cancel the courier order (before pickup), then edit and create again.
+
+### D18. WhatsApp goes straight to Houzs Connect
+
+- The TMS sends the tracking link to the customer at pickup and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
+- TMS Cloudflare secrets for the Connect URL and key. Unset means no send, which is the off switch. Every send is logged in `tms`.
+- Connect needs one change: accept the TMS key and the two message types.
+- Fact checked: the ERP's own "Delivery Completed" WhatsApp fires only with real proof of delivery (signature, photo or GPS), so endpoint 6 does not trigger it.
+
+## Running
+
+### D19. Hourly status check, as a setting
+
+- A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
+- Each check asks only about parcels not yet DELIVERED or CANCELLED.
+- Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
+
+### D20. The TMS repo migrates the `courier_*` columns
+
+- TMS migrations create the `tms` schema, its enums and tables, the `tms_app` login and grants, and add the `courier_*` columns to `scm.delivery_orders`.
+- History is kept in `tms.schema_migrations`, apart from the ERP's.
+- Order: the ERP's `delivery_type` migration runs before the TMS grants migration, on staging and on production, because the grants name that column.
+
+### D21. Tracking links
+
+- `tms.tracking_links`: `id`, `company_id`, `so_id`, `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
+- Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
+- The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
+
+## Repo
+
+### D22. Repo, Workers, CI and tools
+
+- GitHub `Houzs-IT/houzs-tms`, public (owner, 2026-12-21). It was first agreed as private, but `Houzs-IT` is on GitHub's free plan, which gives private repos no branch protection or rulesets. Public gets protection for free. The code holds no secrets; the endpoint names, access rules and this record are readable by anyone.
+- `main` is protected by a ruleset: changes only through a PR, no force-push, no deletion. Once CI exists, its checks become required before merging.
+- Commits use the author's GitHub noreply email, never a personal address.
+- No frontend. The courier screens live in the ERP frontend and call `/api/tms/*`.
+- Folders: `src/` (`auth`, `courier/fake`, `courier/spx`, `routes`, `erp`, `connect`, `db`, `cron`), `migrations/` (`YYYYMMDDTHHMM_name.sql`), `scripts/`, `test/`.
+
+| | Production | Staging |
+| --- | --- | --- |
+| Worker | `houzs-tms` | `houzs-tms-staging` |
+| Route | `erp.houzscentury.com/api/tms/*` | the staging ERP host `/api/tms/*` |
+| Database login | `tms_app`, own Hyperdrive | the same, on staging |
+| Active courier | OFF, then FAKE, then SPX | FAKE |
+
+- CI on every PR: typecheck, tests, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, every database client wrapped by `egress-tracking`, and the shared auth test file.
+- Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
+- The shared auth test file is fetched from `Houzs-Century/Houzs-ERP`, which is a public repo, so no token is needed.
+- Tools: Hono 5, TypeScript 6.0.3, ESLint 10, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.2.
+- Why these versions: the latest that fit. TypeScript 7 is not yet supported by `typescript-eslint`, postgres.js 4 not by `egress-tracking`. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 and ESLint 9 are the fallbacks.
+
+### D23. How documents are kept
+
+- This file is the record. Older documents get a pointer line to the decision, not a rewrite.
+- New ERP and Connect work from these decisions is added as tasks next to spx-01 to spx-22.
+
+## Open
+
+| Item | Who |
+| --- | --- |
+| Is 12 months the right time to keep the courier snapshot (D16)? | management |
+| Should postage customers get a "delivered" thank-you WhatsApp? | management |
+| WhatsApp template approval for the two message types | Connect team (already noted in spx-15) |
+| `houzs-connect` is a public repo and handles customer WhatsApp | whoever owns it |
+| Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
+| spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
+
+## Build order
+
+1. This record, with pointer notes and new tasks.
+2. Repo scaffold and CI, run green once.
+3. Auth.
+4. Courier interface and fake courier, with tests.
+5. Migrations.
+6. Endpoints in task order spx-09, 22, 10, 11, 12, 13, 14, 15, 16, 17, 18.
+7. Real SPX (spx-19 to 21) when the API key arrives.
+
+Before step 2 the owner creates the GitHub repo, and later the database logins, Hyperdrive configs, and Cloudflare secrets.
