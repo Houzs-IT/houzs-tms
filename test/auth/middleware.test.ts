@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { CourierNeed } from '../../src/auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../../src/auth/middleware';
 import { LOGIN_TOKEN, operationsClaims, signedPass } from './passes';
+import { PassRefusal, AccessRefusal, AuthErrorCode } from '../../src/auth/refusals';
 
 const app = new Hono<{ Bindings: AuthBindings; Variables: AuthVariables }>();
 app.get('/parcels', requireCourierAccess(CourierNeed.VIEW), (c) => c.json({ uid: c.get('user').uid, companyId: c.get('companyId') }));
@@ -29,7 +30,7 @@ describe('requireCourierAccess', () => {
   it('answers 401 with no pass, so the frontend renews and retries once (D8)', async () => {
     const res = await call('/parcels', 'GET', { Authorization: `Bearer ${LOGIN_TOKEN}`, 'X-Company-Id': '1' }, {});
     expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ error: 'session_expired', reason: 'no-pass' });
+    expect(await res.json()).toMatchObject({ error: AuthErrorCode.SESSION_EXPIRED, reason: PassRefusal.NO_PASS });
   });
 
   it.each([['a company not in the pass', '3'], ['no company', ''], ['a company id that is not a number', '1; drop']])(
@@ -37,14 +38,14 @@ describe('requireCourierAccess', () => {
     async (_label, companyId) => {
       const res = await call('/parcels', 'GET', await headersFor(operationsClaims({}), companyId), {});
       expect(res.status).toBe(403);
-      expect(await res.json()).toMatchObject({ error: 'not_your_company' });
+      expect(await res.json()).toMatchObject({ error: AuthErrorCode.NOT_YOUR_COMPANY });
     },
   );
 
   it('answers 403 when the access rule refuses', async () => {
     const res = await call('/settings', 'POST', await headersFor(operationsClaims({ position_name: 'Storekeeper' }), '1'), {});
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ error: 'forbidden', reason: 'needs_config_write' });
+    expect(await res.json()).toMatchObject({ error: AuthErrorCode.FORBIDDEN, reason: AccessRefusal.NEEDS_CONFIG_WRITE });
   });
 
   it.each([['missing', undefined], ['too short', 'short']])('answers 503 when the signing key is %s', async (_label, key) => {

@@ -1,4 +1,5 @@
-import type { PassClaims } from './pass';
+import { PositionCohort, type PassClaims } from './pass';
+import { AccessRefusal } from './refusals';
 
 /** What a courier endpoint needs (D10). */
 export enum CourierNeed {
@@ -8,7 +9,7 @@ export enum CourierNeed {
   CHANGE_SETTINGS = 'change_settings',
 }
 
-export type AccessVerdict = { ok: true } | { ok: false; reason: 'sales_staff' | 'no_scm_access' | 'needs_view' | 'needs_edit' | 'needs_config_write' };
+export type AccessVerdict = { ok: true } | { ok: false; reason: AccessRefusal };
 
 /** The ERP's page-access levels, as `page_access` carries them. */
 export enum AccessLevel {
@@ -58,7 +59,7 @@ const hasWildcard = (claims: PassClaims): boolean => claims.permissions.includes
 
 /** Houzs-ERP services/salesJdAccess.ts `isSalesCohort`. */
 export function isSalesCohort(claims: PassClaims): boolean {
-  if (claims.position_policy) return claims.position_policy.cohort === 'sales';
+  if (claims.position_policy) return claims.position_policy.cohort === PositionCohort.SALES;
   if ((claims.department_name ?? '').toLowerCase().includes('sales')) return true;
   return /^sales/i.test((claims.position_name ?? '').trim());
 }
@@ -84,7 +85,7 @@ export function hasPositionCapability(claims: PassClaims, capability: string): b
 export function canWriteScmConfig(claims: PassClaims): boolean {
   if (hasWildcard(claims) || claims.permissions.includes('scm.config.write')) return true;
   const row = claims.position_policy;
-  if (row) return row.cohort === 'god' || (row.cohort === 'full' && row.can_write_config);
+  if (row) return row.cohort === PositionCohort.GOD || (row.cohort === PositionCohort.FULL && row.can_write_config);
   if (isSalesCohort(claims)) return false;
   return CONFIG_WRITE_POSITIONS.has(normalisePosition(claims.position_name ?? ''));
 }
@@ -92,19 +93,19 @@ export function canWriteScmConfig(claims: PassClaims): boolean {
 function deliveryAreaAccess(claims: PassClaims, required: RequiredLevel): AccessVerdict {
   if (!scmAreaEnforced(claims, DELIVERY_AREA)) return { ok: true };
   if (required === AccessLevel.VIEW) {
-    return areaMeets(claims, DELIVERY_AREA, AccessLevel.VIEW) || areaMeets(claims, ORDERS_AREA, AccessLevel.VIEW) ? { ok: true } : { ok: false, reason: 'needs_view' };
+    return areaMeets(claims, DELIVERY_AREA, AccessLevel.VIEW) || areaMeets(claims, ORDERS_AREA, AccessLevel.VIEW) ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_VIEW };
   }
-  return areaMeets(claims, DELIVERY_AREA, AccessLevel.EDIT) ? { ok: true } : { ok: false, reason: 'needs_edit' };
+  return areaMeets(claims, DELIVERY_AREA, AccessLevel.EDIT) ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_EDIT };
 }
 
 /** D10 for the courier endpoints: the ERP's DO area guard, with Sales staff refused outright (owner 2026-12-21: Sales use the ERP's DO pages). */
 export function courierAccess(claims: PassClaims, need: CourierNeed): AccessVerdict {
   if (hasWildcard(claims)) return { ok: true };
-  if (isSalesCohort(claims)) return { ok: false, reason: 'sales_staff' };
-  if (!hasScmUmbrella(claims)) return { ok: false, reason: 'no_scm_access' };
+  if (isSalesCohort(claims)) return { ok: false, reason: AccessRefusal.SALES_STAFF };
+  if (!hasScmUmbrella(claims)) return { ok: false, reason: AccessRefusal.NO_SCM_ACCESS };
   switch (need) {
     case CourierNeed.CHANGE_SETTINGS:
-      return canWriteScmConfig(claims) ? { ok: true } : { ok: false, reason: 'needs_config_write' };
+      return canWriteScmConfig(claims) ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_CONFIG_WRITE };
     case CourierNeed.AWB_SCAN:
       if (hasPositionCapability(claims, 'scm.do.load')) return { ok: true };
       return deliveryAreaAccess(claims, AccessLevel.EDIT);

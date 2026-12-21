@@ -1,9 +1,16 @@
+import { PassRefusal } from './refusals';
 import { verifySessionToken } from './session-token';
 
 /** D9: the first ERP pass version that carries `companies`. Newer versions are accepted: the ERP raises the version whenever it adds an access field, and the TMS reads only the fields below. */
 export const MIN_PASS_CLAIMS_VERSION = 6;
 
-export type PositionCohort = 'god' | 'full' | 'restricted' | 'sales';
+/** The ERP's position groups (Houzs-ERP services/positionPolicyRows.ts `POSITION_COHORTS`). */
+export enum PositionCohort {
+  GOD = 'god',
+  FULL = 'full',
+  RESTRICTED = 'restricted',
+  SALES = 'sales',
+}
 
 export interface PositionPolicyRow {
   cohort: PositionCohort;
@@ -29,7 +36,7 @@ export interface PassClaims {
 
 export type PassVerdict =
   | { ok: true; claims: PassClaims }
-  | { ok: false; reason: 'no-pass' | 'no-token' | 'not-signed' | 'malformed' | 'bad-signature' | 'expired' | 'old-version' | 'wrong-session' | 'revoked' };
+  | { ok: false; reason: PassRefusal };
 
 const isString = (value: unknown): value is string => typeof value === 'string';
 const isStringOrNull = (value: unknown): value is string | null => value === null || typeof value === 'string';
@@ -37,17 +44,24 @@ const isStringArray = (value: unknown): value is string[] => Array.isArray(value
 const isCompanyIds = (value: unknown): value is number[] => Array.isArray(value) && value.every((id) => Number.isSafeInteger(id) && id > 0);
 const isLevelMap = (value: unknown): value is Record<string, string> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(isString);
-const COHORTS: readonly string[] = ['god', 'full', 'restricted', 'sales'];
-const isPolicyRow = (value: unknown): value is PositionPolicyRow | null => {
-  if (value === null) return true;
-  if (typeof value !== 'object') return false;
-  const row = value as Record<string, unknown>;
-  return isString(row.cohort) && COHORTS.includes(row.cohort) && typeof row.can_write_config === 'boolean';
-};
+const COHORTS_BY_NAME: ReadonlyMap<string, PositionCohort> = new Map(Object.values(PositionCohort).map((cohort) => [cohort, cohort]));
+
+type PolicyRead = { ok: true; row: PositionPolicyRow | null } | { ok: false };
+
+function readPolicyRow(value: unknown): PolicyRead {
+  if (value === null) return { ok: true, row: null };
+  if (typeof value !== 'object') return { ok: false };
+  const { cohort: rawCohort, can_write_config } = value as Record<string, unknown>;
+  const cohort = isString(rawCohort) ? COHORTS_BY_NAME.get(rawCohort) : undefined;
+  if (cohort === undefined || typeof can_write_config !== 'boolean') return { ok: false };
+  return { ok: true, row: { cohort, can_write_config } };
+}
 
 function readClaims(raw: Record<string, unknown>): PassClaims | null {
   const { v, uid, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_l2_configured, scm_finance_configured } = raw;
+  const policy = readPolicyRow(position_policy);
   const shapeOk =
+    policy.ok &&
     typeof v === 'number' &&
     Number.isSafeInteger(uid) &&
     isString(sid) &&
@@ -57,12 +71,11 @@ function readClaims(raw: Record<string, unknown>): PassClaims | null {
     isLevelMap(page_access) &&
     isStringOrNull(position_name) &&
     isStringOrNull(department_name) &&
-    isPolicyRow(position_policy) &&
     isStringArray(position_capabilities) &&
     typeof scm_l2_configured === 'boolean' &&
     typeof scm_finance_configured === 'boolean';
   if (!shapeOk) return null;
-  return { v, uid: uid as number, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_l2_configured, scm_finance_configured };
+  return { v, uid: uid as number, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy: policy.row, position_capabilities, scm_l2_configured, scm_finance_configured };
 }
 
 /** The ERP's session id for a login token: SHA-256, first 12 bytes as hex. Mirrors Houzs-ERP services/session-revocation.ts `sidFor`. */
@@ -95,15 +108,15 @@ export interface PassInput {
 
 /** D8: check the ERP pass locally. The pass must be signed, current, version 6 or newer, belong to the login token it came with, and not be revoked. */
 export async function verifyPass(input: PassInput): Promise<PassVerdict> {
-  if (!input.pass) return { ok: false, reason: 'no-pass' };
-  if (!input.loginToken) return { ok: false, reason: 'no-token' };
+  if (!input.pass) return { ok: false, reason: PassRefusal.NO_PASS };
+  if (!input.loginToken) return { ok: false, reason: PassRefusal.NO_TOKEN };
   const token = await verifySessionToken(input.pass, input.signingKey, input.nowMs);
   if (!token.ok) return token;
   const version = token.claims.v;
-  if (typeof version !== 'number' || version < MIN_PASS_CLAIMS_VERSION) return { ok: false, reason: 'old-version' };
+  if (typeof version !== 'number' || version < MIN_PASS_CLAIMS_VERSION) return { ok: false, reason: PassRefusal.OLD_VERSION };
   const claims = readClaims(token.claims);
-  if (!claims) return { ok: false, reason: 'malformed' };
-  if (claims.sid !== (await sessionIdFor(input.loginToken))) return { ok: false, reason: 'wrong-session' };
-  if (await passIsRevoked(input.revocations, claims)) return { ok: false, reason: 'revoked' };
+  if (!claims) return { ok: false, reason: PassRefusal.MALFORMED };
+  if (claims.sid !== (await sessionIdFor(input.loginToken))) return { ok: false, reason: PassRefusal.WRONG_SESSION };
+  if (await passIsRevoked(input.revocations, claims)) return { ok: false, reason: PassRefusal.REVOKED };
   return { ok: true, claims };
 }

@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { passIsRevoked, sessionIdFor, verifyPass, type PassInput } from '../../src/auth/pass';
+import { PositionCohort, passIsRevoked, sessionIdFor, verifyPass, type PassInput } from '../../src/auth/pass';
 import { LOGIN_TOKEN, NOW, operationsClaims, signedPass } from './passes';
+import { PassRefusal } from '../../src/auth/refusals';
 
 async function check(pass: string, overrides: Partial<PassInput>) {
   return verifyPass({ pass, loginToken: LOGIN_TOKEN, signingKey: env.SESSION_SIGNING_KEY, revocations: env.SESSION_CACHE, nowMs: NOW, ...overrides });
@@ -23,31 +24,40 @@ describe('verifyPass', () => {
   });
 
   it('refuses a version 5 pass, which has no company list', async () => {
-    expect(await check(await signedPass(operationsClaims({ v: 5 }), {}), {})).toEqual({ ok: false, reason: 'old-version' });
+    expect(await check(await signedPass(operationsClaims({ v: 5 }), {}), {})).toEqual({ ok: false, reason: PassRefusal.OLD_VERSION });
   });
 
   it('refuses a pass without a company list', async () => {
-    expect(await check(await signedPass(operationsClaims({}), { companies: undefined }), {})).toEqual({ ok: false, reason: 'malformed' });
+    expect(await check(await signedPass(operationsClaims({}), { companies: undefined }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
+  });
+
+  it('reads the position group into the enum', async () => {
+    const verdict = await check(await signedPass(operationsClaims({}), { position_policy: { cohort: 'sales', can_write_config: false, profile: 'rep' } }), {});
+    expect(verdict.ok && verdict.claims.position_policy).toEqual({ cohort: PositionCohort.SALES, can_write_config: false });
+  });
+
+  it('refuses a pass with an unknown position group', async () => {
+    expect(await check(await signedPass(operationsClaims({}), { position_policy: { cohort: 'manager', can_write_config: false } }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
   });
 
   it('refuses a pass sent with another login token', async () => {
-    expect(await check(await signedPass(operationsClaims({}), {}), { loginToken: 'someone-elses-token' })).toEqual({ ok: false, reason: 'wrong-session' });
+    expect(await check(await signedPass(operationsClaims({}), {}), { loginToken: 'someone-elses-token' })).toEqual({ ok: false, reason: PassRefusal.WRONG_SESSION });
   });
 
   it('refuses a request with no pass or no login token', async () => {
     const pass = await signedPass(operationsClaims({}), {});
-    expect(await check('', {})).toEqual({ ok: false, reason: 'no-pass' });
-    expect(await check(pass, { loginToken: '' })).toEqual({ ok: false, reason: 'no-token' });
+    expect(await check('', {})).toEqual({ ok: false, reason: PassRefusal.NO_PASS });
+    expect(await check(pass, { loginToken: '' })).toEqual({ ok: false, reason: PassRefusal.NO_TOKEN });
   });
 
   it('refuses a pass issued before the user was signed out everywhere', async () => {
     await env.SESSION_CACHE.put('sess:revoked-uid:42', String(NOW - 1_000));
-    expect(await check(await signedPass(operationsClaims({}), {}), {})).toEqual({ ok: false, reason: 'revoked' });
+    expect(await check(await signedPass(operationsClaims({}), {}), {})).toEqual({ ok: false, reason: PassRefusal.REVOKED });
   });
 
   it('refuses a pass issued before its session was signed out', async () => {
     await env.SESSION_CACHE.put(`sess:revoked-sid:${await sessionIdFor(LOGIN_TOKEN)}`, String(NOW - 1_000));
-    expect(await check(await signedPass(operationsClaims({}), {}), {})).toEqual({ ok: false, reason: 'revoked' });
+    expect(await check(await signedPass(operationsClaims({}), {}), {})).toEqual({ ok: false, reason: PassRefusal.REVOKED });
   });
 
   it('accepts a pass issued after the sign-out', async () => {
