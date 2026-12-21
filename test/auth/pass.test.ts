@@ -33,11 +33,15 @@ describe('verifyPass', () => {
 
   it('reads the position group into the enum', async () => {
     const verdict = await check(await signedPass(operationsClaims({}), { position_policy: { cohort: 'sales', can_write_config: false, profile: 'rep' } }), {});
-    expect(verdict.ok && verdict.claims.position_policy).toEqual({ cohort: PositionCohort.SALES, can_write_config: false });
+    expect(verdict.ok && verdict.claims.position_policy).toEqual({ cohort: PositionCohort.SALES });
   });
 
   it('refuses a pass with an unknown position group', async () => {
-    expect(await check(await signedPass(operationsClaims({}), { position_policy: { cohort: 'manager', can_write_config: false } }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
+    expect(await check(await signedPass(operationsClaims({}), { position_policy: { cohort: 'manager' } }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
+  });
+
+  it('refuses a pass without scm_config_writer (erp-02)', async () => {
+    expect(await check(await signedPass(operationsClaims({}), { scm_config_writer: undefined }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
   });
 
   it('refuses a pass sent with another login token', async () => {

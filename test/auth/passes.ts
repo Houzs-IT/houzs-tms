@@ -34,6 +34,7 @@ export function operationsClaims(overrides: Partial<PassClaims>): PassClaims {
     position_capabilities: [],
     scm_l2_configured: true,
     scm_finance_configured: false,
+    scm_config_writer: true,
     ...overrides,
   };
 }

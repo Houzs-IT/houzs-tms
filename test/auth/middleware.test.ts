@@ -43,7 +43,7 @@ describe('requireCourierAccess', () => {
   );
 
   it('answers 403 when the access rule refuses', async () => {
-    const res = await call('/settings', 'POST', await headersFor(operationsClaims({ position_name: 'Storekeeper' }), '1'), {});
+    const res = await call('/settings', 'POST', await headersFor(operationsClaims({ scm_config_writer: false }), '1'), {});
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ error: AuthErrorCode.FORBIDDEN, reason: AccessRefusal.NEEDS_CONFIG_WRITE });
   });

@@ -37,14 +37,6 @@ const LEVEL_RANK: ReadonlyMap<AccessLevel, number> = new Map([
   [AccessLevel.FULL, 3],
 ]);
 
-const CONFIG_WRITE_POSITIONS: ReadonlySet<string> = new Set(
-  ['Procurement/Purchasing', 'Operation Manager', 'Operation Executive', 'Logistic Admin', 'Super Admin'].map(normalisePosition),
-);
-
-function normalisePosition(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
 function rank(level: AccessLevel | undefined): number {
   return level === undefined ? 0 : (LEVEL_RANK.get(level) ?? 0);
 }
@@ -81,15 +73,6 @@ export function hasPositionCapability(claims: PassClaims, capability: string): b
   return hasWildcard(claims) || claims.position_capabilities.includes(capability);
 }
 
-/** Houzs-ERP services/positionPolicy.ts `userCanWriteScmConfig`: flat permission, or the position policy row, or the position-name rule. */
-export function canWriteScmConfig(claims: PassClaims): boolean {
-  if (hasWildcard(claims) || claims.permissions.includes('scm.config.write')) return true;
-  const row = claims.position_policy;
-  if (row) return row.cohort === PositionCohort.GOD || (row.cohort === PositionCohort.FULL && row.can_write_config);
-  if (isSalesCohort(claims)) return false;
-  return CONFIG_WRITE_POSITIONS.has(normalisePosition(claims.position_name ?? ''));
-}
-
 function deliveryAreaAccess(claims: PassClaims, required: RequiredLevel): AccessVerdict {
   if (!scmAreaEnforced(claims, DELIVERY_AREA)) return { ok: true };
   if (required === AccessLevel.VIEW) {
@@ -105,7 +88,7 @@ export function courierAccess(claims: PassClaims, need: CourierNeed): AccessVerd
   if (!hasScmUmbrella(claims)) return { ok: false, reason: AccessRefusal.NO_SCM_ACCESS };
   switch (need) {
     case CourierNeed.CHANGE_SETTINGS:
-      return canWriteScmConfig(claims) ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_CONFIG_WRITE };
+      return claims.scm_config_writer ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_CONFIG_WRITE };
     case CourierNeed.AWB_SCAN:
       if (hasPositionCapability(claims, 'scm.do.load')) return { ok: true };
       return deliveryAreaAccess(claims, AccessLevel.EDIT);

@@ -113,7 +113,7 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
 ### D9. Companies go in the pass
 
-- The ERP adds a `companies` claim to the pass, moving the claims version from 5 to 6.
+- The ERP adds a `companies` claim and a `scm_config_writer` claim to the pass, moving the claims version from 5 to 6. `scm_config_writer` is the answer the ERP already gives its own frontend, so the TMS does not copy the ERP's settings rule (owner, 2026-12-21).
 - The TMS accepts version 6 or newer, so later ERP version bumps do not lock users out (owner, 2026-12-21).
 - The TMS checks `X-Company-Id` against it locally.
 
@@ -132,7 +132,7 @@ The TMS applies the ERP's DO check in the same order, from the pass only:
 | list, pickup slots, fee estimate, read settings | view |
 | create, cancel, print AWB, mark picked up | edit |
 | AWB scan | `scm.do.load` position capability, or edit |
-| change settings | `scm.config.write`, or a position the ERP lets write SCM config |
+| change settings | `scm_config_writer` in the pass (D9) |
 | fake courier tester | edit, courier FAKE, not production |
 
 All these permissions already exist in the ERP. Nothing new to grant.

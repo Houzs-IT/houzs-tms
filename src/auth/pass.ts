@@ -14,7 +14,6 @@ export enum PositionCohort {
 
 export interface PositionPolicyRow {
   cohort: PositionCohort;
-  can_write_config: boolean;
 }
 
 /** The part of the ERP session pass the TMS reads. */
@@ -32,6 +31,7 @@ export interface PassClaims {
   position_capabilities: string[];
   scm_l2_configured: boolean;
   scm_finance_configured: boolean;
+  scm_config_writer: boolean;
 }
 
 export type PassVerdict =
@@ -51,14 +51,14 @@ type PolicyRead = { ok: true; row: PositionPolicyRow | null } | { ok: false };
 function readPolicyRow(value: unknown): PolicyRead {
   if (value === null) return { ok: true, row: null };
   if (typeof value !== 'object') return { ok: false };
-  const { cohort: rawCohort, can_write_config } = value as Record<string, unknown>;
+  const { cohort: rawCohort } = value as Record<string, unknown>;
   const cohort = isString(rawCohort) ? COHORTS_BY_NAME.get(rawCohort) : undefined;
-  if (cohort === undefined || typeof can_write_config !== 'boolean') return { ok: false };
-  return { ok: true, row: { cohort, can_write_config } };
+  if (cohort === undefined) return { ok: false };
+  return { ok: true, row: { cohort } };
 }
 
 function readClaims(raw: Record<string, unknown>): PassClaims | null {
-  const { v, uid, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_l2_configured, scm_finance_configured } = raw;
+  const { v, uid, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_l2_configured, scm_finance_configured, scm_config_writer } = raw;
   const policy = readPolicyRow(position_policy);
   const shapeOk =
     policy.ok &&
@@ -73,9 +73,10 @@ function readClaims(raw: Record<string, unknown>): PassClaims | null {
     isStringOrNull(department_name) &&
     isStringArray(position_capabilities) &&
     typeof scm_l2_configured === 'boolean' &&
-    typeof scm_finance_configured === 'boolean';
+    typeof scm_finance_configured === 'boolean' &&
+    typeof scm_config_writer === 'boolean';
   if (!shapeOk) return null;
-  return { v, uid: uid as number, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy: policy.row, position_capabilities, scm_l2_configured, scm_finance_configured };
+  return { v, uid: uid as number, sid, iat, companies, permissions, page_access, position_name, department_name, position_policy: policy.row, position_capabilities, scm_l2_configured, scm_finance_configured, scm_config_writer };
 }
 
 /** The ERP's session id for a login token: SHA-256, first 12 bytes as hex. Mirrors Houzs-ERP services/session-revocation.ts `sidFor`. */
