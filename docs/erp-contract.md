@@ -1,0 +1,68 @@
+# Contract: the ERP's internal endpoints for the TMS
+
+The eight endpoints of D15, which the ERP builds and the TMS calls.
+
+- Shapes (paths, headers, request and response bodies, error codes, examples): [`contracts/erp-internal.openapi.json`](../contracts/erp-internal.openapi.json), OpenAPI 3.2. It is the only copy; this file does not repeat it.
+- This file holds the rules a schema cannot hold.
+- Where either disagrees with `docs/decisions.md`, the decision record wins and the contract is fixed.
+
+The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The TMS builds one client for all eight. CI lints the spec, and checks every example against its schema, with `npm run check:contract`.
+
+## Reaching the ERP
+
+- Base path `/internal/tms`, on the ERP Worker, through the Cloudflare service binding only (D12). The ERP does not serve these paths to the public internet.
+- The ERP mounts these routes before its user sign-in middleware, like its `/api/sync/*-mirror` routes, and checks the token itself in constant time.
+- `X-Acting-User` is recorded with "done by TMS" (D12).
+
+## Values
+
+- Money: integer sen (100 sen = RM 1).
+- Times: ISO 8601 in UTC with `Z`.
+- A DO is its `id` (UUID). An SO is its document number (`doc_no`), because that is the ERP's SO key. A warehouse and an SO line are their `id` (UUID).
+
+## Retries
+
+| Answer | The TMS |
+| --- | --- |
+| 400, 401 | does not retry; alerts IT |
+| 404, 409 `not_postage`, 409 `wrong_status`, 409 `over_remaining` | does not retry; shows or logs the reason |
+| 409 `idempotency_conflict` | retries after the first request finishes |
+| 5xx or no answer | retries the same request with the same key, backing off |
+
+## Safe to repeat
+
+- 5, 6 and 7 are safe by status: a move that is already done answers 200 with `alreadyDone: true` and changes nothing. The courier webhook and the hourly check can both send the same move.
+- 4 is safe by `Idempotency-Key`, through the ERP's existing idempotency middleware. A repeat gets the first answer back with header `Idempotent-Replay: true`.
+- 8 is safe by `dedupeKey`.
+
+## Behaviour per endpoint
+
+1. **Postage DO lines.** Up to 100 DOs, the most SPX takes in one batch. An id that is not a postage DO of this company is left out; the TMS treats it as not found. The TMS uses the lines for the courier's item list and declared value.
+2. **An SO's postage DOs.** For the public tracking page (D21). D15 lists the customer name; what the public page shows of it is the TMS's choice under D21. No prices. Whether lorry DOs join the list is the open question on spx-16; adding them later is a new field, not a change.
+3. **Warehouses.** From `scm.warehouses`, active and inactive, for the courier settings screen.
+4. **Create draft postage DOs.**
+   - One DRAFT DO per parcel, `delivery_type` `POSTAGE`. Customer, address and phone come from the SO, as Convert to postage left them. `index` is the parcel's place in the request.
+   - One transaction: every parcel or none. The TMS checks the parcels before it calls, so a refusal is rare.
+   - No stock moves, as the ERP's `asDraft` path already does. The stock rule is the same as for lorry DOs (D3).
+5. **Postage picked up.**
+   - DRAFT to IN_TRANSIT. Stock is deducted from the DO's warehouse on the ERP's existing ship path. `dispatched_at` = `pickedUpAt`.
+   - Never refused for short stock: the parcel has left the building. The ERP records the deduction, as its `confirmShortStock` path does today.
+   - From IN_TRANSIT or DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
+6. **Postage delivered.**
+   - IN_TRANSIT to DELIVERED, `delivered_at` = `deliveredAt`, then the ERP's SO check. `soDelivered` is true when this call made the SO Delivered.
+   - From DRAFT (the pickup event was missed): the ERP does endpoint 5's work first, with `dispatched_at` = `deliveredAt`. Status only moves forward (D5).
+   - The courier sends no proof-of-delivery photo or signature, so the ERP's "Delivery Completed" WhatsApp does not fire (D18).
+   - From DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
+7. **Cancel postage DO.** After the courier order is cancelled, or for a draft that never got a courier order. DRAFT to CANCELLED, no stock movement (D3). From CANCELLED: `alreadyDone`. From any other status: `wrong_status`, because the parcel has been picked up. The TMS also keeps the reason in `courier_cancel_reason`.
+8. **Bell alert.** Through the ERP's personal-notice bell. The TMS writes title and body in plain words, with no customer phone or address.
+
+| `kind` | Who gets it | `doId` |
+| --- | --- | --- |
+| `COURIER_PROBLEM` | users whose position has `scm.do.problems`, as the ERP's delivery-problem alert picks them | required |
+| `UNKNOWN_STATUS_CODE` | IT: the people who get the ERP's background-job failure notices | required |
+| `CREATE_FAILED` | IT, as above. System failures only; data problems show on the screen and alert no one (requirements section 9). | optional |
+
+## Not in this contract
+
+- The user-facing `/api/tms/*` endpoints the ERP frontend calls. Each endpoint task adds its own spec file next to this one.
+- Convert to postage, the Postage Planning lists, release of held stock and the Connect callback stay ERP endpoints for ERP screens (D15).
