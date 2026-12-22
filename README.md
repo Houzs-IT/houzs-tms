@@ -41,4 +41,6 @@ Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), an
 | `MIGRATION_DATABASE_URL` | Running migrations (D20, D22). A GitHub secret, not a Cloudflare one | the staging deploy PR |
 | `TMS_SERVICE_TOKEN` | Calling the internal ERP endpoints (D12) | the ERP endpoints PR |
 
+The Worker also reads the ERP's KV namespace `SESSION_CACHE` (the sign-out list, D8). It never writes to it.
+
 The SPX login, the SPX webhook secret and the Houzs Connect key are named in the PRs that first use them.

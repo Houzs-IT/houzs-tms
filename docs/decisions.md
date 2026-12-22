@@ -115,38 +115,51 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 ### D8. The TMS checks the pass locally, with no ERP call
 
 - The TMS verifies `X-Session-Pass` with the shared `SESSION_SIGNING_KEY` (Cloudflare secret). There is no ERP verify endpoint.
-- On a missing or expired pass the TMS answers 401. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+- The ERP owns sign-in. The TMS only checks whether this person may use this courier endpoint. It never signs anyone out and never changes sign-in data. The ERP frontend must not clear the login because of a TMS answer; only the ERP's own answer may do that (owner, 2026-12-22).
+- When a new pass can fix it (missing, expired, wrongly signed, from another login, or signed out), the TMS answers 401 `session_expired`. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+- When a new pass cannot fix it (older than the version in D9, or unreadable), the TMS answers 503 `pass_not_supported` with "Courier is not available yet, please contact IT." Signing in again would give the same pass (owner, 2026-12-22).
+- Crew PIN sign-ins (`origin` `field`) and sign-ins that must change their password (`origin` `password_change`) are refused with 403 on every TMS endpoint, before the company and permission checks, for `*` users and the AWB scan too. The codes are the ERP's own: `field_session_scope` and `password_change_required` (owner, 2026-12-22).
+- The pass belongs to one login: the frontend sends the login token (`Authorization: Bearer`) with it, and the TMS checks the pass's `sid` against that token, as the ERP does.
+- Sign-outs and role changes reach the TMS at once: the TMS reads the ERP's revocation list in KV `SESSION_CACHE` (read-only binding) and refuses a pass issued before a revocation. If KV fails, the request goes through, as in the ERP (owner, 2026-12-21).
 
 ### D9. Companies go in the pass
 
-- The ERP adds a `companies` claim to the pass, moving the claims version from 3 to 4.
-- The TMS checks `X-Company-Id` against it locally.
+- The ERP adds a `companies` claim and a `scm_config_writer` claim to the pass, moving the claims version from 5 to 6. `scm_config_writer` is the answer the ERP already gives its own frontend, so the TMS does not copy the ERP's settings rule (owner, 2026-12-21).
+- The TMS accepts version 6 or newer, so later ERP version bumps do not lock users out (owner, 2026-12-21).
+- `companies` is a list of `{ id, code }`: the active companies the person may act in, for example `[{ "id": 1, "code": "HOUZS" }]` (owner, 2026-12-22).
+- The TMS picks the company from the pass, with no ERP call (owner, 2026-12-22):
+  - `X-Company-Id` may hold a company ID or a company code, in upper or lower case. A company the person does not belong to, or an unknown one, gets 403 `not_your_company`. The TMS does not fall back to another company as the ERP does.
+  - With no header: the person's only company. With several, the ERP site's default if they belong to it: 2990 on a 2990 site, otherwise HOUZS. If they do not, 400 `pick_a_company`.
+  - The ERP site comes from `X-Forwarded-Host`, which the ERP's `/api` proxy sets. A faked value can only choose among the person's own companies.
+- The ERP calls `bustUserSessions` when a person's company access changes, in both `PUT /users/:id/companies` and `PATCH /users/:id`, after the change is saved. Without it, a removed company keeps working until the pass expires, up to 8 hours (owner, 2026-12-22).
 
 ### D10. Courier access follows the DO rules
 
 The TMS applies the ERP's DO check in the same order, from the pass only:
 
 1. `*` passes.
-2. Sales staff are capped at view, using the ERP's Sales test: position group, department name, position name.
-3. Staff without per-area access set up need `scm.access`.
-4. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
+2. Sales staff are refused, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking on the ERP's DO pages (owner, 2026-12-21).
+3. Staff need SCM access: `scm.access`, or any SCM page granted.
+4. Staff whose position has no SCM page matrix set up pass (HC-0305).
+5. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
 
 | Endpoint | Needs |
 | --- | --- |
 | list, pickup slots, fee estimate, read settings | view |
 | create, cancel, print AWB, mark picked up | edit |
 | AWB scan | `scm.do.load` position capability, or edit |
-| change settings | `scm.config.write` |
+| change settings | `scm_config_writer` in the pass (D9) |
 | fake courier tester | edit, courier FAKE, not production |
 
 All these permissions already exist in the ERP. Nothing new to grant.
 
-### D11. Auth code is copied for now, tested against the ERP
+### D11. Auth code lives in one shared package, `@houzs-it/auth`
 
-- The pass check, claim types and the DO access rule are copied into the TMS.
-- A shared test-case file (users and expected allow or deny) is mastered in the ERP. TMS CI fetches it and fails if its copy differs.
-- They move to a shared `@houzs/auth` package when the Auth repo is built.
-- Changes: roadmap decision 7 (Auth repo before the TMS repo). The TMS starts first.
+- The token check, the sign-out list, the pass check and the SCM access rules live in the public repo `Houzs-IT/auth`, package `@houzs-it/auth`. The ERP and the TMS both install the package file attached to its GitHub Release. No token is needed. `dist/` is not kept in Git; the tag builds it (owner, 2026-12-22). (Owner, 2026-12-21: one copy, so the two systems cannot drift apart.)
+- Each system keeps its own rules on top. The TMS keeps the pass fields it reads, the minimum pass version (D9) and the courier access rule (D10).
+- A change is a PR in `Houzs-IT/auth` with a version bump, a tag on `main` after merge, which builds the release, then a version bump PR in the ERP and in the TMS.
+- Until the ERP switches to the package (its own PR), the ERP keeps its own copy. The package uses the same token format and sign-out keys as that copy.
+- Replaces: copying the code into the TMS and a shared test-case file fetched from the ERP. Changes roadmap decision 7: the Auth repo is built now, ahead of the courier endpoints.
 
 ### D12. The TMS calls the ERP with its own key over a service binding
 
@@ -277,10 +290,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Database login | `tms_app`, own Hyperdrive | the same, on staging |
 | Active courier | OFF, then FAKE, then SPX | FAKE |
 
-- CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, every database client wrapped by `egress-tracking`, and the shared auth test file.
+- CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
-- The shared auth test file is fetched from `Houzs-Century/Houzs-ERP`, which is a public repo, so no token is needed.
-- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.2.
+- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.1.0 (D11).
 - Why these versions: the latest that fit. postgres.js 4 is not yet supported by `egress-tracking`. Linting uses oxlint because `typescript-eslint` stops below TypeScript 6.1 (owner, 2026-12-22). oxlint calls its JS plugin system alpha and the house rules run on it, so versions are pinned exactly and `scripts/oxlint/config.test.mjs` fails if the rules stop loading. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 is the fallback; for linting it is TypeScript 6.0.3 with ESLint 10 and `typescript-eslint`.
 
 ### D23. How documents are kept
