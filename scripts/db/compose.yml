@@ -1,0 +1,12 @@
+name: houzs-tms-test-db
+services:
+  postgres:
+    image: ${TEST_POSTGRES_IMAGE:-postgres:17-alpine}
+    environment:
+      POSTGRES_PASSWORD: local-test-only
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60

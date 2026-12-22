@@ -37,3 +37,16 @@ jobs:
         run: npm run check:migrations
       - name: API contract
         run: npm run check:contract
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Migrations on a real Postgres 17
+        run: npm run test:db
