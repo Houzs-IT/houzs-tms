@@ -4,7 +4,7 @@ This is the Houzs TMS backend. Phase 1 is courier delivery for accessories, SPX 
 
 ## Read first
 
-- `docs/decisions.md`: the agreed design, D1 to D23. It wins over every older document. Never contradict a D-number without asking.
+- `docs/decisions.md`: the agreed design, D1 to D24. It wins over every older document. Never contradict a D-number without asking.
 - Requirements, tasks and the roadmap are in the private repo `Houzs-IT/houzs-tms-docs`: `Phase 1/Backend requirements.md` (Chinese), `Phase 1/_tasks/`, `Phase 1/Estimate.md`, `roadmap/tms-roadmap.md`. This repo is public: do not copy them in.
 
 ## Who decides
