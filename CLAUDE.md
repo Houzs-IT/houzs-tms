@@ -53,9 +53,12 @@ npm run typecheck
 npm run lint
 npm test
 npm run test:rules
+npm run test:db
 npm run check:size
 npm run check:migrations
 npm run check:contract
 ```
+
+`npm run test:db` needs Docker running. It starts its own Postgres 17 and removes it afterwards.
 
 A new workflow is not done until it has run green once.

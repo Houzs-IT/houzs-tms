@@ -20,6 +20,7 @@ Words: SO = sales order. DO = delivery order. Postage DO = a DO with delivery ty
 - The TMS owns, migrates and writes only columns named `courier_*` on `scm.delivery_orders`.
 - The ERP owns every other column, including `status`, the timestamps, POD, money, items, customer, address, the existing lorry and sea-freight columns, and the new `delivery_type`.
 - CI in the TMS refuses any write or migration on `scm` outside `courier_*`. CI in the ERP refuses any write or migration on `courier_*`.
+- One exception (owner, 2026-12-22): the TMS also adds two row security policies to `scm.delivery_orders`, both for `tms_app` only (D13). Everything the TMS adds there, checks and indexes included, has a name starting with `courier_`.
 - At pickup (2001) and delivery (4001) the TMS updates `courier_status`, then calls the ERP to move `status`.
 
 ### D3. Postage DO lifecycle
@@ -48,10 +49,11 @@ TMS-owned columns on `scm.delivery_orders`:
 | `courier_pickup_slot_start`, `courier_pickup_slot_end` | chosen pickup slot |
 | `courier_return_warehouse_id` | where returns go |
 | `courier_weight_g`, `courier_length_mm`, `courier_width_mm`, `courier_height_mm` | parcel weight and size |
+| `courier_billed_weight_g` | the weight the courier charges for |
 | `courier_declared_value_sen`, `courier_fee_estimate_sen`, `courier_fee_actual_sen` | money in sen |
 | `courier_packed_at`, `courier_packed_by` | AWB scan |
 | `courier_last_error_kind`, `courier_last_error_msg` | last failure |
-| `courier_cancel_reason` | why cancelled |
+| `courier_cancelled_at`, `courier_cancelled_by`, `courier_cancel_reason` | when, who and why cancelled |
 
 Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at the DO by `delivery_order_id` with no foreign key into `scm`.
 
@@ -60,8 +62,14 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time. Unique on courier, tracking number and raw code. |
 | `tms.courier_create_attempts` | every create attempt: order ref, who, when, outcome, error, the request sent (D16), the courier's reply, when IT was told |
 | `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id and result |
-| `tms.courier_settings` | per company and warehouse: sender name, phone and address, delivery man name and phone |
+| `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
+| `tms.tracking_link_sends` | every tracking link WhatsApp to a customer: number, message id and result (D18) |
+| `tms.settings` | one row per company: status check interval and last check (D19), how long snapshots are kept (D16) |
+| `tms.fake_courier_orders` | the fake courier's orders (D24) |
+
+- Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
+- An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
 - Not covered here and still ERP-side in spx-01: product weight and size, last typed weight and size per item, SO address status and the customer's raw reply.
@@ -90,7 +98,7 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 - `tms.courier_status` BOOKED, PACKED, IN_TRANSIT, DELIVERING, DELIVERED, PROBLEM, CANCELLED
 - `tms.courier_error_kind` DATA, SYSTEM
 - `tms.courier_event_source` WEBHOOK, HOURLY_CHECK, MANUAL, FAKE
-- `tms.courier_attempt_outcome` OK, DATA_ERROR, SYSTEM_ERROR
+- `tms.courier_attempt_outcome` OK, DATA_ERROR, SYSTEM_ERROR, NOT_SURE (D24)
 - `tms.whatsapp_send_status` SENT, FAILED
 - `courier_status_code` stays text, because courier codes are not ours.
 
@@ -171,7 +179,10 @@ All these permissions already exist in the ERP. Nothing new to grant.
 | `scm.delivery_orders`: `id`, `company_id`, DO number, `delivery_type`, `status`, sending warehouse, SO id, customer name, address, phone, all `courier_*` | yes | `courier_*` only |
 | other `scm.delivery_orders` columns | no | no |
 | other `scm` tables | no | no |
-| `tms` schema | yes | yes |
+| `tms` schema, except the migration history | yes | yes |
+
+- `tms_app` sees and changes postage DOs only (owner, 2026-12-22). The ERP has row level security on for every `scm` table, so without a policy the login sees no rows at all. The policies let in `delivery_type = 'POSTAGE'` and nothing else, so a TMS fault cannot touch a lorry DO.
+- The migration creates `tms_app` without a password. The owner sets it, so it never enters the code.
 
 ### D14. The TMS will own all DOs, in stages
 
@@ -230,10 +241,18 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - TMS migrations create the `tms` schema, its enums and tables, the `tms_app` login and grants, and add the `courier_*` columns to `scm.delivery_orders`.
 - History is kept in `tms.schema_migrations`, apart from the ERP's.
 - Order: the ERP's `delivery_type` migration runs before the TMS grants migration, on staging and on production, because the grants name that column.
+- Before the first TMS migration runs on production, the ERP's nightly backup and local snapshot must also dump the `tms` schema, and the restore guide must create the `tms_app` role. The `courier_*` columns use types from `tms`, so a backup of `scm` alone can no longer restore `delivery_orders` (tested 2026-12-22).
+- `npm run migrate` runs each file once, in name order, one transaction per file. It refuses a file that was changed after it ran, and two runs at once wait for each other. It gives up after 5 seconds if it cannot get a table lock, so it does not hold up the ERP.
+- `npm run migrate:reverse -- <file name>` reverses only the migration that ran last (owner, 2026-12-22). The typed name must match it. The reversal and its history row go in one transaction, under the same lock and 5-second limit, so the file can run again afterwards. It refuses a file marked IRREVERSIBLE and a file that was changed after it ran. Reversing the grants migration also drops `tms_app`, so its password must be set again.
+- Both commands always require TLS, except for `localhost` and `127.0.0.1` (owner, 2026-12-22). This is the ERP's rule in `pg-ssl-mode.mjs`, and an `sslmode` in the address cannot change it.
+- Both commands check `MIGRATION_DATABASE_URL` before they connect, and never print an address they cannot read, because it holds the password. Special characters in the password must be percent-encoded. Only the user name, password, host, port and database name are used; anything after `?` is ignored.
+- Migrations use no named prepared statements, so any Supabase address works, the shared pooler in transaction mode included (owner, 2026-12-22).
+- A REVERSAL block is one unbroken run of `--` lines and holds the SQL that undoes the migration. `npm run check:migrations` refuses a block with a gap before more comment lines, because everything after the gap would be left out, a second block, because only the first one runs, and a block without SQL. A file marked IRREVERSIBLE needs no block (owner, 2026-12-22).
+- The database tests drop whole schemas, so they run only on the database `houzs_tms_test` on `127.0.0.1`, named in `TMS_TEST_DATABASE_URL`.
 
 ### D21. Tracking links
 
-- `tms.tracking_links`: `id`, `company_id`, `so_id`, `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
+- `tms.tracking_links`: `id`, `company_id`, `so_doc_no` (the ERP's SO key), `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
 - Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
@@ -277,7 +296,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Database login | `tms_app`, own Hyperdrive | the same, on staging |
 | Active courier | OFF, then FAKE, then SPX | FAKE |
 
-- CI on every PR: typecheck, tests, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
+- CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
 - Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.1.0 (D11).
 - Why these versions: the latest that fit. postgres.js 4 is not yet supported by `egress-tracking`. Linting uses oxlint because `typescript-eslint` stops below TypeScript 6.1 (owner, 2026-12-22). oxlint calls its JS plugin system alpha and the house rules run on it, so versions are pinned exactly and `scripts/oxlint/config.test.mjs` fails if the rules stop loading. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 is the fallback; for linting it is TypeScript 6.0.3 with ESLint 10 and `typescript-eslint`.
@@ -298,6 +317,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
 | spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
+| The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
+| D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
 
 ## Build order

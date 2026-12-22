@@ -36,7 +36,64 @@ describe('migrations', () => {
   });
 
   it('refuses a badly named file', () => {
-    assert.equal(migrationProblems('add_columns.sql', '-- REVERSAL:\n').length, 1);
-    assert.equal(migrationProblems('20261221_add.sql', '-- REVERSAL:\n').length, 1);
+    const text = '-- REVERSAL:\n--   DROP TABLE t;\n';
+    assert.equal(migrationProblems('add_columns.sql', text).length, 1);
+    assert.equal(migrationProblems('20261221_add.sql', text).length, 1);
   });
+
+  for (const [ending, newline] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+    const problems = (...lines) => migrationProblems(good, lines.join(newline));
+    const sql = 'CREATE TABLE t (id int);';
+
+    it(`refuses a reversal with a gap before more comment lines (${ending})`, () => {
+      const cutShort = [
+        ['-- REVERSAL:', '--   DROP TABLE a;', '', '--   DROP TABLE b;', '', sql],
+        ['-- REVERSAL:', '--   DROP TABLE a;', '  ', '', '  --   DROP TABLE b;', sql],
+        ['-- REVERSAL:', '', '--   DROP TABLE a;', sql],
+      ];
+      for (const lines of cutShort) {
+        const found = problems(...lines);
+        assert.equal(found.length, 1, lines.join('|'));
+        assert.match(found[0], new RegExp(`^${good}: .*blank line`));
+      }
+    });
+
+    it(`refuses a second reversal, which would never run (${ending})`, () => {
+      const twoBlocks = [
+        ['-- REVERSAL:', '--   DROP TABLE a;', sql, '', '-- REVERSAL:', '--   DROP TABLE b;', sql],
+        ['-- REVERSAL:', '--   DROP TABLE a;', '-- REVERSAL:', '--   DROP TABLE b;', sql],
+        ['-- REVERSAL: DROP TABLE a;', sql, '-- REVERSAL: DROP TABLE b;', sql],
+      ];
+      for (const lines of twoBlocks) {
+        const found = problems(...lines);
+        assert.equal(found.length, 1, lines.join('|'));
+        assert.match(found[0], new RegExp(`^${good}: .*more than one`));
+      }
+    });
+
+    it(`refuses a reversal that holds no SQL (${ending})`, () => {
+      const withoutSql = [
+        ['-- REVERSAL:', sql],
+        ['-- REVERSAL:', '--', '', sql],
+        ['-- REVERSAL:', '--   Drop the table by hand.', sql],
+        ['-- REVERSAL: only adds a table', '--   -- DROP TABLE t;', sql],
+      ];
+      for (const lines of withoutSql) {
+        const found = problems(...lines);
+        assert.equal(found.length, 1, lines.join('|'));
+        assert.match(found[0], new RegExp(`^${good}: .*no SQL`));
+      }
+    });
+
+    it(`accepts a whole reversal, and an irreversible file without one (${ending})`, () => {
+      const fine = [
+        ['-- What it does.', '', '-- Loses rows.', '-- REVERSAL:', '--   DROP TABLE a;', '--', '--   ALTER TABLE b', '--     DROP COLUMN c;', '', sql, '', '-- A note between statements.', sql],
+        ['-- REVERSAL: DROP TABLE t;', sql],
+        ['-- REVERSAL:', '--   drop table t;', sql],
+        ['-- IRREVERSIBLE - rows are rewritten', '', '-- A note.', 'UPDATE t SET x = 1;'],
+        ['-- IRREVERSIBLE - rows are rewritten', '-- REVERSAL:', '', '-- A note.', 'UPDATE t SET x = 1;'],
+      ];
+      for (const lines of fine) assert.deepEqual(problems(...lines), [], lines.join('|'));
+    });
+  }
 });
