@@ -9,9 +9,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "wrangler types && tsc --noEmit -p .",
-    "lint": "eslint --max-warnings 0 .",
+    "lint": "oxlint --report-unused-disable-directives-severity=error --deny-warnings",
     "test": "vitest run",
-    "test:rules": "node --test scripts/eslint/houzs-plugin.test.mjs scripts/checks.test.mjs",
+    "test:rules": "node --test scripts/oxlint/houzs-plugin.test.mjs scripts/oxlint/config.test.mjs scripts/checks.test.mjs",
     "check:size": "node scripts/check-file-size.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
     "types": "wrangler types",
@@ -23,9 +23,9 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.0",
     "@redocly/cli": "2.97.0",
-    "eslint": "10.17.0",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "oxlint": "1.98.0",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
     "wrangler": "4.176.0"
   }

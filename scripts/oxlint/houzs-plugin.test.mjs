@@ -1,18 +1,18 @@
-import { createRequire } from 'node:module';
 import { describe, it } from 'node:test';
+import { RuleTester } from 'oxlint/plugins-dev';
 import { houzsPlugin } from './houzs-plugin.mjs';
 
-const { RuleTester } = createRequire(import.meta.url)('eslint');
 RuleTester.describe = describe;
 RuleTester.it = it;
 RuleTester.itOnly = it.only;
 
-const tester = new RuleTester({ languageOptions: { ecmaVersion: 'latest', sourceType: 'module' } });
+const tester = new RuleTester({ eslintCompat: true, languageOptions: { sourceType: 'module' } });
 const prose = [{ messageId: 'prose' }];
 
 tester.run('no-prose-comments', houzsPlugin.rules['no-prose-comments'], {
   valid: [
     '// eslint-disable-next-line no-console -- startup banner\nconsole.log(1);',
+    '// oxlint-disable-next-line no-console -- startup banner\nconsole.log(1);',
     "const K = 'houzs.returnPicks.v1'; // gitleaks:allow, a storage key name, not a credential",
     '/* eslint-disable no-console -- CLI script */',
     '// eslint-enable no-console',
@@ -70,6 +70,7 @@ tester.run('no-prose-comments', houzsPlugin.rules['no-prose-comments'], {
     { code: '// pr-12 and hc-3 in lower case', output: '', errors: prose },
     { code: `// ${'https://a.example/x, '.repeat(30)}and words`, output: '', errors: prose },
     { code: '// eslint-disable-next-line no-console\nconsole.log(1);', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
+    { code: '// oxlint-disable-next-line no-console\nconsole.log(1);', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// @ts-expect-error\nx();', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// @ts-ignore\nx();', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// why\n// eslint-disable-next-line no-console -- banner\n// more why\nx();', output: '// eslint-disable-next-line no-console -- banner\nx();', errors: [...prose, ...prose] },
@@ -114,4 +115,11 @@ tester.run('no-abbreviated-names', houzsPlugin.rules['no-abbreviated-names'], {
     { code: 'function makeRunVM() {}', errors: [{ messageId: 'abbreviated' }] },
     { code: 'class LorryRunVM {}', errors: [{ messageId: 'abbreviated' }] },
   ],
+});
+
+const typescriptTester = new RuleTester({ eslintCompat: true, languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
+
+typescriptTester.run('no-as-never', houzsPlugin.rules['no-as-never'], {
+  valid: ['const n = value as number;', 'const n = value as unknown;'],
+  invalid: [{ code: 'const n = value as never;', errors: [{ messageId: 'asNever' }] }],
 });
