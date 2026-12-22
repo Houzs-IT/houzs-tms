@@ -2,8 +2,10 @@
 export enum AccessRefusal {
   SALES_STAFF = 'sales_staff',
   NO_SCM_ACCESS = 'no_scm_access',
-  NEEDS_VIEW = 'needs_view',
-  NEEDS_EDIT = 'needs_edit',
+  NEEDS_COURIER_VIEW = 'needs_courier_view',
+  NEEDS_COURIER_MANAGE = 'needs_courier_manage',
+  NEEDS_LOAD = 'needs_load',
+  NEEDS_SETTINGS_READ = 'needs_settings_read',
   NEEDS_CONFIG_WRITE = 'needs_config_write',
 }
 
