@@ -9,6 +9,8 @@ const problemsWith = (changes: Partial<CourierOrder>) => parcelProblems(orderFor
 const customer = (changes: Partial<CourierOrder['recipient']>) => ({
   recipient: { name: 'Test Customer', phone: '0123456789', address: '2 Jalan Contoh', postcode: '50000', ...changes },
 });
+const PILLOW = { name: 'Pillow', quantity: 2 };
+const withBolster = (quantity: number) => ({ items: [PILLOW, { name: 'Bolster', quantity }] });
 
 describe('parcelProblems', () => {
   it.each<[string, Partial<CourierOrder>]>([
@@ -19,6 +21,7 @@ describe('parcelProblems', () => {
     ['a declared value of 0', { declaredValueSen: 0 }],
     ['the longest order ref', { orderRef: 'R'.repeat(31) }],
     ['a landline', customer({ phone: '03-8888 1234' })],
+    ['a mobile number with the country code', customer({ phone: '+60 12-345 6789' })],
   ])('accepts %s', (_label, changes) => {
     expect(problemsWith(changes)).toEqual([]);
   });
@@ -34,6 +37,15 @@ describe('parcelProblems', () => {
     ['an order ref that is too long', { orderRef: 'R'.repeat(32) }, 'Order reference must be 1 to 31 characters.'],
     ['a short phone number', customer({ phone: '01234567' }), 'Customer phone number is not a valid Malaysian number.'],
     ['a foreign phone number', customer({ phone: '+65 9123 4567' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['an extra 0 in brackets after 60', customer({ phone: '+60 (0)12-345 6789' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['an extra 0 after 60', customer({ phone: '+60 012-345 6789' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['a phone number of zeros', customer({ phone: '0000000000' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['a phone number starting with 00', customer({ phone: '0012345678' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['an item quantity of 0', withBolster(0), 'Bolster: quantity must be a whole number above 0.'],
+    ['a negative item quantity', withBolster(-2), 'Bolster: quantity must be a whole number above 0.'],
+    ['a missing item quantity', withBolster(Number.NaN), 'Bolster: quantity must be a whole number above 0.'],
+    ['half an item', withBolster(1.5), 'Bolster: quantity must be a whole number above 0.'],
+    ['an item with no name', { items: [PILLOW, { name: ' ', quantity: 1 }] }, 'Item 2: name is missing.'],
     ['a bad postcode', customer({ postcode: '5000' }), 'Customer postcode must be 5 digits.'],
     ['no name', customer({ name: ' ' }), 'Customer name is missing.'],
     ['an address that is too long', customer({ address: 'A'.repeat(257) }), 'Customer address is longer than 256 characters.'],

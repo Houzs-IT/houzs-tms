@@ -1,6 +1,6 @@
-import type { CourierContact, CourierLimits, ParcelToShip } from './courier';
+import type { CourierContact, CourierLimits, ParcelItem, ParcelToShip } from './courier';
 
-const MALAYSIAN_PHONE = /^(0\d{8,10}|60\d{8,10})$/;
+const MALAYSIAN_PHONE = /^(0|60)[1-9]\d{7,9}$/;
 const MALAYSIAN_POSTCODE = /^\d{5}$/;
 
 /** Digits only, as couriers want it: `+60 12-345 6789` becomes `60123456789`. */
@@ -29,6 +29,18 @@ function weightAndSizeProblems(parcel: ParcelToShip, limits: CourierLimits): str
   return problems;
 }
 
+function itemProblems(items: ParcelItem[]): string[] {
+  if (items.length === 0) return ['The parcel has no items.'];
+  return items.flatMap(({ name, quantity }, index) => {
+    const position = `Item ${String(index + 1)}`;
+    const isUnnamed = name.trim() === '';
+    const problems: string[] = [];
+    if (isUnnamed) problems.push(`${position}: name is missing.`);
+    if (!Number.isInteger(quantity) || quantity <= 0) problems.push(`${isUnnamed ? position : name}: quantity must be a whole number above 0.`);
+    return problems;
+  });
+}
+
 /** Everything wrong with a parcel before it goes to the courier, in words Purchasing can act on. Empty means it can be sent. */
 export function parcelProblems(parcel: ParcelToShip, limits: CourierLimits): string[] {
   const problems = [
@@ -36,11 +48,11 @@ export function parcelProblems(parcel: ParcelToShip, limits: CourierLimits): str
     ...contactProblems('Customer', parcel.recipient, limits),
     ...contactProblems('Return', parcel.returnTo, limits),
     ...weightAndSizeProblems(parcel, limits),
+    ...itemProblems(parcel.items),
   ];
   if (parcel.orderRef === '' || parcel.orderRef.length > limits.maxOrderRefLength) {
     problems.push(`Order reference must be 1 to ${String(limits.maxOrderRefLength)} characters.`);
   }
   if (!(parcel.declaredValueSen >= 0)) problems.push('Declared value cannot be negative.');
-  if (parcel.items.length === 0) problems.push('The parcel has no items.');
   return problems;
 }

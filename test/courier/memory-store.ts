@@ -19,4 +19,11 @@ export class MemoryOrderStore implements FakeOrderStore {
     this.#orders.find((order) => order.trackingNo === trackingNo)?.history.push(structuredClone(entry));
     return Promise.resolve();
   }
+
+  addStatusIfUnchanged(trackingNo: string, entry: FakeStatusEntry, seenStatuses: number): Promise<boolean> {
+    const order = this.#orders.find((stored) => stored.trackingNo === trackingNo);
+    if (order?.history.length !== seenStatuses) return Promise.resolve(false);
+    order.history.push(structuredClone(entry));
+    return Promise.resolve(true);
+  }
 }

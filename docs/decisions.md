@@ -239,6 +239,12 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - The fake courier keeps its orders in `tms.fake_courier_orders`, added in the migrations step, with `company_id` like every table. It holds no customer name, phone or address. Until then only the tests keep orders, in memory.
 - The fake uses its own status codes, not SPX's numbers, so code that relies on SPX codes fails in tests. Customer postcodes 00001, 00002 and 00003 give a data failure, a system failure and a lost reply.
 - `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake now and SPX later.
+- Review of PR 6 (owner, 2026-12-22):
+  - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff never see "not sure".
+  - A phone number with an extra 0 is refused, not corrected.
+  - One item with a bad quantity or no name refuses the whole parcel.
+  - A cancel that meets a pickup answers "failed, too late".
+  - Testers can move a fake parcel to any status, including after a cancel.
 
 ## Repo
 

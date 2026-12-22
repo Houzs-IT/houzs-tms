@@ -176,6 +176,7 @@ export enum FindBy {
  * Everything the TMS asks of a courier (D24). One adapter per courier; nothing outside it knows the courier's codes, units or field names.
  *
  * Batch calls take any number of parcels and answer once for each, in the order given. They never throw for a courier failure.
+ * `createOrders` answers NOT_SURE for an order ref the courier already has, whatever else is wrong with the order.
  * `findOrders` answers null when the courier has no such order, and FAILED when it could not be asked.
  * `cancelOrders` answers OK for a parcel that is already cancelled.
  * `actualFees` answers null until the courier has charged.

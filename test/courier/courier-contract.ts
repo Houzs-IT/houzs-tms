@@ -130,6 +130,14 @@ export function itBehavesLikeACourier(name: string, setUp: () => CourierUnderTes
       expect(valueOf(onlyResult(await courier.findOrders(FindBy.ORDER_REF, ['REF-1'])))?.trackingNo).toBe(trackingNo);
     });
 
+    it('is not sure about a used order ref, even when the pickup slot is not offered', async () => {
+      const { courier } = setUp();
+      const trackingNo = await book(courier, 'REF-1', {});
+      const past = { start: new Date('2020-01-01T02:00:00Z'), end: new Date('2020-01-01T11:00:00Z') };
+      expect(onlyResult(await courier.createOrders([orderFor('REF-1', past, {})])).outcome).toBe(Outcome.NOT_SURE);
+      expect(valueOf(onlyResult(await courier.findOrders(FindBy.ORDER_REF, ['REF-1'])))?.trackingNo).toBe(trackingNo);
+    });
+
     it('refuses a pickup slot that is not offered', async () => {
       const { courier } = setUp();
       const past = { start: new Date('2020-01-01T02:00:00Z'), end: new Date('2020-01-01T11:00:00Z') };
@@ -144,6 +152,15 @@ export function itBehavesLikeACourier(name: string, setUp: () => CourierUnderTes
       expect(onlyResult(await courier.cancelOrders([trackingNo])).outcome).toBe(Outcome.OK);
       const found = valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, [trackingNo])));
       expect(found?.history.at(-1)?.status).toBe(CourierStatus.CANCELLED);
+    });
+
+    it('cancels once when the same parcel is in the batch twice', async () => {
+      const { courier } = setUp();
+      const trackingNo = await book(courier, 'REF-1', {});
+      const results = await courier.cancelOrders([trackingNo, trackingNo]);
+      expect(results.map(({ result }) => result.outcome)).toEqual([Outcome.OK, Outcome.OK]);
+      const found = valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, [trackingNo])));
+      expect(found?.history.filter(({ status }) => status === CourierStatus.CANCELLED)).toHaveLength(1);
     });
 
     it('refuses to cancel after pickup', async () => {
