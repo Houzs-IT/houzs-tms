@@ -1,0 +1,195 @@
+/** Which courier carries a parcel (D6). */
+export enum CourierCode {
+  FAKE = 'FAKE',
+  SPX = 'SPX',
+}
+
+/** Our own parcel status (D5). PACKED comes from our AWB scan, never from a courier. */
+export enum CourierStatus {
+  BOOKED = 'BOOKED',
+  PACKED = 'PACKED',
+  IN_TRANSIT = 'IN_TRANSIT',
+  DELIVERING = 'DELIVERING',
+  DELIVERED = 'DELIVERED',
+  PROBLEM = 'PROBLEM',
+  CANCELLED = 'CANCELLED',
+}
+
+/** Who fixes a failure: DATA is Purchasing, SYSTEM is IT. A courier error nobody recognises is SYSTEM (D24). */
+export enum CourierErrorKind {
+  DATA = 'DATA',
+  SYSTEM = 'SYSTEM',
+}
+
+/** How a courier call ended for one parcel. NOT_SURE means it may have happened: look the parcel up before trying again (D24). */
+export enum Outcome {
+  OK = 'ok',
+  FAILED = 'failed',
+  NOT_SURE = 'not_sure',
+}
+
+/** Why a call failed. `message` is plain words for staff; `rawCode` and `rawReply` are what the courier sent. */
+export interface CourierFailure {
+  kind: CourierErrorKind;
+  message: string;
+  rawCode: string | null;
+  rawReply: unknown;
+}
+
+/** The result of asking the courier something. Asking changes nothing, so it is never NOT_SURE. */
+export type Answer<T> = { outcome: Outcome.OK; value: T } | { outcome: Outcome.FAILED; failure: CourierFailure };
+
+/** The result of changing something at the courier. */
+export type ActionResult<T> = Answer<T> | { outcome: Outcome.NOT_SURE; failure: CourierFailure };
+
+/** One parcel's result in a batch. `id` is the order ref or tracking number that was passed in. */
+export interface ParcelResult<R> {
+  id: string;
+  result: R;
+}
+
+/** A sender, recipient or return address. */
+export interface CourierContact {
+  name: string;
+  phone: string;
+  address: string;
+  postcode: string;
+}
+
+/** What is inside the parcel, for the courier's item description. */
+export interface ParcelItem {
+  name: string;
+  quantity: number;
+}
+
+/** A parcel to price or book. Sizes are optional at the courier, so each may be null. */
+export interface ParcelToShip {
+  orderRef: string;
+  sender: CourierContact;
+  recipient: CourierContact;
+  returnTo: CourierContact;
+  weightG: number;
+  lengthMm: number | null;
+  widthMm: number | null;
+  heightMm: number | null;
+  declaredValueSen: number;
+  items: ParcelItem[];
+}
+
+/** A pickup window the courier offers. */
+export interface PickupSlot {
+  start: Date;
+  end: Date;
+}
+
+/** A parcel to book, with the pickup slot the staff member chose. */
+export interface CourierOrder extends ParcelToShip {
+  pickupSlot: PickupSlot;
+}
+
+/** A booked parcel. */
+export interface BookedParcel {
+  trackingNo: string;
+  feeEstimateSen: number;
+}
+
+/** One status from the courier. `status` is null for a code we do not know (D5). */
+export interface StatusUpdate {
+  status: CourierStatus | null;
+  statusCode: string;
+  occurredAt: Date;
+  raw: unknown;
+}
+
+/** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. */
+export interface FoundParcel {
+  orderRef: string;
+  trackingNo: string;
+  history: StatusUpdate[];
+}
+
+/** What the courier really charged, and the weight it charged for. */
+export interface ActualFee {
+  feeSen: number;
+  billedWeightG: number;
+}
+
+/** A printable AWB file with one page per parcel. */
+export interface LabelFile {
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/** `file` holds every label that worked, and is null when none did. `failures` lists the others. */
+export interface Labels {
+  file: LabelFile | null;
+  failures: { trackingNo: string; failure: CourierFailure }[];
+}
+
+/** A message the courier sent to our webhook, exactly as received. The signature covers the raw body. */
+export interface PushRequest {
+  headers: Headers;
+  body: string;
+}
+
+/** A verified push. A courier may send a status, a fee, or both. */
+export interface StatusPush {
+  orderRef: string;
+  trackingNo: string;
+  update: StatusUpdate | null;
+  actualFee: ActualFee | null;
+}
+
+/** Whether a push can be trusted and read. */
+export enum PushOutcome {
+  ACCEPTED = 'accepted',
+  BAD_SIGNATURE = 'bad_signature',
+  UNREADABLE = 'unreadable',
+}
+
+/** The result of reading a push. */
+export type PushReading = { outcome: PushOutcome.ACCEPTED; push: StatusPush } | { outcome: PushOutcome.BAD_SIGNATURE | PushOutcome.UNREADABLE };
+
+/** What the courier accepts. The weight must be over `weightOverG`, not equal to it. */
+export interface CourierLimits {
+  weightOverG: number;
+  maxWeightG: number;
+  maxSideMm: number;
+  maxOrderRefLength: number;
+  maxNameLength: number;
+  maxAddressLength: number;
+}
+
+/** What one of the courier's own status codes means: our status, and the words staff see. */
+export interface StatusMeaning {
+  status: CourierStatus;
+  label: string;
+}
+
+/** The two ways to look a parcel up. */
+export enum FindBy {
+  ORDER_REF = 'order_ref',
+  TRACKING_NO = 'tracking_no',
+}
+
+/**
+ * Everything the TMS asks of a courier (D24). One adapter per courier; nothing outside it knows the courier's codes, units or field names.
+ *
+ * Batch calls take any number of parcels and answer once for each, in the order given. They never throw for a courier failure.
+ * `findOrders` answers null when the courier has no such order, and FAILED when it could not be asked.
+ * `cancelOrders` answers OK for a parcel that is already cancelled.
+ * `actualFees` answers null until the courier has charged.
+ */
+export interface Courier {
+  readonly code: CourierCode;
+  readonly limits: CourierLimits;
+  readonly statuses: ReadonlyMap<string, StatusMeaning>;
+  pickupSlots(): Promise<Answer<PickupSlot[]>>;
+  estimateFees(parcels: ParcelToShip[]): Promise<ParcelResult<Answer<number>>[]>;
+  createOrders(orders: CourierOrder[]): Promise<ParcelResult<ActionResult<BookedParcel>>[]>;
+  findOrders(by: FindBy, ids: string[]): Promise<ParcelResult<Answer<FoundParcel | null>>[]>;
+  cancelOrders(trackingNos: string[]): Promise<ParcelResult<ActionResult<null>>[]>;
+  labels(trackingNos: string[]): Promise<Labels>;
+  actualFees(trackingNos: string[]): Promise<ParcelResult<Answer<ActualFee | null>>[]>;
+  readStatusPush(request: PushRequest): Promise<PushReading>;
+}

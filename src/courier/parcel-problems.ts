@@ -1,0 +1,46 @@
+import type { CourierContact, CourierLimits, ParcelToShip } from './courier';
+
+const MALAYSIAN_PHONE = /^(0\d{8,10}|60\d{8,10})$/;
+const MALAYSIAN_POSTCODE = /^\d{5}$/;
+
+/** Digits only, as couriers want it: `+60 12-345 6789` becomes `60123456789`. */
+export function phoneDigits(phone: string): string {
+  return phone.replace(/[\s()+-]/g, '');
+}
+
+function contactProblems(who: string, contact: CourierContact, limits: CourierLimits): string[] {
+  const problems: string[] = [];
+  if (contact.name.trim() === '') problems.push(`${who} name is missing.`);
+  if (contact.name.length > limits.maxNameLength) problems.push(`${who} name is longer than ${String(limits.maxNameLength)} characters.`);
+  if (!MALAYSIAN_PHONE.test(phoneDigits(contact.phone))) problems.push(`${who} phone number is not a valid Malaysian number.`);
+  if (contact.address.trim() === '') problems.push(`${who} address is missing.`);
+  if (contact.address.length > limits.maxAddressLength) problems.push(`${who} address is longer than ${String(limits.maxAddressLength)} characters.`);
+  if (!MALAYSIAN_POSTCODE.test(contact.postcode)) problems.push(`${who} postcode must be 5 digits.`);
+  return problems;
+}
+
+function weightAndSizeProblems(parcel: ParcelToShip, limits: CourierLimits): string[] {
+  const problems: string[] = [];
+  if (!(parcel.weightG > limits.weightOverG)) problems.push(`Weight must be over ${String(limits.weightOverG / 1000)} kg.`);
+  if (parcel.weightG > limits.maxWeightG) problems.push(`Weight is over ${String(limits.maxWeightG / 1000)} kg. Split the parcel.`);
+  const sides = [parcel.lengthMm, parcel.widthMm, parcel.heightMm].filter((side) => side !== null);
+  if (sides.some((side) => !(side > 0))) problems.push('Length, width and height must be more than 0.');
+  if (sides.some((side) => side > limits.maxSideMm)) problems.push(`One side is over ${String(limits.maxSideMm / 10)} cm. Split the parcel.`);
+  return problems;
+}
+
+/** Everything wrong with a parcel before it goes to the courier, in words Purchasing can act on. Empty means it can be sent. */
+export function parcelProblems(parcel: ParcelToShip, limits: CourierLimits): string[] {
+  const problems = [
+    ...contactProblems('Sender', parcel.sender, limits),
+    ...contactProblems('Customer', parcel.recipient, limits),
+    ...contactProblems('Return', parcel.returnTo, limits),
+    ...weightAndSizeProblems(parcel, limits),
+  ];
+  if (parcel.orderRef === '' || parcel.orderRef.length > limits.maxOrderRefLength) {
+    problems.push(`Order reference must be 1 to ${String(limits.maxOrderRefLength)} characters.`);
+  }
+  if (!(parcel.declaredValueSen >= 0)) problems.push('Declared value cannot be negative.');
+  if (parcel.items.length === 0) problems.push('The parcel has no items.');
+  return problems;
+}

@@ -224,6 +224,22 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
+### D24. One interface for every courier, and a fake courier (owner, 2026-12-22)
+
+- The rest of the TMS uses the `Courier` interface in `src/courier/courier.ts` and never sees a courier's codes, units or field names. A new courier is a new adapter.
+- Eight actions: pickup slots, fee estimate, create, find, cancel, labels, actual fee, read a status push. Each adapter also states its limits and lists its status codes with our status (D5) and the words staff see.
+- Units are sen, grams and mm. The adapter converts.
+- Batches take any number of parcels; the adapter splits them to the courier's maximum. Every parcel gets its own result.
+- A failure is DATA (Purchasing fixes it) or SYSTEM (IT). Anything unclear is SYSTEM.
+- Create and cancel can also answer "not sure", when the reply is lost or the order ref is already used. The caller looks the parcel up by its order ref before trying again, so nothing is booked twice.
+- "The courier has no such order" and "the courier could not be asked" are different answers.
+- Labels come back as a file, not a link, because SPX's links expire after 30 minutes or 10 opens.
+- Create checks the pickup slot against the courier's current list. The courier's own slot id stays inside the adapter, so D4 needs no column for it.
+- Weight must be over 0.1 kg, not equal to it, as SPX's own documentation says.
+- The fake courier keeps its orders in `tms.fake_courier_orders`, added in the migrations step, with `company_id` like every table. It holds no customer name, phone or address. Until then only the tests keep orders, in memory.
+- The fake uses its own status codes, not SPX's numbers, so code that relies on SPX codes fails in tests. Customer postcodes 00001, 00002 and 00003 give a data failure, a system failure and a lost reply.
+- `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake now and SPX later.
+
 ## Repo
 
 ### D22. Repo, Workers, CI and tools
@@ -262,6 +278,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | `houzs-connect` is a public repo and handles customer WhatsApp | whoever owns it |
 | Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
 | spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
+| SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
 
 ## Build order
 
