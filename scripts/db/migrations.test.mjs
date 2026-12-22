@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import postgres from 'postgres';
 import { testDatabaseOptions } from '../lib/database-address.mjs';
+import { onMigrationDatabase } from '../lib/migration-database.mjs';
 import { readMigrations, reverseNewestMigration, runMigrations } from '../lib/run-migrations.mjs';
 
 const options = testDatabaseOptions(process.env.TMS_TEST_DATABASE_URL);
@@ -99,6 +100,24 @@ describe('running the migrations', () => {
     for (const { name } of MIGRATIONS.toReversed()) await reverseNewestMigration(sql, MIGRATIONS, name);
     assert.deepEqual(await erpShape(), before);
     assert.deepEqual([...(await tmsObjects())], []);
+  });
+});
+
+describe('the connection both commands use (D20)', () => {
+  it('keeps no prepared statement, so a pooler can move the next transaction to another connection', async () => {
+    process.env.MIGRATION_DATABASE_URL = process.env.TMS_TEST_DATABASE_URL;
+    let answer;
+    let left;
+    try {
+      await onMigrationDatabase(async (migrationSql) => {
+        [answer] = await migrationSql`SELECT ${'asked'}::text AS text`;
+        left = await migrationSql.unsafe('SELECT statement FROM pg_prepared_statements');
+      });
+    } finally {
+      delete process.env.MIGRATION_DATABASE_URL;
+    }
+    assert.equal(answer.text, 'asked');
+    assert.deepEqual([...left], []);
   });
 });
 

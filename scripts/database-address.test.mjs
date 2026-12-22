@@ -38,6 +38,7 @@ async function firstPacket(server) {
   return packet;
 }
 
+const NOT_SET = 'Set MIGRATION_DATABASE_URL to the address of the database to change.\n';
 const SCRIPTS = [['scripts/migrate.mjs'], ['scripts/reverse-migration.mjs', '20261222T1700_courier_enums.sql']];
 
 for (const script of SCRIPTS) {
@@ -47,6 +48,14 @@ for (const script of SCRIPTS) {
       it(`prints one fixed message for a password like ${password}`, async () => {
         const result = await runScript(script, { MIGRATION_DATABASE_URL: `postgres://owner:${password}@127.0.0.1:1/postgres` });
         assert.deepEqual(result, { exitCode: 1, stdout: '', stderr: NOT_VALID });
+      });
+    }
+  });
+
+  describe(`${script[0]} without an address`, () => {
+    for (const [state, address] of [['missing', undefined], ['empty', '']]) {
+      it(`says to set it when it is ${state}`, async () => {
+        assert.deepEqual(await runScript(script, { MIGRATION_DATABASE_URL: address }), { exitCode: 1, stdout: '', stderr: NOT_SET });
       });
     }
   });

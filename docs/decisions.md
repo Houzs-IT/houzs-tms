@@ -246,6 +246,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - `npm run migrate:reverse -- <file name>` reverses only the migration that ran last (owner, 2026-12-22). The typed name must match it. The reversal and its history row go in one transaction, under the same lock and 5-second limit, so the file can run again afterwards. It refuses a file marked IRREVERSIBLE and a file that was changed after it ran. Reversing the grants migration also drops `tms_app`, so its password must be set again.
 - Both commands always require TLS, except for `localhost` and `127.0.0.1` (owner, 2026-12-22). This is the ERP's rule in `pg-ssl-mode.mjs`, and an `sslmode` in the address cannot change it.
 - Both commands check `MIGRATION_DATABASE_URL` before they connect, and never print an address they cannot read, because it holds the password. Special characters in the password must be percent-encoded. Only the user name, password, host, port and database name are used; anything after `?` is ignored.
+- Migrations use no named prepared statements, so any Supabase address works, the shared pooler in transaction mode included (owner, 2026-12-22).
+- A REVERSAL block is one unbroken run of `--` lines and holds the SQL that undoes the migration. `npm run check:migrations` refuses a block with a gap before more comment lines, because everything after the gap would be left out, and a block without SQL. A file marked IRREVERSIBLE needs no block (owner, 2026-12-22).
 - The database tests drop whole schemas, so they run only on the database `houzs_tms_test` on `127.0.0.1`, named in `TMS_TEST_DATABASE_URL`.
 
 ### D21. Tracking links

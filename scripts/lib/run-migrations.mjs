@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { IRREVERSIBLE } from './migrations.mjs';
+import { IRREVERSIBLE, readReversal } from './migrations.mjs';
 
 const ONE_RUN_AT_A_TIME = 20_261_222;
 
@@ -14,18 +14,7 @@ export function readMigrations(folder) {
 
 export const checksum = (text) => createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex');
 
-const REVERSAL_START = '-- REVERSAL:';
-
-function reversalSql(text) {
-  if (IRREVERSIBLE.test(text)) return '';
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((line) => line.startsWith(REVERSAL_START));
-  if (start === -1) return '';
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => !line.startsWith('--'));
-  const block = end === -1 ? rest : rest.slice(0, end);
-  return [lines[start].slice(REVERSAL_START.length), ...block.map((line) => line.slice(2))].join('\n').trim();
-}
+const reversalSql = (text) => (IRREVERSIBLE.test(text) ? '' : (readReversal(text)?.sql ?? ''));
 
 const inOneTransaction = (sql, work) =>
   sql.begin(async (tx) => {
