@@ -1,4 +1,14 @@
-import { PositionCohort, type PassClaims } from './pass';
+import {
+  AccessLevel,
+  PositionCapability,
+  areaMeets,
+  hasPositionCapability,
+  hasScmUmbrella,
+  hasWildcard,
+  isSalesCohort,
+  scmAreaEnforced,
+} from '@houzs-it/auth';
+import type { PassClaims } from './pass';
 import { AccessRefusal } from './refusals';
 
 /** What a courier endpoint needs (D10). */
@@ -11,69 +21,10 @@ export enum CourierNeed {
 
 export type AccessVerdict = { ok: true } | { ok: false; reason: AccessRefusal };
 
-/** The ERP's page-access levels, as `page_access` carries them. */
-export enum AccessLevel {
-  NONE = 'none',
-  PARTIAL = 'partial',
-  VIEW = 'view',
-  EDIT = 'edit',
-  FULL = 'full',
-}
-
 const DELIVERY_AREA = 'scm.sales.delivery';
 const ORDERS_AREA = 'scm.sales.orders';
 
-const LEVELS_BY_NAME: ReadonlyMap<string, AccessLevel> = new Map(Object.values(AccessLevel).map((level) => [level, level]));
-
-function toAccessLevel(raw: string | undefined): AccessLevel | undefined {
-  return raw === undefined ? undefined : LEVELS_BY_NAME.get(raw);
-}
-
-const LEVEL_RANK: ReadonlyMap<AccessLevel, number> = new Map([
-  [AccessLevel.NONE, 0],
-  [AccessLevel.PARTIAL, 1],
-  [AccessLevel.VIEW, 1],
-  [AccessLevel.EDIT, 2],
-  [AccessLevel.FULL, 3],
-]);
-
-function rank(level: AccessLevel | undefined): number {
-  return level === undefined ? 0 : (LEVEL_RANK.get(level) ?? 0);
-}
-
-type RequiredLevel = AccessLevel.VIEW | AccessLevel.EDIT;
-
-function areaMeets(claims: PassClaims, area: string, required: RequiredLevel): boolean {
-  return rank(toAccessLevel(claims.page_access[area])) >= rank(required);
-}
-
-const hasWildcard = (claims: PassClaims): boolean => claims.permissions.includes('*');
-
-/** Houzs-ERP services/salesJdAccess.ts `isSalesCohort`. */
-export function isSalesCohort(claims: PassClaims): boolean {
-  if (claims.position_policy) return claims.position_policy.cohort === PositionCohort.SALES;
-  if ((claims.department_name ?? '').toLowerCase().includes('sales')) return true;
-  return /^sales/i.test((claims.position_name ?? '').trim());
-}
-
-/** Houzs-ERP services/scmUmbrella.ts `hasScmUmbrella`. */
-export function hasScmUmbrella(claims: PassClaims): boolean {
-  if (hasWildcard(claims) || claims.permissions.includes('scm.access')) return true;
-  return Object.entries(claims.page_access).some(([area, level]) => area.startsWith('scm') && toAccessLevel(level) !== AccessLevel.NONE);
-}
-
-/** Houzs-ERP services/scmAreaEnforced.ts `scmAreaEnforced` (HC-0305). */
-export function scmAreaEnforced(claims: PassClaims, area: string): boolean {
-  if (claims.scm_l2_configured) return true;
-  return claims.scm_finance_configured && (area === 'scm.finance' || area.startsWith('scm.finance.'));
-}
-
-/** Houzs-ERP services/positionCapabilities.ts `hasPositionCapability`. */
-export function hasPositionCapability(claims: PassClaims, capability: string): boolean {
-  return hasWildcard(claims) || claims.position_capabilities.includes(capability);
-}
-
-function deliveryAreaAccess(claims: PassClaims, required: RequiredLevel): AccessVerdict {
+function deliveryAreaAccess(claims: PassClaims, required: AccessLevel.VIEW | AccessLevel.EDIT): AccessVerdict {
   if (!scmAreaEnforced(claims, DELIVERY_AREA)) return { ok: true };
   if (required === AccessLevel.VIEW) {
     return areaMeets(claims, DELIVERY_AREA, AccessLevel.VIEW) || areaMeets(claims, ORDERS_AREA, AccessLevel.VIEW) ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_VIEW };
@@ -90,7 +41,7 @@ export function courierAccess(claims: PassClaims, need: CourierNeed): AccessVerd
     case CourierNeed.CHANGE_SETTINGS:
       return claims.scm_config_writer ? { ok: true } : { ok: false, reason: AccessRefusal.NEEDS_CONFIG_WRITE };
     case CourierNeed.AWB_SCAN:
-      if (hasPositionCapability(claims, 'scm.do.load')) return { ok: true };
+      if (hasPositionCapability(claims, PositionCapability.DO_LOAD)) return { ok: true };
       return deliveryAreaAccess(claims, AccessLevel.EDIT);
     case CourierNeed.VIEW:
       return deliveryAreaAccess(claims, AccessLevel.VIEW);

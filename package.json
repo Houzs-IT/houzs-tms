@@ -18,6 +18,7 @@
     "check:contract": "redocly lint --format=stylish"
   },
   "dependencies": {
+    "@houzs-it/auth": "https://github.com/Houzs-IT/auth/releases/download/v0.1.0/houzs-it-auth-0.1.0.tgz",
     "hono": "5.0.4"
   },
   "devDependencies": {

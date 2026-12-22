@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { PositionCohort, passIsRevoked, sessionIdFor, verifyPass, type PassInput } from '../../src/auth/pass';
+import { PassRefusal, PositionCohort, sessionIdFor } from '@houzs-it/auth';
+import { verifyPass, type PassInput } from '../../src/auth/pass';
 import { LOGIN_TOKEN, NOW, operationsClaims, signedPass } from './passes';
-import { PassRefusal } from '../../src/auth/refusals';
 
 async function check(pass: string, overrides: Partial<PassInput>) {
   return verifyPass({ pass, loginToken: LOGIN_TOKEN, signingKey: env.SESSION_SIGNING_KEY, revocations: env.SESSION_CACHE, nowMs: NOW, ...overrides });
@@ -67,18 +67,5 @@ describe('verifyPass', () => {
   it('accepts a pass issued after the sign-out', async () => {
     await env.SESSION_CACHE.put('sess:revoked-uid:42', String(NOW - 120_000));
     expect((await check(await signedPass(operationsClaims({}), {}), {})).ok).toBe(true);
-  });
-});
-
-describe('passIsRevoked', () => {
-  it('lets the request through when the revocation store fails, as the ERP does', async () => {
-    const failing = { get: () => Promise.reject(new Error('kv down')) } as unknown as KVNamespace;
-    expect(await passIsRevoked(failing, { uid: 42, sid: 'abc', iat: NOW })).toBe(false);
-  });
-});
-
-describe('sessionIdFor', () => {
-  it('matches the ERP: first 12 bytes of SHA-256 as hex', async () => {
-    expect(await sessionIdFor('abc')).toBe('ba7816bf8f01cfea414140de');
   });
 });

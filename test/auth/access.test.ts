@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { courierAccess, CourierNeed } from '../../src/auth/access';
-import { PositionCohort } from '../../src/auth/pass';
+import { PositionCohort } from '@houzs-it/auth';
 import { operationsClaims } from './passes';
 import { AccessRefusal } from '../../src/auth/refusals';
 

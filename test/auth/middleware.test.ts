@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { CourierNeed } from '../../src/auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../../src/auth/middleware';
 import { LOGIN_TOKEN, operationsClaims, signedPass } from './passes';
-import { PassRefusal, AccessRefusal, AuthErrorCode } from '../../src/auth/refusals';
+import { PassRefusal } from '@houzs-it/auth';
+import { AccessRefusal, AuthErrorCode } from '../../src/auth/refusals';
 
 const app = new Hono<{ Bindings: AuthBindings; Variables: AuthVariables }>();
 app.get('/parcels', requireCourierAccess(CourierNeed.VIEW), (c) => c.json({ uid: c.get('user').uid, companyId: c.get('companyId') }));

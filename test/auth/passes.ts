@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
-import { sessionIdFor, type PassClaims } from '../../src/auth/pass';
+import { sessionIdFor } from '@houzs-it/auth';
+import type { PassClaims } from '../../src/auth/pass';
 
 const TEST_SIGNING_KEY = env.SESSION_SIGNING_KEY;
 

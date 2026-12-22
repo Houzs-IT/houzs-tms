@@ -137,12 +137,13 @@ The TMS applies the ERP's DO check in the same order, from the pass only:
 
 All these permissions already exist in the ERP. Nothing new to grant.
 
-### D11. Auth code is copied for now, tested against the ERP
+### D11. Auth code lives in one shared package, `@houzs-it/auth`
 
-- The pass check, claim types and the DO access rule are copied into the TMS.
-- A shared test-case file (users and expected allow or deny) is mastered in the ERP. TMS CI fetches it and fails if its copy differs.
-- They move to a shared `@houzs/auth` package when the Auth repo is built.
-- Changes: roadmap decision 7 (Auth repo before the TMS repo). The TMS starts first.
+- The token check, the sign-out list, the pass check and the SCM access rules live in the public repo `Houzs-IT/auth`, package `@houzs-it/auth`. The ERP and the TMS both install the package file attached to its GitHub Release. No token is needed. `dist/` is not kept in Git; the tag builds it (owner, 2026-12-22). (Owner, 2026-12-21: one copy, so the two systems cannot drift apart.)
+- Each system keeps its own rules on top. The TMS keeps the pass fields it reads, the minimum pass version (D9) and the courier access rule (D10).
+- A change is a PR in `Houzs-IT/auth` with a version bump, a tag on `main` after merge, which builds the release, then a version bump PR in the ERP and in the TMS.
+- Until the ERP switches to the package (its own PR), the ERP keeps its own copy. The package uses the same token format and sign-out keys as that copy.
+- Replaces: copying the code into the TMS and a shared test-case file fetched from the ERP. Changes roadmap decision 7: the Auth repo is built now, ahead of the courier endpoints.
 
 ### D12. The TMS calls the ERP with its own key over a service binding
 
@@ -245,10 +246,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Database login | `tms_app`, own Hyperdrive | the same, on staging |
 | Active courier | OFF, then FAKE, then SPX | FAKE |
 
-- CI on every PR: typecheck, tests, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, every database client wrapped by `egress-tracking`, and the shared auth test file.
+- CI on every PR: typecheck, tests, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
-- The shared auth test file is fetched from `Houzs-Century/Houzs-ERP`, which is a public repo, so no token is needed.
-- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.2.
+- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.1.0 (D11).
 - Why these versions: the latest that fit. postgres.js 4 is not yet supported by `egress-tracking`. Linting uses oxlint because `typescript-eslint` stops below TypeScript 6.1 (owner, 2026-12-22). oxlint calls its JS plugin system alpha and the house rules run on it, so versions are pinned exactly and `scripts/oxlint/config.test.mjs` fails if the rules stop loading. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 is the fallback; for linting it is TypeScript 6.0.3 with ESLint 10 and `typescript-eslint`.
 
 ### D23. How documents are kept
