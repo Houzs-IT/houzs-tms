@@ -22,7 +22,7 @@
       "files": [
         "src/**/*.ts",
         "test/**/*.ts",
-        "vitest.config.ts"
+        "./vitest.config.ts"
       ],
       "rules": {
         "no-var": "error",
@@ -128,8 +128,8 @@
         "no-unused-vars": [
           "error",
           {
-            "varsIgnorePattern": "^$",
-            "argsIgnorePattern": "^$"
+            "varsIgnorePattern": "",
+            "argsIgnorePattern": ""
           }
         ],
         "no-useless-constructor": "error",

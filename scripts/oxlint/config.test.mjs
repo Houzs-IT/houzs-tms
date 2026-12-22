@@ -48,6 +48,8 @@ const EXPECTED = [
 
 const UNUSED = ['_dead', '_extra', '_leftover'];
 
+const PLANTED_CONFIG = 'export const loose = (value: any): number => value;\n';
+
 function lintProject(files) {
   const folder = mkdtempSync(join(tmpdir(), 'houzs-lint-'));
   try {
@@ -68,21 +70,22 @@ function lintProject(files) {
 
 it('npm run lint reports the house rules, the type-aware rules and unused _ names, and eslint-disable cannot turn them off', () => {
   assert.equal(LINTER, 'oxlint');
-  const run = lintProject({ 'src/planted.ts': PLANTED });
+  const run = lintProject({ 'src/planted.ts': PLANTED, 'vitest.config.ts': PLANTED_CONFIG });
   const { diagnostics } = JSON.parse(run.stdout);
-  const unused = diagnostics
-    .filter(({ code }) => code === 'eslint(no-unused-vars)')
-    .map(({ message }) => /'([^']+)'/.exec(message)?.[1]);
-  assert.deepEqual(unused.sort(), UNUSED);
+  const unused = diagnostics.filter(({ code }) => code === 'eslint(no-unused-vars)').map(({ message }) => message);
+  assert.deepEqual(unused.map((message) => /'([^']+)'/.exec(message)?.[1]).sort(), UNUSED);
+  assert.deepEqual(unused.filter((message) => message.includes('should match')), []);
+  assert.ok(diagnostics.some(({ filename }) => filename === 'vitest.config.ts'));
   assert.deepEqual([...new Set(diagnostics.map(({ code }) => code))].sort(), EXPECTED);
   assert.equal(run.status, 1);
 });
 
-it('npm run lint still runs with another copy of the repo inside the folder', () => {
+it('npm run lint skips another copy of the repo inside the folder', () => {
   const run = lintProject({
     'src/clean.ts': 'export const one = 1;\n',
     [`copy/${CONFIG}`]: readFileSync(CONFIG, 'utf8'),
-    'copy/src/clean.ts': 'export const one = 1;\n',
+    'copy/src/planted.ts': PLANTED,
+    'copy/vitest.config.ts': PLANTED_CONFIG,
   });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
