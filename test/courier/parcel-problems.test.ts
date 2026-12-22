@@ -22,6 +22,12 @@ describe('parcelProblems', () => {
     ['the longest order ref', { orderRef: 'R'.repeat(31) }],
     ['a landline', customer({ phone: '03-8888 1234' })],
     ['a mobile number with the country code', customer({ phone: '+60 12-345 6789' })],
+    ['a 10-digit mobile number', customer({ phone: '012-345 6789' })],
+    ['an 11-digit mobile number', customer({ phone: '011-1234 5678' })],
+    ['an 11-digit mobile number with the country code', customer({ phone: '+60 11-1234 5678' })],
+    ['a Klang Valley landline', customer({ phone: '03-1234 5678' })],
+    ['a Penang landline', customer({ phone: '04-123 4567' })],
+    ['a Sarawak landline', customer({ phone: '082-123 456' })],
   ])('accepts %s', (_label, changes) => {
     expect(problemsWith(changes)).toEqual([]);
   });
@@ -41,6 +47,9 @@ describe('parcelProblems', () => {
     ['an extra 0 after 60', customer({ phone: '+60 012-345 6789' }), 'Customer phone number is not a valid Malaysian number.'],
     ['a phone number of zeros', customer({ phone: '0000000000' }), 'Customer phone number is not a valid Malaysian number.'],
     ['a phone number starting with 00', customer({ phone: '0012345678' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['a mobile number with a digit missing', customer({ phone: '012-345 678' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['a mobile number with the country code and a digit missing', customer({ phone: '+60 12-345 678' }), 'Customer phone number is not a valid Malaysian number.'],
+    ['a landline with a digit too many', customer({ phone: '03-1234 56789' }), 'Customer phone number is not a valid Malaysian number.'],
     ['an item quantity of 0', withBolster(0), 'Bolster: quantity must be a whole number above 0.'],
     ['a negative item quantity', withBolster(-2), 'Bolster: quantity must be a whole number above 0.'],
     ['a missing item quantity', withBolster(Number.NaN), 'Bolster: quantity must be a whole number above 0.'],

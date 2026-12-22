@@ -242,6 +242,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Review of PR 6 (owner, 2026-12-22):
   - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff never see "not sure".
   - A phone number with an extra 0 is refused, not corrected.
+  - Phone lengths follow the ERP's rule: after the 0 or 60, a mobile has 9 or 10 digits and a landline 8 or 9. A wrong length that still fits this rule is accepted.
   - One item with a bad quantity or no name refuses the whole parcel.
   - A cancel that meets a pickup answers "failed, too late".
   - Testers can move a fake parcel to any status, including after a cancel.
@@ -285,6 +286,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
 | spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
+| Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
 
 ## Build order
 

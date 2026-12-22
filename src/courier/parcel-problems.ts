@@ -1,6 +1,6 @@
 import type { CourierContact, CourierLimits, ParcelItem, ParcelToShip } from './courier';
 
-const MALAYSIAN_PHONE = /^(0|60)[1-9]\d{7,9}$/;
+const MALAYSIAN_PHONE = /^(0|60)(1\d{8,9}|[2-9]\d{7,8})$/;
 const MALAYSIAN_POSTCODE = /^\d{5}$/;
 
 /** Digits only, as couriers want it: `+60 12-345 6789` becomes `60123456789`. */
