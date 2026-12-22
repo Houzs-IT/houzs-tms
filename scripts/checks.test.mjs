@@ -58,6 +58,19 @@ describe('migrations', () => {
       }
     });
 
+    it(`refuses a second reversal, which would never run (${ending})`, () => {
+      const twoBlocks = [
+        ['-- REVERSAL:', '--   DROP TABLE a;', sql, '', '-- REVERSAL:', '--   DROP TABLE b;', sql],
+        ['-- REVERSAL:', '--   DROP TABLE a;', '-- REVERSAL:', '--   DROP TABLE b;', sql],
+        ['-- REVERSAL: DROP TABLE a;', sql, '-- REVERSAL: DROP TABLE b;', sql],
+      ];
+      for (const lines of twoBlocks) {
+        const found = problems(...lines);
+        assert.equal(found.length, 1, lines.join('|'));
+        assert.match(found[0], new RegExp(`^${good}: .*more than one`));
+      }
+    });
+
     it(`refuses a reversal that holds no SQL (${ending})`, () => {
       const withoutSql = [
         ['-- REVERSAL:', sql],
