@@ -243,6 +243,10 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Order: the ERP's `delivery_type` migration runs before the TMS grants migration, on staging and on production, because the grants name that column.
 - Before the first TMS migration runs on production, the ERP's nightly backup and local snapshot must also dump the `tms` schema, and the restore guide must create the `tms_app` role. The `courier_*` columns use types from `tms`, so a backup of `scm` alone can no longer restore `delivery_orders` (tested 2026-12-22).
 - `npm run migrate` runs each file once, in name order, one transaction per file. It refuses a file that was changed after it ran, and two runs at once wait for each other. It gives up after 5 seconds if it cannot get a table lock, so it does not hold up the ERP.
+- `npm run migrate:reverse -- <file name>` reverses only the migration that ran last (owner, 2026-12-22). The typed name must match it. The reversal and its history row go in one transaction, under the same lock and 5-second limit, so the file can run again afterwards. It refuses a file marked IRREVERSIBLE and a file that was changed after it ran. Reversing the grants migration also drops `tms_app`, so its password must be set again.
+- Both commands always require TLS, except for `localhost` and `127.0.0.1` (owner, 2026-12-22). This is the ERP's rule in `pg-ssl-mode.mjs`, and an `sslmode` in the address cannot change it.
+- Both commands check `MIGRATION_DATABASE_URL` before they connect, and never print an address they cannot read, because it holds the password. Special characters in the password must be percent-encoded. Only the user name, password, host, port and database name are used; anything after `?` is ignored.
+- The database tests drop whole schemas, so they run only on the database `houzs_tms_test` on `127.0.0.1`, named in `TMS_TEST_DATABASE_URL`.
 
 ### D21. Tracking links
 
@@ -312,6 +316,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
+| D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
 
 ## Build order

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import postgres from 'postgres';
-import { readMigrations, reversalSql, runMigrations } from '../lib/run-migrations.mjs';
+import { testDatabaseOptions } from '../lib/database-address.mjs';
+import { readMigrations, reverseNewestMigration, runMigrations } from '../lib/run-migrations.mjs';
 
-const url = process.env.TEST_DATABASE_URL;
-if (url === undefined || new URL(url).hostname !== '127.0.0.1') throw new Error('Run this through npm run test:db. It only runs on its own local database.');
+const options = testDatabaseOptions(process.env.TMS_TEST_DATABASE_URL);
 
 const MIGRATIONS = readMigrations('migrations');
 const ERP_STAND_IN = readFileSync('scripts/db/erp-stand-in.sql', 'utf8');
@@ -18,7 +19,7 @@ const HOUZS = 1;
 const USER = 42;
 const WAREHOUSE = '8a2b4c6d-0000-4000-8000-000000000003';
 
-const sql = postgres(url, { max: 4, prepare: false, onnotice: () => undefined });
+const sql = postgres({ ...options, max: 4, prepare: false, onnotice: () => undefined });
 
 async function emptyDatabase() {
   await sql.unsafe('DROP SCHEMA IF EXISTS tms CASCADE; DROP SCHEMA IF EXISTS scm CASCADE; DROP ROLE IF EXISTS tms_app;');
@@ -30,7 +31,8 @@ const erpShape = async () => ({
   constraints: await sql`SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE connamespace = 'scm'::regnamespace ORDER BY 1`,
   indexes: await sql`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'scm' ORDER BY 1`,
   policies: await sql`SELECT policyname FROM pg_policies WHERE schemaname = 'scm' ORDER BY 1`,
-  rights: await sql`SELECT relname, relacl::text, relrowsecurity FROM pg_class WHERE relnamespace = 'scm'::regnamespace AND relkind = 'r' ORDER BY 1`,
+  rights: await sql`SELECT relname, coalesce(relacl, acldefault('r', relowner))::text AS rights, relrowsecurity FROM pg_class WHERE relnamespace = 'scm'::regnamespace AND relkind = 'r' ORDER BY 1`,
+  columnRights: await sql`SELECT attrelid::regclass::text AS table_name, attname, attacl::text FROM pg_attribute WHERE attrelid = 'scm.delivery_orders'::regclass AND attnum > 0 AND NOT attisdropped AND attacl <> '{}' ORDER BY 2`,
 });
 
 const tmsObjects = () => sql`
@@ -94,11 +96,93 @@ describe('running the migrations', () => {
   it('can be reversed, newest first, back to the database the ERP had', async () => {
     const before = await erpShape();
     await runMigrations(sql, MIGRATIONS);
-    for (const { text } of MIGRATIONS.toReversed()) await sql.unsafe(reversalSql(text));
-    const now = await erpShape();
-    const withoutOwnerRights = ({ rights, ...rest }) => ({ ...rest, rights: rights.map(({ relname, relrowsecurity }) => ({ relname, relrowsecurity })) });
-    assert.deepEqual(withoutOwnerRights(now), withoutOwnerRights(before));
+    for (const { name } of MIGRATIONS.toReversed()) await reverseNewestMigration(sql, MIGRATIONS, name);
+    assert.deepEqual(await erpShape(), before);
     assert.deepEqual([...(await tmsObjects())], []);
+  });
+});
+
+describe('reversing a migration', () => {
+  const names = MIGRATIONS.map(({ name }) => name);
+  const newest = names.at(-1);
+  const history = async () => (await sql`SELECT name FROM tms.schema_migrations ORDER BY name`).map(({ name }) => name);
+  const database = async () => ({ erp: await erpShape(), tms: [...(await tmsObjects())], history: await history() });
+
+  beforeEach(async () => {
+    await emptyDatabase();
+    await runMigrations(sql, MIGRATIONS);
+  });
+
+  async function changesNothing(attempt, expected) {
+    const before = await database();
+    await assert.rejects(attempt(), expected);
+    assert.deepEqual(await database(), before);
+  }
+
+  it('lets all of them run again after they were reversed one by one', async () => {
+    const before = await database();
+    for (const name of names.toReversed()) await reverseNewestMigration(sql, MIGRATIONS, name);
+    assert.deepEqual(await history(), []);
+    assert.deepEqual(await runMigrations(sql, MIGRATIONS), names);
+    assert.deepEqual(await database(), before);
+  });
+
+  it('lets a corrected file run', async () => {
+    await reverseNewestMigration(sql, MIGRATIONS, newest);
+    const corrected = MIGRATIONS.map(({ name, text }) => ({ name, text: name === newest ? `${text}\nSELECT 1;` : text }));
+    assert.deepEqual(await runMigrations(sql, corrected), [newest]);
+  });
+
+  it('changes nothing for a name that is not the newest, and says which one is', async () => {
+    for (const wrong of [names[0], 'nonsense.sql', undefined]) {
+      await changesNothing(() => reverseNewestMigration(sql, MIGRATIONS, wrong), new RegExp(`newest migration that has run is ${newest}`));
+    }
+  });
+
+  it('takes the one that ran last as the newest, not the one with the last name', async () => {
+    const late = { name: '20200101T0000_merged_late.sql', text: '-- REVERSAL:\n--   DROP TABLE tms.merged_late;\nCREATE TABLE tms.merged_late (id int);' };
+    const all = [late, ...MIGRATIONS];
+    assert.deepEqual(await runMigrations(sql, all), [late.name]);
+    await changesNothing(() => reverseNewestMigration(sql, all, newest), new RegExp(late.name));
+    await reverseNewestMigration(sql, all, late.name);
+    assert.deepEqual(await history(), names);
+  });
+
+  it('changes nothing when the reversal fails halfway', async () => {
+    const broken = { name: '20990101T0000_broken.sql', text: '-- REVERSAL:\n--   DROP TABLE tms.broken;\n--   SELECT 1 / 0;\nCREATE TABLE tms.broken (id int);' };
+    const all = [...MIGRATIONS, broken];
+    await runMigrations(sql, all);
+    await changesNothing(() => reverseNewestMigration(sql, all, broken.name), { code: '22012' });
+  });
+
+  it('refuses a file marked IRREVERSIBLE, and one with an empty reversal', async () => {
+    for (const note of ['-- IRREVERSIBLE - rows are rewritten', '-- IRREVERSIBLE - rows are rewritten\n-- REVERSAL:\n--   SELECT 1;', '-- REVERSAL:']) {
+      await emptyDatabase();
+      const file = { name: '20990101T0000_one_way.sql', text: `${note}\nCREATE TABLE tms.one_way (id int);` };
+      await runMigrations(sql, [file]);
+      await changesNothing(() => reverseNewestMigration(sql, [file], file.name), /cannot be reversed/);
+    }
+  });
+
+  it('refuses a file that was changed after it ran, or that is gone', async () => {
+    const changed = MIGRATIONS.map(({ name, text }) => ({ name, text: `${text}\nSELECT 1;` }));
+    await changesNothing(() => reverseNewestMigration(sql, changed, newest), /was changed after it ran/);
+    await changesNothing(() => reverseNewestMigration(sql, MIGRATIONS.slice(0, -1), newest), /is not in the migrations folder/);
+  });
+
+  it('says so when no migration has run', async () => {
+    await emptyDatabase();
+    await assert.rejects(reverseNewestMigration(sql, MIGRATIONS, newest), /No migration has run/);
+  });
+
+  it('works from the command line', () => {
+    const reverse = (...args) =>
+      spawnSync(process.execPath, ['scripts/reverse-migration.mjs', ...args], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, MIGRATION_DATABASE_URL: process.env.TMS_TEST_DATABASE_URL } });
+    const refused = reverse(names[0]);
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stderr, `Nothing was changed. The newest migration that has run is ${newest}.\n`);
+    const done = reverse(newest);
+    assert.deepEqual([done.status, done.stdout], [0, `Reversed ${newest}\n`]);
   });
 });
 

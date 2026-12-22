@@ -4,9 +4,10 @@ services:
     image: ${TEST_POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_PASSWORD: local-test-only
+      POSTGRES_DB: houzs_tms_test
     ports:
       - "127.0.0.1::5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "127.0.0.1", "-d", "houzs_tms_test"]
       interval: 1s
       retries: 60

@@ -23,7 +23,9 @@ The health check answers at `GET /api/tms/health`.
 
 Migrations are hand-written SQL in `migrations/`. `npm run test:db` tests them on a throwaway Postgres 17 and needs Docker running.
 
-`npm run migrate` runs the ones that have not run yet on the database in `MIGRATION_DATABASE_URL`.
+`npm run migrate` runs the ones that have not run yet on the database in `MIGRATION_DATABASE_URL`. Special characters in the password must be percent-encoded.
+
+`npm run migrate:reverse -- <file name>` reverses the migration that ran last. The name must match it, otherwise nothing changes. The data that migration held is lost.
 
 ## Workers
 

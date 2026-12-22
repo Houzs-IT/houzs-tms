@@ -9,7 +9,7 @@ try {
   const address = docker(compose('port', 'postgres', '5432'));
   const run = spawnSync(process.execPath, ['--test', 'scripts/db/migrations.test.mjs'], {
     stdio: 'inherit',
-    env: { ...process.env, TEST_DATABASE_URL: `postgres://postgres:local-test-only@${address}/postgres` },
+    env: { ...process.env, TMS_TEST_DATABASE_URL: `postgres://postgres:local-test-only@${address}/houzs_tms_test` },
   });
   status = run.status ?? 1;
 } finally {
