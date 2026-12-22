@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "options": {
-    "typeAware": true
+    "typeAware": true,
+    "respectEslintDisableDirectives": false
   },
   "jsPlugins": [
     "./scripts/oxlint/houzs-plugin.mjs"
@@ -122,10 +123,10 @@
         "typescript/unbound-method": "error",
         "typescript/unified-signatures": "error",
         "typescript/use-unknown-in-catch-callback-variable": "error",
-        "eslint/no-array-constructor": "error",
-        "eslint/no-unused-expressions": "error",
-        "eslint/no-unused-vars": "error",
-        "eslint/no-useless-constructor": "error",
+        "no-array-constructor": "error",
+        "no-unused-expressions": "error",
+        "no-unused-vars": "error",
+        "no-useless-constructor": "error",
         "houzs/no-prose-comments": "error",
         "houzs/no-imperative-timers": "error",
         "houzs/no-abbreviated-names": "error",

@@ -6,7 +6,8 @@ import { it } from 'node:test';
 
 const OXLINT = 'node_modules/oxlint/bin/oxlint';
 
-const PLANTED = `enum Level { VIEW = 'view' }
+const PLANTED = `/* eslint-disable */
+enum Level { VIEW = 'view' }
 // this explains the next line
 export const same = (raw: string): boolean => raw === Level.VIEW;
 export function wait(): void {
@@ -32,7 +33,7 @@ const EXPECTED = [
   'typescript(no-unsafe-return)',
 ];
 
-it('.oxlintrc.json loads the house rules and the type-aware rules', () => {
+it('.oxlintrc.json loads the house rules and the type-aware rules, and eslint-disable cannot turn them off', () => {
   const folder = mkdtempSync(join('test', 'planted-'));
   try {
     const file = join(folder, 'planted.ts');

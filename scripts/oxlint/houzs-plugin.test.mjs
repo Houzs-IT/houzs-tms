@@ -6,16 +6,15 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 RuleTester.itOnly = it.only;
 
-const tester = new RuleTester({ eslintCompat: true, languageOptions: { sourceType: 'module' } });
+const tester = new RuleTester({ languageOptions: { sourceType: 'module' } });
 const prose = [{ messageId: 'prose' }];
 
 tester.run('no-prose-comments', houzsPlugin.rules['no-prose-comments'], {
   valid: [
-    '// eslint-disable-next-line no-console -- startup banner\nconsole.log(1);',
     '// oxlint-disable-next-line no-console -- startup banner\nconsole.log(1);',
     "const K = 'houzs.returnPicks.v1'; // gitleaks:allow, a storage key name, not a credential",
-    '/* eslint-disable no-console -- CLI script */',
-    '// eslint-enable no-console',
+    '/* oxlint-disable no-console -- CLI script */',
+    '// oxlint-enable no-console',
     '/* global window */',
     '// @ts-expect-error the vendored type is wrong',
     '// @ts-ignore: upstream typing bug',
@@ -55,6 +54,8 @@ tester.run('no-prose-comments', houzsPlugin.rules['no-prose-comments'], {
     '// why this reads twice\n// company-scope: the queue table has no company_id\nconst a = 1;',
   ],
   invalid: [
+    { code: '// eslint-disable-next-line no-console -- startup banner\nconsole.log(1);', output: 'console.log(1);', errors: prose },
+    { code: '/* eslint no-console: off */\nconsole.log(1);', output: 'console.log(1);', errors: prose },
     { code: '// add the two numbers\nconst a = 1 + 2;', output: 'const a = 1 + 2;', errors: prose },
     { code: '// first line\n// second line\nconst a = 1;', output: 'const a = 1;', errors: prose },
     { code: '// one\nconst a = 1;\n// two\nconst b = 2;', output: 'const a = 1;\nconst b = 2;', errors: [...prose, ...prose] },
@@ -69,11 +70,10 @@ tester.run('no-prose-comments', houzsPlugin.rules['no-prose-comments'], {
     { code: '// the row owner can edit this', output: '', errors: prose },
     { code: '// pr-12 and hc-3 in lower case', output: '', errors: prose },
     { code: `// ${'https://a.example/x, '.repeat(30)}and words`, output: '', errors: prose },
-    { code: '// eslint-disable-next-line no-console\nconsole.log(1);', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// oxlint-disable-next-line no-console\nconsole.log(1);', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// @ts-expect-error\nx();', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
     { code: '// @ts-ignore\nx();', output: null, errors: [{ messageId: 'directiveWithoutReason' }] },
-    { code: '// why\n// eslint-disable-next-line no-console -- banner\n// more why\nx();', output: '// eslint-disable-next-line no-console -- banner\nx();', errors: [...prose, ...prose] },
+    { code: '// why\n// oxlint-disable-next-line no-console -- banner\n// more why\nx();', output: '// oxlint-disable-next-line no-console -- banner\nx();', errors: [...prose, ...prose] },
     { code: 'const v = <div>\n  {/* heading */}\n  <h1 />\n</div>;', output: 'const v = <div>\n  <h1 />\n</div>;', errors: prose, languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } } },
     { code: 'const v = <p>{/* x */}hi</p>;', output: 'const v = <p>hi</p>;', errors: prose, languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } } },
   ],
@@ -117,7 +117,7 @@ tester.run('no-abbreviated-names', houzsPlugin.rules['no-abbreviated-names'], {
   ],
 });
 
-const typescriptTester = new RuleTester({ eslintCompat: true, languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
+const typescriptTester = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
 
 typescriptTester.run('no-as-never', houzsPlugin.rules['no-as-never'], {
   valid: ['const n = value as number;', 'const n = value as unknown;'],

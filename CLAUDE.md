@@ -30,7 +30,7 @@ This is the Houzs TMS backend. Phase 1 is courier delivery for accessories, SPX 
 - Every read and write filters by `company_id`.
 - Every fix gets a regression test that fails before the fix.
 - No timers as fixes, no sleeps. Await the real promise.
-- No prose comments. Say it in a name, a type, a test or a lint rule. Kept: `shortcut: <limit>, <when to upgrade>`, lint directives with ` -- <reason>`, JSDoc on an export, a ticket or decision id.
+- No prose comments. Say it in a name, a type, a test or a lint rule. Kept: `shortcut: <limit>, <when to upgrade>`, `oxlint-disable` with ` -- <reason>`, JSDoc on an export, a ticket or decision id.
 - A parameter that decides behaviour is required, never optional with a default.
 - Files stay under 2,000 lines.
 

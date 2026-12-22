@@ -8,8 +8,8 @@ const DECISION_COMMENTS = [
 
 const KEPT_COMMENTS = [
   ...DECISION_COMMENTS,
-  /^(es|ox)lint-enable\b/,
-  /^(eslint|eslint-env|global|globals|exported)\s/,
+  /^oxlint-enable\b/,
+  /^globals?\s/,
   /^@ts-(expect-error|ignore|nocheck)\b[\s:-]*\S{3,}/,
   /^\/\s*<reference\s/,
   /^prettier-ignore\b/,
@@ -35,7 +35,7 @@ const commentText = (comment) =>
 
 function verdict(comment, sourceCode) {
   const text = commentText(comment);
-  if (/^(es|ox)lint-disable/.test(text)) return /\s--\s*\S/.test(text) ? 'kept' : 'directiveWithoutReason';
+  if (/^oxlint-disable/.test(text)) return /\s--\s*\S/.test(text) ? 'kept' : 'directiveWithoutReason';
   if (KEPT_COMMENTS.some((re) => re.test(text)) || TOOL_PRAGMA.test(text)) return 'kept';
   if (/^@ts-(expect-error|ignore|nocheck)\b/.test(text)) return 'directiveWithoutReason';
   const isJsDoc = comment.type === 'Block' && comment.value.startsWith('*');
@@ -43,7 +43,7 @@ function verdict(comment, sourceCode) {
   return 'prose';
 }
 
-const isDirective = (text) => /^((es|ox)lint-|@ts-)/.test(text);
+const isDirective = (text) => /^(oxlint-|@ts-)/.test(text);
 
 function verdicts(sourceCode) {
   const comments = sourceCode.getAllComments();
@@ -96,7 +96,7 @@ const noProseComments = {
     messages: {
       prose:
         'Prose comment. Comments rot; say it in a name, a type, a test or a lint rule. ' +
-        'Kept: `shortcut: <limit>, <when to upgrade>`, lint directives with ` -- <reason>`, ' +
+        'Kept: `shortcut: <limit>, <when to upgrade>`, `oxlint-disable` with ` -- <reason>`, ' +
         '`@ts-expect-error <reason>`, JSDoc on an export, a bare URL or ticket id (HC-0257, #1234), ' +
         'tool pragmas, license headers.',
       directiveWithoutReason:
