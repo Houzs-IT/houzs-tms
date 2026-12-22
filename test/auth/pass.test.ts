@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PassRefusal, PositionCohort, sessionIdFor } from '@houzs-it/auth';
 import { verifyPass, type PassInput } from '../../src/auth/pass';
-import { LOGIN_TOKEN, NOW, operationsClaims, signedPass } from './passes';
+import { HOUZS, LOGIN_TOKEN, NOW, operationsClaims, signedPass } from './passes';
 
 async function check(pass: string, overrides: Partial<PassInput>) {
   return verifyPass({ pass, loginToken: LOGIN_TOKEN, signingKey: env.SESSION_SIGNING_KEY, revocations: env.SESSION_CACHE, nowMs: NOW, ...overrides });
@@ -16,7 +16,7 @@ describe('verifyPass', () => {
 
   it('accepts a version 6 pass for its own login token', async () => {
     const verdict = await check(await signedPass(operationsClaims({}), {}), {});
-    expect(verdict.ok && verdict.claims.companies).toEqual([1]);
+    expect(verdict.ok && verdict.claims.companies).toEqual([HOUZS]);
   });
 
   it('accepts a newer pass version, so an ERP version bump does not lock users out', async () => {
@@ -29,6 +29,15 @@ describe('verifyPass', () => {
 
   it('refuses a pass without a company list', async () => {
     expect(await check(await signedPass(operationsClaims({}), { companies: undefined }), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
+  });
+
+  it.each([
+    ['ids without codes', { companies: [1] }],
+    ['an empty code', { companies: [{ id: 1, code: '' }] }],
+    ['an id that is not a whole number', { companies: [{ id: 1.5, code: 'HOUZS' }] }],
+    ['no sign-in origin', { origin: undefined }],
+  ])('refuses a pass with %s', async (_label, extra) => {
+    expect(await check(await signedPass(operationsClaims({}), extra), {})).toEqual({ ok: false, reason: PassRefusal.MALFORMED });
   });
 
   it('reads the position group into the enum', async () => {

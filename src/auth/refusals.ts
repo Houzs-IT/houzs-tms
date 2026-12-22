@@ -11,6 +11,10 @@ export enum AccessRefusal {
 export enum AuthErrorCode {
   AUTH_NOT_CONFIGURED = 'auth_not_configured',
   SESSION_EXPIRED = 'session_expired',
+  PASS_NOT_SUPPORTED = 'pass_not_supported',
+  FIELD_SESSION_SCOPE = 'field_session_scope',
+  PASSWORD_CHANGE_REQUIRED = 'password_change_required',
+  PICK_A_COMPANY = 'pick_a_company',
   NOT_YOUR_COMPANY = 'not_your_company',
   FORBIDDEN = 'forbidden',
 }

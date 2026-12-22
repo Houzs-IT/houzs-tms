@@ -107,7 +107,10 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 ### D8. The TMS checks the pass locally, with no ERP call
 
 - The TMS verifies `X-Session-Pass` with the shared `SESSION_SIGNING_KEY` (Cloudflare secret). There is no ERP verify endpoint.
-- On a missing or expired pass the TMS answers 401. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+- The ERP owns sign-in. The TMS only checks whether this person may use this courier endpoint. It never signs anyone out and never changes sign-in data. The ERP frontend must not clear the login because of a TMS answer; only the ERP's own answer may do that (owner, 2026-12-22).
+- When a new pass can fix it (missing, expired, wrongly signed, from another login, or signed out), the TMS answers 401 `session_expired`. The ERP frontend makes one ordinary ERP call to pick up a renewed pass, then retries once. That is a frontend-only change.
+- When a new pass cannot fix it (older than the version in D9, or unreadable), the TMS answers 503 `pass_not_supported` with "Courier is not available yet, please contact IT." Signing in again would give the same pass (owner, 2026-12-22).
+- Crew PIN sign-ins (`origin` `field`) and sign-ins that must change their password (`origin` `password_change`) are refused with 403 on every TMS endpoint, before the company and permission checks, for `*` users and the AWB scan too. The codes are the ERP's own: `field_session_scope` and `password_change_required` (owner, 2026-12-22).
 - The pass belongs to one login: the frontend sends the login token (`Authorization: Bearer`) with it, and the TMS checks the pass's `sid` against that token, as the ERP does.
 - Sign-outs and role changes reach the TMS at once: the TMS reads the ERP's revocation list in KV `SESSION_CACHE` (read-only binding) and refuses a pass issued before a revocation. If KV fails, the request goes through, as in the ERP (owner, 2026-12-21).
 
@@ -115,7 +118,12 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
 - The ERP adds a `companies` claim and a `scm_config_writer` claim to the pass, moving the claims version from 5 to 6. `scm_config_writer` is the answer the ERP already gives its own frontend, so the TMS does not copy the ERP's settings rule (owner, 2026-12-21).
 - The TMS accepts version 6 or newer, so later ERP version bumps do not lock users out (owner, 2026-12-21).
-- The TMS checks `X-Company-Id` against it locally.
+- `companies` is a list of `{ id, code }`: the active companies the person may act in, for example `[{ "id": 1, "code": "HOUZS" }]` (owner, 2026-12-22).
+- The TMS picks the company from the pass, with no ERP call (owner, 2026-12-22):
+  - `X-Company-Id` may hold a company ID or a company code, in upper or lower case. A company the person does not belong to, or an unknown one, gets 403 `not_your_company`. The TMS does not fall back to another company as the ERP does.
+  - With no header: the person's only company. With several, the ERP site's default if they belong to it: 2990 on a 2990 site, otherwise HOUZS. If they do not, 400 `pick_a_company`.
+  - The ERP site comes from `X-Forwarded-Host`, which the ERP's `/api` proxy sets. A faked value can only choose among the person's own companies.
+- The ERP calls `bustUserSessions` when a person's company access changes, in both `PUT /users/:id/companies` and `PATCH /users/:id`, after the change is saved. Without it, a removed company keeps working until the pass expires, up to 8 hours (owner, 2026-12-22).
 
 ### D10. Courier access follows the DO rules
 

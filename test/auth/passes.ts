@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { sessionIdFor } from '@houzs-it/auth';
+import type { PassCompany } from '../../src/auth/company';
 import type { PassClaims } from '../../src/auth/pass';
 
 const TEST_SIGNING_KEY = env.SESSION_SIGNING_KEY;
@@ -20,13 +21,17 @@ export async function signToken(payload: unknown, key: string): Promise<string> 
 export const NOW = 1_800_000_000_000;
 export const LOGIN_TOKEN = 'login-token-for-tests';
 
+export const HOUZS: PassCompany = { id: 1, code: 'HOUZS' };
+export const COMPANY_2990: PassCompany = { id: 2, code: '2990' };
+
 export function operationsClaims(overrides: Partial<PassClaims>): PassClaims {
   return {
     v: 6,
     uid: 42,
     sid: '',
     iat: NOW - 60_000,
-    companies: [1],
+    companies: [HOUZS],
+    origin: null,
     permissions: ['scm.access'],
     page_access: { 'scm.sales.delivery': 'edit' },
     position_name: 'Logistic Admin',

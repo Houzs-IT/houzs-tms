@@ -1,5 +1,7 @@
 import type { MiddlewareHandler } from 'hono';
+import { PassRefusal } from '@houzs-it/auth';
 import { courierAccess, CourierNeed } from './access';
+import { CompanyRefusal, resolveCompany } from './company';
 import { verifyPass, type PassClaims } from './pass';
 import { AuthErrorCode } from './refusals';
 
@@ -14,7 +16,13 @@ export interface AuthVariables {
 }
 
 const MIN_SIGNING_KEY_LENGTH = 16;
-const COMPANY_ID = /^[1-9][0-9]{0,17}$/;
+
+const NOT_FIXED_BY_A_NEW_PASS: ReadonlySet<PassRefusal> = new Set([PassRefusal.OLD_VERSION, PassRefusal.MALFORMED]);
+
+const ERP_RESTRICTED_ORIGINS: ReadonlyMap<string, { error: AuthErrorCode; message: string }> = new Map([
+  ['field', { error: AuthErrorCode.FIELD_SESSION_SCOPE, message: 'A crew PIN sign-in cannot open courier screens.' }],
+  ['password_change', { error: AuthErrorCode.PASSWORD_CHANGE_REQUIRED, message: 'Please choose a new password before continuing.' }],
+]);
 
 /** D7, D8, D9, D10: a signed-in user with a current ERP pass, acting for a company in the pass, with the access `need` asks for. */
 export function requireCourierAccess(need: CourierNeed): MiddlewareHandler<{ Bindings: AuthBindings; Variables: AuthVariables }> {
@@ -31,13 +39,25 @@ export function requireCourierAccess(need: CourierNeed): MiddlewareHandler<{ Bin
       revocations: c.env.SESSION_CACHE,
       nowMs: Date.now(),
     });
+    if (!verdict.ok && NOT_FIXED_BY_A_NEW_PASS.has(verdict.reason)) {
+      return c.json({ error: AuthErrorCode.PASS_NOT_SUPPORTED, message: 'Courier is not available yet, please contact IT.', reason: verdict.reason }, 503);
+    }
     if (!verdict.ok) {
       return c.json({ error: AuthErrorCode.SESSION_EXPIRED, message: 'Your session has expired. Please sign in again.', reason: verdict.reason }, 401);
     }
 
-    const companyHeader = c.req.header('X-Company-Id') ?? '';
-    const companyId = COMPANY_ID.test(companyHeader) ? Number(companyHeader) : null;
-    if (companyId === null || !verdict.claims.companies.includes(companyId)) {
+    const restricted = ERP_RESTRICTED_ORIGINS.get(verdict.claims.origin ?? '');
+    if (restricted) return c.json(restricted, 403);
+
+    const company = resolveCompany({
+      companies: verdict.claims.companies,
+      companyIdOrCode: c.req.header('X-Company-Id') ?? '',
+      erpSiteHost: c.req.header('X-Forwarded-Host') ?? '',
+    });
+    if (!company.ok && company.reason === CompanyRefusal.PICK_ONE) {
+      return c.json({ error: AuthErrorCode.PICK_A_COMPANY, message: 'Please pick a company first.' }, 400);
+    }
+    if (!company.ok) {
       return c.json({ error: AuthErrorCode.NOT_YOUR_COMPANY, message: 'You do not have access to this company.' }, 403);
     }
 
@@ -47,7 +67,7 @@ export function requireCourierAccess(need: CourierNeed): MiddlewareHandler<{ Bin
     }
 
     c.set('user', verdict.claims);
-    c.set('companyId', companyId);
+    c.set('companyId', company.companyId);
     await next();
   };
 }
