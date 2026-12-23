@@ -123,3 +123,33 @@ typescriptTester.run('no-as-never', houzsPlugin.rules['no-as-never'], {
   valid: ['const n = value as number;', 'const n = value as unknown;'],
   invalid: [{ code: 'const n = value as never;', errors: [{ messageId: 'asNever' }] }],
 });
+
+const TABLES = "import { deliveryOrders } from './schema';\n";
+
+typescriptTester.run('company-scope', houzsPlugin.rules['company-scope'], {
+  valid: [
+    `${TABLES}db.select().from(deliveryOrders).where(eq(deliveryOrders.companyId, companyId)).limit(1);`,
+    `${TABLES}db.update(deliveryOrders).set({ a: 1 }).where(and(eq(deliveryOrders.id, id), eq(deliveryOrders.companyId, companyId)));`,
+    `${TABLES}db.insert(deliveryOrders).values({ companyId, a: 1 });`,
+    'db.select().from(alreadyScoped);',
+    'sql`SELECT 1 FROM scm.delivery_orders WHERE company_id = ${id}`;',
+    'Array.from(deliveryOrders);',
+  ],
+  invalid: [
+    { code: `${TABLES}db.select().from(deliveryOrders);`, errors: [{ messageId: 'unscoped' }] },
+    { code: `${TABLES}db.select({ companyId: deliveryOrders.companyId }).from(deliveryOrders).where(eq(deliveryOrders.id, id));`, errors: [{ messageId: 'unscoped' }] },
+    { code: `${TABLES}db.select().from(deliveryOrders).orderBy(deliveryOrders.companyId);`, errors: [{ messageId: 'unscoped' }] },
+    { code: `${TABLES}db.update(deliveryOrders).set({ companyId }).where(eq(deliveryOrders.id, id));`, errors: [{ messageId: 'unscoped' }] },
+    { code: `${TABLES}db.delete(deliveryOrders);`, errors: [{ messageId: 'unscoped' }] },
+    { code: `${TABLES}db.insert(deliveryOrders).values({ a: 1 });`, errors: [{ messageId: 'unscoped' }] },
+    { code: 'sql`UPDATE scm.delivery_orders SET courier_status = NULL`;', errors: [{ messageId: 'unscoped' }] },
+  ],
+});
+
+typescriptTester.run('counted-database-client', houzsPlugin.rules['counted-database-client'], {
+  valid: ["import postgres from 'postgres';\nconst sql = countPoolerBytes(postgres(address, options));"],
+  invalid: [
+    { code: "import postgres from 'postgres';\nconst sql = postgres(address);", errors: [{ messageId: 'uncounted' }] },
+    { code: "import connect from 'postgres';\nconst db = drizzle(connect(address));", errors: [{ messageId: 'uncounted' }] },
+  ],
+});

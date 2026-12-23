@@ -91,6 +91,17 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 
 Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
+The parcel list, when the ERP's DO status is CANCELLED (owner, 2026-12-23):
+
+| `courier_status` | Shown as | Red | Found by |
+| --- | --- | --- | --- |
+| empty | Cancelled | no | CANCELLED, not NOT_BOOKED |
+| CANCELLED | Cancelled | no | CANCELLED |
+| anything else | the courier status | yes, because the courier may still come | the courier status |
+
+- An old error does not make a cancelled DO red. A cancelled DO stays in the list and is not counted among the SO's parcels.
+- The list can also be filtered by one problem: PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED, RETURNED. PROBLEM still finds them all, also a code nobody knows. These are words for the filter, not values of the database enum. Each adapter's status table says which of its codes mean which problem, so the filter always agrees with the words staff see (owner, 2026-12-23).
+
 ### D6. Uppercase enums
 
 - Every fixed-value column is an uppercase Postgres enum in `tms`. Input is uppercased at the API edge and an unknown value gets a 400. Adding a value is an IRREVERSIBLE migration.
@@ -189,6 +200,10 @@ The TMS checks in this order, from the pass only:
 | `tms` schema, except the migration history | yes | yes |
 
 - `tms_app` sees and changes postage DOs only (owner, 2026-12-22). The ERP has row level security on for every `scm` table, so without a policy the login sees no rows at all. The policies let in `delivery_type = 'POSTAGE'` and nothing else, so a TMS fault cannot touch a lorry DO.
+- The database also limits `tms_app` to one company at a time (owner, 2026-12-23). Each transaction sets `tms.company_id`, and the policies on `scm.delivery_orders` and on every `tms` table except the migration history let in only that company's rows, for reading and writing. With no company set, reads find no rows and an insert is refused.
+  - The setting lasts for one transaction, because Hyperdrive gives the same connection to other requests.
+  - `inCompany` in `src/db/client.ts` is the only way to the database, and it needs a company. Queries still filter by `company_id` themselves.
+  - A new `tms` table needs the same policy; a database test fails without it.
 - The migration creates `tms_app` without a password. The owner sets it, so it never enters the code.
 
 ### D14. The TMS will own all DOs, in stages
@@ -316,7 +331,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
-- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.2.0 (D11).
+- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.4 (the version the ERP runs), `@houzs-it/auth` v0.2.0 (D11).
 - Why these versions: the latest that fit. postgres.js 4 is not yet supported by `egress-tracking`. Linting uses oxlint because `typescript-eslint` stops below TypeScript 6.1 (owner, 2026-12-22). oxlint calls its JS plugin system alpha and the house rules run on it, so versions are pinned exactly and `scripts/oxlint/config.test.mjs` fails if the rules stop loading. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 is the fallback; for linting it is TypeScript 6.0.3 with ESLint 10 and `typescript-eslint`.
 
 ### D23. How documents are kept
@@ -337,6 +352,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
 | SPX stops sending webhook messages after repeated refusals. The webhook endpoint must answer 200 within 3 seconds, also for a signed message it cannot read. | when the webhook endpoint is built (spx-20) |
+| The webhook and the hourly status check have no signed-in user, so they do not know the company at the start, and the database gives them no rows without one (D13). Decide how each finds its company. | owner, when they are built (spx-20 and the hourly check) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |

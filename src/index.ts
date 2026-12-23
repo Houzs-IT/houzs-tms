@@ -1,7 +1,18 @@
+import { callerPath, withEgressCaller } from '@houzs-it/egress-tracking';
 import { Hono } from 'hono';
+import { ApiErrorCode, errorForLog } from './routes/errors';
+import { parcelRoutes } from './routes/parcels';
 
 export const app = new Hono();
 
+app.use((c, next) => withEgressCaller(callerPath(c.req.method, new URL(c.req.url).pathname), next));
+
 app.get('/api/tms/health', (c) => c.json({ ok: true }));
+app.route('/api/tms/parcels', parcelRoutes);
+
+app.onError((error, c) => {
+  console.error({ event: 'request-failed', method: c.req.method, path: c.req.path, ...errorForLog(error) });
+  return c.json({ error: ApiErrorCode.SERVER_ERROR, message: 'Something went wrong. Please try again.' }, 500);
+});
 
 export default app;

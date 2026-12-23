@@ -16,6 +16,10 @@ const TSCONFIG = JSON.stringify({
 });
 
 const PLANTED = `/* eslint-disable */
+import connect from 'postgres';
+import { orders } from './schema';
+export const client = connect('address');
+export const query = (db: { from: (table: string) => string }): string => db.from(orders);
 enum Level { VIEW = 'view' }
 // this explains the next line
 export const same = (raw: string): boolean => raw === Level.VIEW;
@@ -35,6 +39,8 @@ export const first = (kept: string, _extra: string): string => kept;
 
 const EXPECTED = [
   'eslint(no-unused-vars)',
+  'houzs(company-scope)',
+  'houzs(counted-database-client)',
   'houzs(no-abbreviated-names)',
   'houzs(no-as-never)',
   'houzs(no-imperative-timers)',
@@ -47,6 +53,8 @@ const EXPECTED = [
 ];
 
 const UNUSED = ['_dead', '_extra', '_leftover'];
+
+const PLANTED_TABLE = "export const orders = 'orders';\n";
 
 const PLANTED_CONFIG = 'export const loose = (value: any): number => value;\n';
 
@@ -70,7 +78,7 @@ function lintProject(files) {
 
 it('npm run lint reports the house rules, the type-aware rules and unused _ names, and eslint-disable cannot turn them off', () => {
   assert.equal(LINTER, 'oxlint');
-  const run = lintProject({ 'src/planted.ts': PLANTED, 'vitest.config.ts': PLANTED_CONFIG });
+  const run = lintProject({ 'src/planted.ts': PLANTED, 'src/schema.ts': PLANTED_TABLE, 'vitest.config.ts': PLANTED_CONFIG });
   const { diagnostics } = JSON.parse(run.stdout);
   const unused = diagnostics.filter(({ code }) => code === 'eslint(no-unused-vars)').map(({ message }) => message);
   assert.deepEqual(unused.map((message) => /'([^']+)'/.exec(message)?.[1]).sort(), UNUSED);

@@ -17,12 +17,14 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "resolveJsonModule": true
   },
   "include": [
     "worker-configuration.d.ts",
     "src/**/*.ts",
     "test/**/*.ts",
+    "test-db/**/*.ts",
     "vitest.config.ts"
   ]
 }

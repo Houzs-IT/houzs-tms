@@ -15,6 +15,17 @@ export enum CourierStatus {
   CANCELLED = 'CANCELLED',
 }
 
+/** What went wrong with a PROBLEM parcel. For filtering and labels only; the database stores PROBLEM and the courier's code (D5). */
+export enum ProblemStatus {
+  PICKUP_FAILED = 'PICKUP_FAILED',
+  ON_HOLD = 'ON_HOLD',
+  DAMAGED = 'DAMAGED',
+  LOST = 'LOST',
+  RETURNING = 'RETURNING',
+  RETURN_FAILED = 'RETURN_FAILED',
+  RETURNED = 'RETURNED',
+}
+
 /** Who fixes a failure: DATA is Purchasing, SYSTEM is IT. A courier error nobody recognises is SYSTEM (D24). */
 export enum CourierErrorKind {
   DATA = 'DATA',
@@ -160,11 +171,10 @@ export interface CourierLimits {
   maxAddressLength: number;
 }
 
-/** What one of the courier's own status codes means: our status, and the words staff see. */
-export interface StatusMeaning {
-  status: CourierStatus;
-  label: string;
-}
+/** What one of the courier's own status codes means: our status, which problem it is if any, and the words staff see. */
+export type StatusMeaning =
+  | { status: Exclude<CourierStatus, CourierStatus.PROBLEM>; label: string }
+  | { status: CourierStatus.PROBLEM; problem: ProblemStatus; label: string };
 
 /** The two ways to look a parcel up. */
 export enum FindBy {

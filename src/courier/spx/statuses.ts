@@ -1,4 +1,4 @@
-import { CourierStatus, type StatusMeaning } from '../courier';
+import { CourierStatus, ProblemStatus, type StatusMeaning } from '../courier';
 
 /** SPX's order status codes. */
 export enum SpxStatusCode {
@@ -28,13 +28,13 @@ export const SPX_STATUSES: ReadonlyMap<string, StatusMeaning> = new Map<string, 
   [SpxStatusCode.PENDING_PICKUP, { status: CourierStatus.BOOKED, label: 'Pending Pickup' }],
   [SpxStatusCode.IN_TRANSIT, { status: CourierStatus.IN_TRANSIT, label: 'In Transit' }],
   [SpxStatusCode.DELIVERING, { status: CourierStatus.DELIVERING, label: 'Delivering' }],
-  [SpxStatusCode.ON_HOLD, { status: CourierStatus.PROBLEM, label: 'On Hold' }],
+  [SpxStatusCode.ON_HOLD, { status: CourierStatus.PROBLEM, problem: ProblemStatus.ON_HOLD, label: 'On Hold' }],
   [SpxStatusCode.DELIVERED, { status: CourierStatus.DELIVERED, label: 'Delivered' }],
-  [SpxStatusCode.PICKUP_FAILED, { status: CourierStatus.PROBLEM, label: 'Pickup Failed' }],
-  [SpxStatusCode.DAMAGED, { status: CourierStatus.PROBLEM, label: 'Damaged' }],
-  [SpxStatusCode.LOST, { status: CourierStatus.PROBLEM, label: 'Lost' }],
-  [SpxStatusCode.RETURNING, { status: CourierStatus.PROBLEM, label: 'Returning' }],
-  [SpxStatusCode.RETURN_FAILED, { status: CourierStatus.PROBLEM, label: 'Return Failed' }],
-  [SpxStatusCode.RETURNED, { status: CourierStatus.PROBLEM, label: 'Returned' }],
+  [SpxStatusCode.PICKUP_FAILED, { status: CourierStatus.PROBLEM, problem: ProblemStatus.PICKUP_FAILED, label: 'Pickup Failed' }],
+  [SpxStatusCode.DAMAGED, { status: CourierStatus.PROBLEM, problem: ProblemStatus.DAMAGED, label: 'Damaged' }],
+  [SpxStatusCode.LOST, { status: CourierStatus.PROBLEM, problem: ProblemStatus.LOST, label: 'Lost' }],
+  [SpxStatusCode.RETURNING, { status: CourierStatus.PROBLEM, problem: ProblemStatus.RETURNING, label: 'Returning' }],
+  [SpxStatusCode.RETURN_FAILED, { status: CourierStatus.PROBLEM, problem: ProblemStatus.RETURN_FAILED, label: 'Return Failed' }],
+  [SpxStatusCode.RETURNED, { status: CourierStatus.PROBLEM, problem: ProblemStatus.RETURNED, label: 'Returned' }],
   [SpxStatusCode.CANCELLED, { status: CourierStatus.CANCELLED, label: 'Cancelled' }],
 ]);

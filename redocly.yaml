@@ -4,3 +4,5 @@ extends:
 apis:
   erp-internal:
     root: contracts/erp-internal.openapi.json
+  tms:
+    root: contracts/tms.openapi.json

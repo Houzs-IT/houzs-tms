@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import postgres from 'postgres';
 import { testDatabaseOptions } from '../lib/database-address.mjs';
 import { onMigrationDatabase } from '../lib/migration-database.mjs';
 import { readMigrations, reverseNewestMigration, runMigrations } from '../lib/run-migrations.mjs';
+import { resetToErpOnly } from '../lib/test-database.mjs';
 
 const options = testDatabaseOptions(process.env.TMS_TEST_DATABASE_URL);
 
 const MIGRATIONS = readMigrations('migrations');
-const ERP_STAND_IN = readFileSync('scripts/db/erp-stand-in.sql', 'utf8');
 
 const NO_PERMISSION = { code: '42501' };
 const DUPLICATE = { code: '23505' };
@@ -22,16 +21,13 @@ const WAREHOUSE = '8a2b4c6d-0000-4000-8000-000000000003';
 
 const sql = postgres({ ...options, max: 4, prepare: false, onnotice: () => undefined });
 
-async function emptyDatabase() {
-  await sql.unsafe('DROP SCHEMA IF EXISTS tms CASCADE; DROP SCHEMA IF EXISTS scm CASCADE; DROP ROLE IF EXISTS tms_app;');
-  await sql.unsafe(ERP_STAND_IN);
-}
+const emptyDatabase = () => resetToErpOnly(sql);
 
 const erpShape = async () => ({
   columns: await sql`SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'scm' ORDER BY 1, 2`,
   constraints: await sql`SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE connamespace = 'scm'::regnamespace ORDER BY 1`,
   indexes: await sql`SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'scm' ORDER BY 1`,
-  policies: await sql`SELECT policyname FROM pg_policies WHERE schemaname = 'scm' ORDER BY 1`,
+  policies: await sql`SELECT policyname, cmd, roles::text, qual, with_check FROM pg_policies WHERE schemaname = 'scm' ORDER BY 1`,
   rights: await sql`SELECT relname, coalesce(relacl, acldefault('r', relowner))::text AS rights, relrowsecurity FROM pg_class WHERE relnamespace = 'scm'::regnamespace AND relkind = 'r' ORDER BY 1`,
   columnRights: await sql`SELECT attrelid::regclass::text AS table_name, attname, attacl::text FROM pg_attribute WHERE attrelid = 'scm.delivery_orders'::regclass AND attnum > 0 AND NOT attisdropped AND attacl <> '{}' ORDER BY 2`,
 });
@@ -41,9 +37,15 @@ const tmsObjects = () => sql`
   UNION ALL SELECT typname FROM pg_type WHERE typnamespace = 'tms'::regnamespace AND typtype = 'e'
   UNION ALL SELECT rolname FROM pg_roles WHERE rolname = 'tms_app' ORDER BY 1`;
 
+const tmsProtection = async () => ({
+  tables: await sql`SELECT relname, relrowsecurity FROM pg_class WHERE relnamespace = 'tms'::regnamespace AND relkind = 'r' ORDER BY 1`,
+  policies: await sql`SELECT tablename, policyname, cmd, roles::text, qual, with_check FROM pg_policies WHERE schemaname = 'tms' ORDER BY 1, 2`,
+});
+
 const asTmsApp = (work) =>
   sql.begin(async (tx) => {
     await tx`SET LOCAL ROLE tms_app`;
+    await tx`SELECT set_config('tms.company_id', ${String(HOUZS)}, true)`;
     return work(tx);
   });
 
@@ -144,6 +146,24 @@ describe('reversing a migration', () => {
     assert.deepEqual(await history(), []);
     assert.deepEqual(await runMigrations(sql, MIGRATIONS), names);
     assert.deepEqual(await database(), before);
+  });
+
+  it('gives back the rights from before the company limit, and can add the limit again (D13)', async () => {
+    const position = names.findIndex((name) => name.endsWith('_company_limit.sql'));
+    const [limit, later] = [names[position], names.slice(position + 1)];
+    assert.ok(limit);
+    const protection = async () => ({ erp: await erpShape(), tms: await tmsProtection() });
+    await emptyDatabase();
+    await runMigrations(sql, MIGRATIONS.slice(0, position));
+    const before = await protection();
+    await runMigrations(sql, MIGRATIONS.slice(0, position + 1));
+    const limited = await protection();
+    assert.notDeepEqual(limited, before);
+    await runMigrations(sql, MIGRATIONS);
+    for (const name of [...later.toReversed(), limit]) await reverseNewestMigration(sql, MIGRATIONS, name);
+    assert.deepEqual(await protection(), before);
+    await runMigrations(sql, MIGRATIONS.slice(0, position + 1));
+    assert.deepEqual(await protection(), limited);
   });
 
   it('lets a corrected file run', async () => {
