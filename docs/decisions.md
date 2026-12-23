@@ -270,7 +270,14 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Weight must be over 0.1 kg, not equal to it, as SPX's own documentation says.
 - The fake courier keeps its orders in `tms.fake_courier_orders`, added in the migrations step, with `company_id` like every table. It holds no customer name, phone or address. Until then only the tests keep orders, in memory.
 - The fake uses its own status codes, not SPX's numbers, so code that relies on SPX codes fails in tests. Customer postcodes 00001, 00002 and 00003 give a data failure, a system failure and a lost reply.
-- `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake now and SPX later.
+- `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake and SPX.
+- The SPX adapter is built before the API key arrives, from SPX's public API pages (owner, 2026-12-23), so the key only has to be put in, tested and switched on. Until then it is tested against a stand-in for SPX that checks our signatures.
+  - The SPX address is in `wrangler.jsonc`: SPX's test system for staging, the real one for production. The login is four Cloudflare secrets: `SPX_APP_ID`, `SPX_APP_SECRET`, `SPX_USER_ID` and `SPX_USER_SECRET`. The app secret also checks SPX's webhook messages.
+  - When SPX refuses a create or cancel, the adapter looks the parcel up before it answers "failed". If it cannot look, it answers "not sure".
+  - An internal SPX error (99xxx), a lost reply or an answer that leaves a parcel out is "not sure" for create and cancel.
+  - Fees are asked one parcel at a time, because SPX documents no order id in that request. Names and phones are not sent for a price.
+  - One label file holds at most 30 parcels. SPX's pages say 30 in one place and 100 in another. Parcels over 30 come back as "print in the next batch".
+  - SPX can take a second or more to show a new order, so "no such order" just after a "not sure" create is not final. Sending the same order ref again is safe while SPX refuses used refs.
 - Review of PR 6 (owner, 2026-12-22):
   - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff never see "not sure".
   - A phone number with an extra 0 is refused, not corrected.
@@ -317,6 +324,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
 | spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
+| SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
+| SPX stops sending webhook messages after repeated refusals. The webhook endpoint must answer 200 within 3 seconds, also for a signed message it cannot read. | when the webhook endpoint is built (spx-20) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
@@ -328,7 +337,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 3. Auth.
 4. Courier interface and fake courier, with tests.
 5. Migrations.
-6. Endpoints in task order spx-09, 22, 10, 11, 12, 13, 14, 15, 16, 17, 18.
-7. Real SPX (spx-19 to 21) when the API key arrives.
+6. SPX adapter from the public API pages, ahead of the key (moved up by the owner, 2026-12-23).
+7. Endpoints in task order spx-09, 22, 10, 11, 12, 13, 14, 15, 16, 17, 18.
+8. When the API key arrives: put the login in, register the webhook address, run the whole flow in SPX's test system, answer the open SPX questions, then switch on (rest of spx-19 to 21).
 
 Before step 2 the owner creates the GitHub repo, and later the database logins, Hyperdrive configs, and Cloudflare secrets.

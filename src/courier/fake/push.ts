@@ -1,4 +1,6 @@
 import { PushOutcome, type PushReading, type PushRequest } from '../courier';
+import { hmacHex, hmacMatches } from '../hmac';
+import { parsedJson } from '../json';
 import { FAKE_STATUSES } from './statuses';
 
 /** The header that carries the fake courier's signature of the raw body. */
@@ -14,23 +16,9 @@ export interface FakePushBody {
   billedWeightG: number | null;
 }
 
-const signingKey = (secret: string) =>
-  crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-
-const toHex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-
-const fromHex = (hex: string) => (/^([0-9a-f]{2})+$/.test(hex) ? Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16)) : null);
-
 /** Signs a body the way the fake courier's webhook does. */
 export async function signedFakePush(body: string, secret: string): Promise<PushRequest> {
-  const signature = await crypto.subtle.sign('HMAC', await signingKey(secret), new TextEncoder().encode(body));
-  return { headers: new Headers({ [FAKE_SIGNATURE_HEADER]: toHex(new Uint8Array(signature)) }), body };
-}
-
-async function signatureMatches(request: PushRequest, secret: string): Promise<boolean> {
-  const signature = fromHex(request.headers.get(FAKE_SIGNATURE_HEADER) ?? '');
-  if (signature === null) return false;
-  return crypto.subtle.verify('HMAC', await signingKey(secret), signature, new TextEncoder().encode(request.body));
+  return { headers: new Headers({ [FAKE_SIGNATURE_HEADER]: await hmacHex(body, secret) }), body };
 }
 
 const isNumberOrNull = (value: unknown) => value === null || typeof value === 'number';
@@ -49,17 +37,9 @@ function isFakePushBody(value: unknown): value is FakePushBody {
   );
 }
 
-function parsedJson(body: string): unknown {
-  try {
-    return JSON.parse(body);
-  } catch {
-    return null;
-  }
-}
-
 /** Checks the signature first, then reads the push. */
 export async function readFakePush(request: PushRequest, secret: string): Promise<PushReading> {
-  if (!(await signatureMatches(request, secret))) return { outcome: PushOutcome.BAD_SIGNATURE };
+  if (!(await hmacMatches(request.headers.get(FAKE_SIGNATURE_HEADER) ?? '', request.body, secret))) return { outcome: PushOutcome.BAD_SIGNATURE };
   const body = parsedJson(request.body);
   if (!isFakePushBody(body)) return { outcome: PushOutcome.UNREADABLE };
   return {
