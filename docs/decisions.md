@@ -91,7 +91,12 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 
 Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
-The parcel list, when the ERP's DO status is CANCELLED (owner, 2026-12-23):
+The parcel list is `GET /api/tms/parcels` (owner, 2026-12-23):
+
+- `contracts/tms.openapi.json` holds the path, the filters and the answer's fields. The ERP frontend builds against it.
+- Parcels are grouped by SO, 50 SOs a page, highest SO number first. That stands in for "newest first", because `tms_app` cannot read the date a DO was created (D13).
+
+When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 
 | `courier_status` | Shown as | Red | Found by |
 | --- | --- | --- | --- |
@@ -329,6 +334,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Database login | `tms_app`, own Hyperdrive | the same, on staging |
 | Active courier | OFF, then FAKE, then SPX | FAKE |
 
+- Query caching is off on both of the TMS's Hyperdrive configs (owner, 2026-12-23). It is on by default and can give an answer up to 75 seconds old, so a parcel just booked could still show as not booked.
 - CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
 - Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.4 (the version the ERP runs), `@houzs-it/auth` v0.2.0 (D11).
