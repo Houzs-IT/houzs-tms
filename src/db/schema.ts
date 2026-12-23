@@ -1,5 +1,6 @@
 import { bigint, integer, jsonb, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
-import { CourierCode, CourierErrorKind, CourierStatus } from '../courier/courier';
+import type { BookingJobRequest, BookingResult } from '../booking/booking-result';
+import { CourierCode, CourierErrorKind, CourierStatus, type ParcelToShip } from '../courier/courier';
 import type { FakeOrder } from '../courier/fake/store';
 
 /** The ERP's status of a DO. */
@@ -27,6 +28,14 @@ export enum AttemptOutcome {
   NOT_SURE = 'NOT_SURE',
 }
 
+/** How the TMS came to know a status. MANUAL is a look-up because staff pressed a button. */
+export enum EventSource {
+  WEBHOOK = 'WEBHOOK',
+  HOURLY_CHECK = 'HOURLY_CHECK',
+  MANUAL = 'MANUAL',
+  FAKE = 'FAKE',
+}
+
 const scm = pgSchema('scm');
 const tms = pgSchema('tms');
 
@@ -37,6 +46,7 @@ const courierStatus = tms.enum('courier_status', CourierStatus);
 const courierErrorKind = tms.enum('courier_error_kind', CourierErrorKind);
 
 const attemptOutcome = tms.enum('courier_attempt_outcome', AttemptOutcome);
+const eventSource = tms.enum('courier_event_source', EventSource);
 
 const instant = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -81,7 +91,13 @@ export const deliveryOrders = scm.table('delivery_orders', {
   cancelReason: text('courier_cancel_reason'),
 });
 
-/** Every attempt to create a courier order, with the exact order sent (D16). */
+/** The exact order sent to the courier (D16), with the warehouse that `returnTo` came from. */
+export interface SentOrder extends ParcelToShip {
+  pickupSlot: { start: string; end: string };
+  returnWarehouseId: string | null;
+}
+
+/** Every attempt to create a courier order. `answeredAt` stays empty while there is no answer. */
 export const createAttempts = tms.table('courier_create_attempts', {
   id: uuid('id').primaryKey().defaultRandom(),
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
@@ -92,10 +108,36 @@ export const createAttempts = tms.table('courier_create_attempts', {
   outcome: attemptOutcome('outcome').notNull(),
   errorCode: text('error_code'),
   errorMessage: text('error_message'),
-  request: jsonb('request'),
+  request: jsonb('request').$type<SentOrder>(),
   reply: jsonb('reply'),
   itToldAt: instant('it_told_at'),
   createdAt: instant('created_at').notNull().defaultNow(),
+  answeredAt: instant('answered_at'),
+});
+
+/** Every status the courier gave a parcel (D5). `processedAt` stays empty until the ERP has it. */
+export const statusEvents = tms.table('courier_status_events', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  courier: courierCode('courier_code').notNull(),
+  trackingNo: text('tracking_no').notNull(),
+  statusCode: text('status_code').notNull(),
+  status: courierStatus('courier_status'),
+  occurredAt: instant('occurred_at').notNull(),
+  receivedAt: instant('received_at').notNull(),
+  source: eventSource('source').notNull(),
+  raw: jsonb('raw').notNull(),
+  processedAt: instant('processed_at'),
+});
+
+/** One press of the booking button (D24). It is finished once it has results. */
+export const bookingJobs = tms.table('booking_jobs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  requestedBy: bigint('requested_by', { mode: 'number' }).notNull(),
+  request: jsonb('request').$type<BookingJobRequest>().notNull(),
+  results: jsonb('results').$type<BookingResult[]>(),
+  finishedAt: instant('finished_at'),
 });
 
 /** Where the fake courier keeps its orders on staging (D24). `history` holds each time as text. */

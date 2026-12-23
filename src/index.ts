@@ -1,5 +1,7 @@
 import { callerPath, withEgressCaller } from '@houzs-it/egress-tracking';
 import { Hono } from 'hono';
+import type { BookingBindings } from './booking/context';
+import { handleBookingMessages, type BookingMessage } from './booking/jobs';
 import { bookingRoutes } from './routes/booking';
 import { ApiErrorCode, errorForLog } from './routes/errors';
 import { parcelRoutes } from './routes/parcels';
@@ -19,4 +21,7 @@ app.onError((error, c) => {
   return c.json({ error: ApiErrorCode.SERVER_ERROR, message: 'Something went wrong. Please try again.' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  queue: (batch, bindings) => withEgressCaller('queue booking', () => handleBookingMessages(batch, bindings)),
+} satisfies ExportedHandler<BookingBindings, BookingMessage>;

@@ -2,6 +2,7 @@ name: houzs-tms-test-db
 services:
   postgres:
     image: ${TEST_POSTGRES_IMAGE:-postgres:17-alpine}
+    command: postgres -c max_connections=500
     environment:
       POSTGRES_PASSWORD: local-test-only
       POSTGRES_DB: houzs_tms_test

@@ -814,7 +814,7 @@
         "tags": [
           "Parcels"
         ],
-        "description": "For the first try and for every retry. Safe to repeat: a DO never gets two courier orders. Each DO gets its own answer, in the order asked. Needs Courier manage.",
+        "description": "For the first try and for every retry. Safe to repeat: a DO never gets two courier orders. Booking runs in the background: a 202 gives a jobId, and GET /parcels/bookings/{jobId} gives the results. Ask it every few seconds until finishedAt is set. An order the courier already has is finished even while the courier is switched off for new orders. Needs Courier manage.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -851,13 +851,15 @@
         },
         "responses": {
           "200": {
-            "description": "Every DO was handled. Read each result.",
+            "description": "The queue was not available, so the DOs were booked in this request. Read each result.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BookParcelsResult"
+                  "$ref": "#/components/schemas/BookingJob"
                 },
                 "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": "2026-12-23T08:00:04.000Z",
                   "parcels": [
                     {
                       "doId": "6f1c2a3e-0000-4000-8000-000000000001",
@@ -865,9 +867,25 @@
                       "result": "BOOKED",
                       "trackingNo": "SPXMY000000000001",
                       "feeEstimateSen": 950,
-                      "error": null
+                      "error": null,
+                      "note": null
                     }
                   ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The job is saved and waits in the queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingJob"
+                },
+                "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": null,
+                  "parcels": []
                 }
               }
             }
@@ -929,7 +947,149 @@
             }
           },
           "503": {
-            "description": "Courier is not switched on for this company or not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`), or the ERP did not answer (`erp_unavailable`). Nothing was sent to the courier.",
+            "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parcels/bookings/{jobId}": {
+      "get": {
+        "operationId": "getBooking",
+        "summary": "The results of a booking",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "finishedAt is null and parcels is empty while the job waits or runs. If it is still null after 5 minutes, say that it takes too long and let staff press the button again; that is safe. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The jobId that POST /parcels/book gave.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingJob"
+                },
+                "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": "2026-12-23T08:00:04.000Z",
+                  "parcels": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "result": "BOOKED",
+                      "trackingNo": "SPXMY000000000001",
+                      "feeEstimateSen": 950,
+                      "error": null,
+                      "note": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No company was picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "pick_a_company",
+                  "message": "Please pick a company first."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The company has no booking with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "booking_not_found",
+                  "message": "This booking was not found."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1149,7 +1309,7 @@
           },
           "needsAttention": {
             "type": "boolean",
-            "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed. DO cancelled: there is a courier order that is not cancelled, so the courier may still come."
+            "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed or is not finished. DO cancelled: there is, or may be, a courier order that is not cancelled, so the courier may still come."
           },
           "bookedAt": {
             "type": [
@@ -1656,7 +1816,8 @@
           "result",
           "trackingNo",
           "feeEstimateSen",
-          "error"
+          "error",
+          "note"
         ],
         "properties": {
           "doId": {
@@ -1679,7 +1840,7 @@
               "ERP_PENDING",
               "CANCELLED"
             ],
-            "description": "BOOKED: done, the DO is Confirmed. FAILED: the courier has no order; fix it and book again. NOT_CONFIRMED: the courier did not say; the DO is locked, book again to ask. ERP_PENDING: the courier has the order but the ERP is not updated; book again to finish. CANCELLED: the courier order and the DO are cancelled; make a new parcel."
+            "description": "BOOKED: done, the DO is Confirmed, or further when the courier already collected the parcel. FAILED: the courier has no order; fix it and book again. NOT_CONFIRMED: the courier did not say; the DO is locked, book again to ask. ERP_PENDING: the courier has the order but the ERP is not updated, or the order could not be cancelled; the error says what to do. CANCELLED: the courier order and the DO are cancelled; make a new parcel."
           },
           "trackingNo": {
             "type": [
@@ -1702,17 +1863,39 @@
                 "type": "null"
               }
             ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Something to show staff although nothing is wrong, for example that an earlier order at the courier is used."
           }
         }
       },
-      "BookParcelsResult": {
+      "BookingJob": {
         "type": "object",
         "required": [
+          "jobId",
+          "finishedAt",
           "parcels"
         ],
         "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while the job waits or runs."
+          },
           "parcels": {
             "type": "array",
+            "description": "One result per DO, in the order asked. Empty until the job is finished.",
             "items": {
               "$ref": "#/components/schemas/BookingResult"
             }

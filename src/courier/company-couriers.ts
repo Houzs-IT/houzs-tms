@@ -16,7 +16,8 @@ export interface CourierBindings extends SpxSettings {
 /** The name staff see for each courier. */
 export const COURIER_NAMES: Record<ShownCourier, string> = { [CourierCode.SPX]: 'SPX' };
 
-const SHOWN_COURIERS: ShownCourier[] = [CourierCode.SPX];
+/** Every courier staff may see, switched on or not. */
+export const SHOWN_COURIERS: ShownCourier[] = [CourierCode.SPX];
 
 // shortcut: the fake stands in for SPX only, store which courier it plays when a second one is simulated
 /** The courier staff see for a stored one. */
@@ -37,6 +38,7 @@ export class CompanyCouriers {
   }
 
   forNewOrders(shown: ShownCourier): Courier | null {
+    if (!this.active.includes(shown)) return null;
     return this.withCode(this.#bindings.SIMULATED_COURIERS.includes(shown) ? CourierCode.FAKE : shown);
   }
 

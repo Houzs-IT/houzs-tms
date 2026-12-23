@@ -60,17 +60,20 @@ When staff are waiting (creating drafts, booking), the TMS does not repeat a cal
    - From IN_TRANSIT or DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
 6. **Postage delivered.**
    - IN_TRANSIT to DELIVERED, `delivered_at` = `deliveredAt`, then the ERP's SO check. `soDelivered` is true when this call made the SO Delivered.
-   - From DRAFT (the pickup event was missed): the ERP does endpoint 5's work first, with `dispatched_at` = `deliveredAt`. Status only moves forward (D5).
+   - From LOADED (Confirmed) or DRAFT (the pickup event was missed): the ERP does endpoint 5's work first, customer email included, with `dispatched_at` = `deliveredAt`. Status only moves forward (D5).
    - The courier sends no proof-of-delivery photo or signature, so the ERP's "Delivery Completed" WhatsApp does not fire (D18).
    - From DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
 7. **Cancel postage DO.** After the courier order is cancelled, or for a draft that never got a courier order. DRAFT or LOADED (Confirmed) to CANCELLED; from LOADED the stock is put back (D3). From CANCELLED: `alreadyDone`. From any other status: `wrong_status`, because the parcel has been picked up. The TMS also keeps the reason in `courier_cancel_reason`.
 8. **Bell alert.** Through the ERP's personal-notice bell. The TMS writes title and body in plain words, with no customer phone or address.
 9. **Postage DOs confirmed.** Called when the courier has accepted the orders. DRAFT to LOADED, which staff see as Confirmed, and stock is deducted, as for a lorry DO (D3).
+   - The DO must have `courier_tracking_no`; the TMS saves it before it calls. Without one the DO is refused with `wrong_status` (D17).
    - No customer email here.
    - Goods can be gone since the draft was made, for example taken by another DO. Then that DO is refused and the TMS cancels its courier order and the DO. Two calls at the same time for the same goods: one is refused.
    - `cannotShip` of endpoint 1 gives the same answer without changing anything. The TMS reads it just before it asks the courier, so a refusal here is rare.
 
 The ERP refuses staff edits and cancels on a postage DO while `courier_order_ref` is set (D17). Endpoints 5, 6, 7 and 9 still work on it.
+
+The ERP also refuses every status change by staff on a postage DO, the Operations lead's revert included (D17). Only endpoints 5, 6, 7 and 9 move it. The one exception: staff may cancel a draft whose `courier_order_ref` is empty.
 
 | `kind` | Who gets it | `doId` |
 | --- | --- | --- |

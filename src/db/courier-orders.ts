@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
-import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders } from './schema';
+import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, type SentOrder } from './schema';
 
 export type DeliveryOrderRow = typeof deliveryOrders.$inferSelect;
 
@@ -20,6 +20,7 @@ export interface LastAttempt {
   id: string;
   isRunning: boolean;
   ageSeconds: number;
+  secondsSinceAnswer: number;
 }
 
 const errorColumns = (kind: CourierErrorKind, message: string) => ({ lastErrorKind: kind, lastErrorMessage: message });
@@ -48,6 +49,7 @@ export async function findLastAttempts(db: CompanyDatabase, companyId: number, d
       id: createAttempts.id,
       isRunning: sql<boolean>`(${createAttempts.outcome} = ${AttemptOutcome.NOT_SURE} AND ${createAttempts.errorMessage} IS NULL)`,
       ageSeconds: sql<number>`extract(epoch FROM now() - ${createAttempts.createdAt})::int`,
+      secondsSinceAnswer: sql<number>`extract(epoch FROM now() - coalesce(${createAttempts.answeredAt}, ${createAttempts.createdAt}))::int`,
     })
     .from(createAttempts)
     .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.deliveryOrderId, doIds)))
@@ -55,6 +57,37 @@ export async function findLastAttempts(db: CompanyDatabase, companyId: number, d
     .prepare('last_create_attempts')
     .execute();
   return new Map(rows.map(({ doId, ...attempt }) => [doId, attempt]));
+}
+
+/** An attempt the courier never gave a clear answer to. */
+export interface UncertainAttempt {
+  id: string;
+  doId: string;
+  createdAt: Date;
+  request: SentOrder | null;
+}
+
+/** Every attempt of these DOs that may have made an order at the courier, oldest first. */
+export function findUncertainAttempts(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<UncertainAttempt[]> {
+  return db
+    .select({ id: createAttempts.id, doId: createAttempts.deliveryOrderId, createdAt: createAttempts.createdAt, request: createAttempts.request })
+    .from(createAttempts)
+    .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.deliveryOrderId, doIds), eq(createAttempts.outcome, AttemptOutcome.NOT_SURE)))
+    .orderBy(asc(createAttempts.createdAt), asc(createAttempts.id))
+    .prepare('uncertain_attempts')
+    .execute();
+}
+
+/** Locks the DOs in one fixed order. Call it before a transaction changes several, so that two people pressing together wait and never deadlock. */
+export async function lockDeliveryOrders(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<void> {
+  await db
+    .select({ id: deliveryOrders.id })
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), inArray(deliveryOrders.id, doIds)))
+    .orderBy(asc(deliveryOrders.id))
+    .for('update')
+    .prepare('lock_delivery_orders')
+    .execute();
 }
 
 /** Saves what staff filled in on a draft that no courier has. False when the DO is anything else. */
@@ -70,10 +103,10 @@ export async function saveParcelDetails(db: CompanyDatabase, companyId: number, 
 }
 
 /** Shows on the DO why it could not be sent, when no courier was asked. */
-export async function saveProblem(db: CompanyDatabase, companyId: number, doId: string, message: string): Promise<void> {
+export async function saveProblem(db: CompanyDatabase, companyId: number, doId: string, problem: { kind: CourierErrorKind; message: string }): Promise<void> {
   await db
     .update(deliveryOrders)
-    .set(errorColumns(CourierErrorKind.DATA, message))
+    .set(errorColumns(problem.kind, problem.message))
     .where(and(oneOf(companyId, doId), isFreeDraft))
     .prepare('save_parcel_problem')
     .execute();
@@ -84,6 +117,7 @@ export interface ClaimedOrder {
   doId: string;
   attemptId: string;
   order: CourierOrder;
+  request: SentOrder;
 }
 
 /**
@@ -118,9 +152,11 @@ export async function claimDrafts(
       refused.push({ doId: row.id, problem: built.problem });
       continue;
     }
-    claimed.push({ doId: row.id, attemptId: crypto.randomUUID(), order: built.order });
+    const { start, end } = built.order.pickupSlot;
+    const request = { ...built.order, pickupSlot: { start: start.toISOString(), end: end.toISOString() }, returnWarehouseId: row.returnWarehouseId };
+    claimed.push({ doId: row.id, attemptId: crypto.randomUUID(), order: built.order, request });
   }
-  const saveClaim = async ({ doId, attemptId, order }: ClaimedOrder) => {
+  const saveClaim = async ({ doId, attemptId, order, request }: ClaimedOrder) => {
     await db
       .update(deliveryOrders)
       .set({ courier, courierOrderRef: order.orderRef, pickupSlotStart: pickupSlot.start, pickupSlotEnd: pickupSlot.end, ...NO_ERROR })
@@ -129,7 +165,7 @@ export async function claimDrafts(
       .execute();
     await db
       .insert(createAttempts)
-      .values({ id: attemptId, companyId, deliveryOrderId: doId, courier, orderRef: order.orderRef, attemptedBy, outcome: AttemptOutcome.NOT_SURE, request: order })
+      .values({ id: attemptId, companyId, deliveryOrderId: doId, courier, orderRef: order.orderRef, attemptedBy, outcome: AttemptOutcome.NOT_SURE, request })
       .prepare('save_create_attempt')
       .execute();
   };
@@ -147,21 +183,44 @@ export interface ExistingOrder {
   feeEstimateSen: number | null;
 }
 
-/** Saves that the courier has the order. An answer that was saved before is kept. */
-export async function saveBooked(db: CompanyDatabase, companyId: number, saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown }): Promise<void> {
+function sentDetails({ weightG, lengthMm, widthMm, heightMm, declaredValueSen, pickupSlot, returnWarehouseId }: SentOrder) {
+  const slot = { pickupSlotStart: new Date(pickupSlot.start), pickupSlotEnd: new Date(pickupSlot.end) };
+  return { weightG, lengthMm, widthMm, heightMm, declaredValueSen, returnWarehouseId, ...slot };
+}
+
+/**
+ * Saves that the courier has the order. An answer that was saved before is kept.
+ * The DO shows `erpNotUpdated` until `clearErrors`, so a run that is cut off here leaves a red row.
+ * `sent` is the order the courier really has, when it is not the last one the DO was saved with.
+ */
+export async function saveBooked(
+  db: CompanyDatabase,
+  companyId: number,
+  saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown; erpNotUpdated: string; sent: SentOrder | null },
+): Promise<void> {
   const { trackingNo, status, statusCode, statusAt, bookedAt, feeEstimateSen } = saved.order;
   await db
     .update(deliveryOrders)
-    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...NO_ERROR })
+    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...errorColumns(CourierErrorKind.SYSTEM, saved.erpNotUpdated), ...(saved.sent === null ? {} : sentDetails(saved.sent)) })
     .where(and(oneOf(companyId, saved.doId), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo)))
     .prepare('save_booked')
     .execute();
   if (saved.attemptId === null) return;
   await db
     .update(createAttempts)
-    .set({ outcome: AttemptOutcome.OK, errorCode: null, errorMessage: null, reply: saved.reply })
+    .set({ outcome: AttemptOutcome.OK, errorCode: null, errorMessage: null, reply: saved.reply, answeredAt: sql`now()` })
     .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, saved.attemptId)))
     .prepare('attempt_ok')
+    .execute();
+}
+
+/** Closes attempts that made nothing, because the courier already had an order from an earlier one. */
+export async function closeAttempts(db: CompanyDatabase, companyId: number, attemptIds: string[], message: string): Promise<void> {
+  await db
+    .update(createAttempts)
+    .set({ outcome: AttemptOutcome.SYSTEM_ERROR, errorMessage: message, answeredAt: sql`coalesce(${createAttempts.answeredAt}, now())` })
+    .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.id, attemptIds)))
+    .prepare('close_attempts')
     .execute();
 }
 
@@ -171,7 +230,7 @@ export async function saveNotBooked(db: CompanyDatabase, companyId: number, atte
   const outcome = failure.kind === CourierErrorKind.DATA ? AttemptOutcome.DATA_ERROR : AttemptOutcome.SYSTEM_ERROR;
   await db
     .update(createAttempts)
-    .set({ outcome, errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply })
+    .set({ outcome, errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply, answeredAt: sql`now()` })
     .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, attemptId)))
     .prepare('attempt_failed')
     .execute();
@@ -192,7 +251,7 @@ export async function saveNotSure(
   const { doId, attemptId, failure, messageForStaff } = attempt;
   await db
     .update(createAttempts)
-    .set({ errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply })
+    .set({ errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply, answeredAt: sql`now()` })
     .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, attemptId)))
     .prepare('attempt_not_sure')
     .execute();
@@ -204,9 +263,9 @@ export async function saveNotSure(
     .execute();
 }
 
-/** Unlocks a DO the courier has no order for, unless someone has tried again since `attemptId`. */
+/** Unlocks a DO the courier has no order for, whatever the ERP did with it since, unless someone has tried again since `attemptId`. */
 export async function releaseDraft(db: CompanyDatabase, companyId: number, doId: string, attemptId: string | null): Promise<boolean> {
-  const isUncertain = and(eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo));
+  const isUncertain = and(isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo));
   const locked = await db
     .select({ id: deliveryOrders.id })
     .from(deliveryOrders)
@@ -225,8 +284,9 @@ export async function releaseDraft(db: CompanyDatabase, companyId: number, doId:
   return true;
 }
 
-/** The ERP has the DO as Confirmed, so nothing is wrong any more. */
+/** The ERP is up to date, so nothing is wrong any more. */
 export async function clearErrors(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<void> {
+  await lockDeliveryOrders(db, companyId, doIds);
   await db
     .update(deliveryOrders)
     .set(NO_ERROR)
@@ -261,7 +321,7 @@ export async function findLastGoodAttempt(db: CompanyDatabase, companyId: number
     .select({ id: createAttempts.id })
     .from(createAttempts)
     .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.courier, courier), eq(createAttempts.outcome, AttemptOutcome.OK)))
-    .orderBy(desc(createAttempts.createdAt))
+    .orderBy(desc(createAttempts.createdAt), desc(createAttempts.id))
     .limit(1)
     .prepare('last_good_attempt')
     .execute();

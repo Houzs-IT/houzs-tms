@@ -17,8 +17,8 @@ function labelFor({ doStatus, courier, courierStatus, courierStatusCode }: Parce
   return status === null ? null : statusLabel(courier, status, courierStatusCode);
 }
 
-function needsAttention({ doStatus, courierStatus, lastErrorKind }: ParcelRow): boolean {
-  if (doStatus === DoStatus.CANCELLED) return courierStatus !== null && courierStatus !== CourierStatus.CANCELLED;
+function needsAttention({ doStatus, courierStatus, courierOrderRef, lastErrorKind }: ParcelRow): boolean {
+  if (doStatus === DoStatus.CANCELLED) return courierStatus === null ? courierOrderRef !== null : courierStatus !== CourierStatus.CANCELLED;
   return courierStatus === CourierStatus.PROBLEM || lastErrorKind !== null;
 }
 

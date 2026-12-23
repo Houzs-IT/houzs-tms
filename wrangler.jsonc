@@ -10,6 +10,10 @@
   "kv_namespaces": [
     { "binding": "SESSION_CACHE", "id": "c25f593faf5a46a2b94155eba91083e1" }
   ],
+  "queues": {
+    "producers": [{ "binding": "BOOKING_QUEUE", "queue": "houzs-tms-booking" }],
+    "consumers": [{ "queue": "houzs-tms-booking", "max_batch_size": 1, "max_retries": 3, "retry_delay": 30 }]
+  },
   "env": {
     "staging": {
       "name": "houzs-tms-staging",
@@ -17,7 +21,11 @@
       "secrets": { "required": ["SESSION_SIGNING_KEY"] },
       "kv_namespaces": [
         { "binding": "SESSION_CACHE", "id": "5f33988b7dc64e96837a1d76eec615e8" }
-      ]
+      ],
+      "queues": {
+        "producers": [{ "binding": "BOOKING_QUEUE", "queue": "houzs-tms-booking-staging" }],
+        "consumers": [{ "queue": "houzs-tms-booking-staging", "max_batch_size": 1, "max_retries": 3, "retry_delay": 30 }]
+      }
     }
   }
 }

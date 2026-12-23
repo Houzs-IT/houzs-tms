@@ -414,7 +414,7 @@
       "post": {
         "operationId": "markPostageDelivered",
         "summary": "6. Postage delivered",
-        "description": "IN_TRANSIT to DELIVERED, delivered_at = deliveredAt, then the SO check. From DRAFT: does the pickup step first. From DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
+        "description": "IN_TRANSIT to DELIVERED, delivered_at = deliveredAt, then the SO check. From LOADED (Confirmed) or DRAFT: does endpoint 5's work first, customer email included, with dispatched_at = deliveredAt. From DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
         "tags": [
           "Delivery orders"
         ],
@@ -638,7 +638,7 @@
       "post": {
         "operationId": "confirmPostageDos",
         "summary": "9. Postage DOs confirmed",
-        "description": "The courier order exists. DRAFT to LOADED (Confirmed), stock deducted from the DO's warehouse, as for a lorry DO. No customer email: that goes out at endpoint 5. Each DO is its own transaction and gets its own answer, in any order. A DO that is already Confirmed or further is confirmed true and changes nothing. A DO is refused when its goods are no longer there or used by another DO, or when it is CANCELLED, not postage or not in this company; the TMS then cancels the courier order.",
+        "description": "The courier order exists, and courier_tracking_no is set. DRAFT to LOADED (Confirmed), stock deducted from the DO's warehouse, as for a lorry DO. No customer email: that goes out at endpoint 5. Each DO is its own transaction and gets its own answer, in any order. A DO that is already Confirmed or further is confirmed true and changes nothing. A DO is refused when its goods are no longer there or used by another DO, or when it is CANCELLED, has no courier tracking number, is not postage or is not in this company; the TMS then cancels the courier order.",
         "tags": [
           "Delivery orders"
         ],

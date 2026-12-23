@@ -1,4 +1,4 @@
-import { CourierCode, CourierStatus, type ProblemStatus, type StatusMeaning } from './courier';
+import { CourierCode, CourierStatus, ProblemStatus, type StatusMeaning } from './courier';
 import { FAKE_STATUSES } from './fake/statuses';
 import { SPX_STATUSES } from './spx/statuses';
 
@@ -23,6 +23,16 @@ export function codesOfProblem(problem: ProblemStatus): { courier: CourierCode; 
     courier,
     statusCodes: [...STATUSES_OF[courier]].filter(([, meaning]) => meaning.status === CourierStatus.PROBLEM && meaning.problem === problem).map(([code]) => code),
   }));
+}
+
+const COLLECTED_STATUSES: ReadonlySet<CourierStatus> = new Set([CourierStatus.IN_TRANSIT, CourierStatus.DELIVERING, CourierStatus.DELIVERED]);
+
+/** Whether a parcel with this status has left the warehouse with the courier. A problem counts, unless it is a failed pickup. */
+export function isCollected(courier: CourierCode, status: CourierStatus | null, statusCode: string | null): boolean {
+  if (status === null) return false;
+  if (status !== CourierStatus.PROBLEM) return COLLECTED_STATUSES.has(status);
+  const meaning = statusCode === null ? undefined : STATUSES_OF[courier].get(statusCode);
+  return meaning?.status === CourierStatus.PROBLEM && meaning.problem !== ProblemStatus.PICKUP_FAILED;
 }
 
 /** The words staff see for a parcel. The courier's own words, unless its code is unknown or means another status than ours, as after our AWB scan. */

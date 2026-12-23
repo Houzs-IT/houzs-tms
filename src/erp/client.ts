@@ -233,6 +233,14 @@ export class ErpClient {
     return this.#post({ path: `/delivery-orders/${doId}/cancel`, pathForLog: '/delivery-orders/{doId}/cancel', body, headers: {}, read: anyAnswer });
   }
 
+  markPickedUp(doId: string, pickedUpAt: Date): Promise<ErpDecision<true>> {
+    return this.#post({ path: `/delivery-orders/${doId}/picked-up`, pathForLog: '/delivery-orders/{doId}/picked-up', body: { pickedUpAt }, headers: {}, read: anyAnswer });
+  }
+
+  markDelivered(doId: string, deliveredAt: Date): Promise<ErpDecision<true>> {
+    return this.#post({ path: `/delivery-orders/${doId}/delivered`, pathForLog: '/delivery-orders/{doId}/delivered', body: { deliveredAt }, headers: {}, read: anyAnswer });
+  }
+
   alertCreateFailed(alert: ErpAlert): Promise<ErpDecision<true>> {
     return this.#post({ path: '/alerts', pathForLog: '/alerts', body: { kind: 'CREATE_FAILED', ...alert }, headers: {}, read: anyAnswer });
   }
