@@ -50,16 +50,18 @@ const CODE_FOR: Partial<Record<CourierStatus, FakeStatusCode>> = {
 
 itBehavesLikeACourier('FakeCourier', () => {
   const courier = fakeCourierAt(NINE_AM_IN_MALAYSIA);
+  const move = async (trackingNo: string, statusCode: string) => {
+    const push = await courier.moveParcel(trackingNo, statusCode);
+    if (push === null) throw new Error('parcel not found');
+    return push;
+  };
   return {
     courier,
     notCovered: goingTo(FakePostcode.NOT_COVERED),
     courierDown: goingTo(FakePostcode.COURIER_DOWN),
     replyLost: goingTo(FakePostcode.REPLY_LOST),
-    moveTo: async (trackingNo, status) => {
-      const push = await courier.moveParcel(trackingNo, CODE_FOR[status] ?? '');
-      if (push === null) throw new Error('parcel not found');
-      return push;
-    },
+    moveTo: (trackingNo, status) => move(trackingNo, CODE_FOR[status] ?? ''),
+    failPickup: (trackingNo) => move(trackingNo, FakeStatusCode.PICKUP_FAILED),
   };
 });
 
@@ -96,6 +98,12 @@ describe('FakeCourier', () => {
     const push = await courier.moveParcel(await book(courier, 'REF-1', {}), FakeStatusCode.PICKED_UP);
     const reading = push === null ? null : await courier.readStatusPush(push);
     expect(reading).toMatchObject({ push: { actualFee: { feeSen: 950, billedWeightG: 1_500 } } });
+  });
+
+  it('keeps a fee that a push sends without a weight', async () => {
+    const body = { orderRef: 'REF-1', trackingNo: 'FAKE1', statusCode: 'PICKED_UP', occurredAt: NINE_AM_IN_MALAYSIA, feeSen: 800, billedWeightG: null };
+    const reading = await fakeCourierAt(NINE_AM_IN_MALAYSIA).readStatusPush(await signedFakePush(JSON.stringify(body), PUSH_SECRET));
+    expect(reading).toMatchObject({ push: { actualFee: { feeSen: 800, billedWeightG: null } } });
   });
 
   it('cancels but loses the reply, then says OK when asked to cancel again', async () => {

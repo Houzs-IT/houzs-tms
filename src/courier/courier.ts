@@ -108,10 +108,10 @@ export interface FoundParcel {
   history: StatusUpdate[];
 }
 
-/** What the courier really charged, and the weight it charged for. */
+/** What the courier really charged, and the weight it charged for. The weight is null when the courier did not say. */
 export interface ActualFee {
   feeSen: number;
-  billedWeightG: number;
+  billedWeightG: number | null;
 }
 
 /** A printable AWB file with one page per parcel. */

@@ -20,6 +20,7 @@ import {
   type PushRequest,
 } from '../courier';
 import { parcelProblems } from '../parcel-problems';
+import { SPX_LIMITS } from '../spx/limits';
 import { sampleLabel } from './label';
 import { readFakePush, signedFakePush, type FakePushBody } from './push';
 import { FAKE_STATUSES, FakeStatusCode } from './statuses';
@@ -37,14 +38,7 @@ const POSTCODE_LOOKUP = new Map<string, FakePostcode>(Object.values(FakePostcode
 const STATUS_CODE_LOOKUP = new Map<string, FakeStatusCode>(Object.values(FakeStatusCode).map((code) => [code, code]));
 
 /** SPX's published Malaysian limits, so a parcel the fake accepts is one SPX should accept. */
-export const FAKE_LIMITS: CourierLimits = {
-  weightOverG: 100,
-  maxWeightG: 30_000,
-  maxSideMm: 1_250,
-  maxOrderRefLength: 31,
-  maxNameLength: 64,
-  maxAddressLength: 256,
-};
+export const FAKE_LIMITS: CourierLimits = SPX_LIMITS;
 
 const FIRST_KG_SEN = 800;
 const EXTRA_KG_SEN = 150;

@@ -1,0 +1,9 @@
+title = "houzs-tms"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Sample user secret in SPX's public signing example, spx.com.my/integration/en/guide/61ba3211c422446098761141dc326255"
+regexTarget = "secret"
+regexes = ['''^85f0d570-a265-4d9d-857e-b30aa57c4fbe$''']
