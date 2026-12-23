@@ -13,7 +13,7 @@ export function fakeErp(answer: () => Response | Promise<Response>): { bindings:
     requests,
     bindings: {
       TMS_SERVICE_TOKEN: TEST_SERVICE_TOKEN,
-      ERP: {
+      HOUZS_ERP: {
         fetch: async (input, init) => {
           requests.push(new Request(input, init));
           return answer();

@@ -42,9 +42,9 @@ describe('the ERP client', () => {
   });
 
   it('is not there until both the binding and the key are set', () => {
-    const { ERP, TMS_SERVICE_TOKEN } = fakeErp(() => Response.json({})).bindings;
-    expect(erpClientFrom({ ERP, TMS_SERVICE_TOKEN: undefined }, CALLER)).toBeNull();
-    expect(erpClientFrom({ ERP, TMS_SERVICE_TOKEN: '' }, CALLER)).toBeNull();
-    expect(erpClientFrom({ ERP: undefined, TMS_SERVICE_TOKEN }, CALLER)).toBeNull();
+    const { HOUZS_ERP, TMS_SERVICE_TOKEN } = fakeErp(() => Response.json({})).bindings;
+    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: undefined }, CALLER)).toBeNull();
+    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: '' }, CALLER)).toBeNull();
+    expect(erpClientFrom({ HOUZS_ERP: undefined, TMS_SERVICE_TOKEN }, CALLER)).toBeNull();
   });
 });

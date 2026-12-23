@@ -2,7 +2,7 @@ import { isRecord, parsedJson } from '../courier/json';
 
 /** The ERP Worker's internal entrypoint and the key for it (D12). Both stay unset until the ERP side is live. */
 export interface ErpBindings {
-  ERP: { fetch: typeof fetch } | undefined;
+  HOUZS_ERP: { fetch: typeof fetch } | undefined;
   TMS_SERVICE_TOKEN: string | undefined;
 }
 
@@ -65,7 +65,7 @@ export class ErpClient {
 }
 
 /** The ERP client for one caller, or null while the binding or the key is not set. */
-export function erpClientFrom({ ERP, TMS_SERVICE_TOKEN }: ErpBindings, caller: ErpCaller): ErpClient | null {
-  if (ERP === undefined || TMS_SERVICE_TOKEN === undefined || TMS_SERVICE_TOKEN === '') return null;
-  return new ErpClient({ erp: ERP, serviceToken: TMS_SERVICE_TOKEN, caller });
+export function erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN }: ErpBindings, caller: ErpCaller): ErpClient | null {
+  if (HOUZS_ERP === undefined || TMS_SERVICE_TOKEN === undefined || TMS_SERVICE_TOKEN === '') return null;
+  return new ErpClient({ erp: HOUZS_ERP, serviceToken: TMS_SERVICE_TOKEN, caller });
 }
