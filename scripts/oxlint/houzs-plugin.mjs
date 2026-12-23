@@ -239,6 +239,79 @@ const noAbbreviatedNames = {
   },
 };
 
+const TABLE_CALLS = new Set(['from', 'update', 'delete', 'insert', 'innerJoin', 'leftJoin', 'rightJoin', 'fullJoin']);
+const NAMES_COMPANY = /\bcompanyId\b|\bcompany_id\b/;
+const RAW_TABLE = /\b(?:from|join|update|into)\s+(?:only\s+)?(?:scm|tms)\./i;
+
+const isPropertyOf = (node) => node.parent?.type === 'MemberExpression' && node.parent.object === node;
+const isCallOf = (node) => node.parent?.type === 'CallExpression' && node.parent.callee === node;
+
+function chainArguments(call) {
+  const calls = [call];
+  let node = call;
+  while (isPropertyOf(node) && isCallOf(node.parent)) {
+    node = node.parent.parent;
+    calls.push(node);
+  }
+  return calls;
+}
+
+const SCOPING_CALLS = new Set(['where', 'values']);
+
+const companyScope = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      unscoped: 'This query does not filter by company. Add the company to its where or values, so one company never sees or changes the data of another.',
+    },
+  },
+  create(context) {
+    const tables = new Set();
+    const text = (node) => context.sourceCode.getText(node);
+    return {
+      ImportDeclaration(node) {
+        if (!/(^|\/)schema$/.test(node.source.value)) return;
+        for (const { local } of node.specifiers) tables.add(local.name);
+      },
+      CallExpression(node) {
+        const [table] = node.arguments;
+        if (node.callee.type !== 'MemberExpression' || !TABLE_CALLS.has(node.callee.property.name)) return;
+        if (table?.type !== 'Identifier' || !tables.has(table.name)) return;
+        const isScoped = chainArguments(node).some(
+          (call) => SCOPING_CALLS.has(call.callee.property.name) && call.arguments.some((argument) => NAMES_COMPANY.test(text(argument))),
+        );
+        if (!isScoped) context.report({ node, messageId: 'unscoped' });
+      },
+      TaggedTemplateExpression(node) {
+        const query = text(node.quasi);
+        if (RAW_TABLE.test(query) && !NAMES_COMPANY.test(query)) context.report({ node, messageId: 'unscoped' });
+      },
+    };
+  },
+};
+
+const countedDatabaseClient = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: { uncounted: 'Wrap this client in countPoolerBytes, so its traffic is counted with the rest of the shared database.' },
+  },
+  create(context) {
+    const clients = new Set();
+    return {
+      ImportDeclaration(node) {
+        if (node.source.value !== 'postgres') return;
+        for (const { type, local } of node.specifiers) if (type === 'ImportDefaultSpecifier') clients.add(local.name);
+      },
+      CallExpression(node) {
+        if (node.callee.type !== 'Identifier' || !clients.has(node.callee.name)) return;
+        if (node.parent.type !== 'CallExpression' || node.parent.callee.name !== 'countPoolerBytes') context.report({ node, messageId: 'uncounted' });
+      },
+    };
+  },
+};
+
 const noAsNever = {
   meta: {
     type: 'problem',
@@ -261,6 +334,8 @@ export const houzsPlugin = {
     'no-imperative-timers': noImperativeTimers,
     'no-abbreviated-names': noAbbreviatedNames,
     'no-as-never': noAsNever,
+    'company-scope': companyScope,
+    'counted-database-client': countedDatabaseClient,
   },
 };
 

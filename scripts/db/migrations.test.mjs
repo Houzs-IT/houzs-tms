@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import postgres from 'postgres';
 import { testDatabaseOptions } from '../lib/database-address.mjs';
 import { onMigrationDatabase } from '../lib/migration-database.mjs';
 import { readMigrations, reverseNewestMigration, runMigrations } from '../lib/run-migrations.mjs';
+import { resetToErpOnly } from '../lib/test-database.mjs';
 
 const options = testDatabaseOptions(process.env.TMS_TEST_DATABASE_URL);
 
 const MIGRATIONS = readMigrations('migrations');
-const ERP_STAND_IN = readFileSync('scripts/db/erp-stand-in.sql', 'utf8');
 
 const NO_PERMISSION = { code: '42501' };
 const DUPLICATE = { code: '23505' };
@@ -22,10 +21,7 @@ const WAREHOUSE = '8a2b4c6d-0000-4000-8000-000000000003';
 
 const sql = postgres({ ...options, max: 4, prepare: false, onnotice: () => undefined });
 
-async function emptyDatabase() {
-  await sql.unsafe('DROP SCHEMA IF EXISTS tms CASCADE; DROP SCHEMA IF EXISTS scm CASCADE; DROP ROLE IF EXISTS tms_app;');
-  await sql.unsafe(ERP_STAND_IN);
-}
+const emptyDatabase = () => resetToErpOnly(sql);
 
 const erpShape = async () => ({
   columns: await sql`SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'scm' ORDER BY 1, 2`,

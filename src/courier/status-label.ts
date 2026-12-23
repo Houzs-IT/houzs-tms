@@ -1,0 +1,24 @@
+import { CourierCode, CourierStatus, type StatusMeaning } from './courier';
+import { FAKE_STATUSES } from './fake/statuses';
+import { SPX_STATUSES } from './spx/statuses';
+
+const STATUSES_OF: Record<CourierCode, ReadonlyMap<string, StatusMeaning>> = {
+  [CourierCode.FAKE]: FAKE_STATUSES,
+  [CourierCode.SPX]: SPX_STATUSES,
+};
+
+const OUR_LABELS: Record<CourierStatus, string> = {
+  [CourierStatus.BOOKED]: 'Pending Pickup',
+  [CourierStatus.PACKED]: 'Packed',
+  [CourierStatus.IN_TRANSIT]: 'In Transit',
+  [CourierStatus.DELIVERING]: 'Delivering',
+  [CourierStatus.DELIVERED]: 'Delivered',
+  [CourierStatus.PROBLEM]: 'Problem',
+  [CourierStatus.CANCELLED]: 'Cancelled',
+};
+
+/** The words staff see for a parcel. The courier's own words, unless its code is unknown or means another status than ours, as after our AWB scan. */
+export function statusLabel(courier: CourierCode | null, status: CourierStatus, statusCode: string | null): string {
+  const meaning = courier === null || statusCode === null ? undefined : STATUSES_OF[courier].get(statusCode);
+  return meaning?.status === status ? meaning.label : OUR_LABELS[status];
+}

@@ -22,6 +22,7 @@
       "files": [
         "src/**/*.ts",
         "test/**/*.ts",
+        "test-db/**/*.ts",
         "./vitest.config.ts"
       ],
       "rules": {
@@ -137,6 +138,15 @@
         "houzs/no-imperative-timers": "error",
         "houzs/no-abbreviated-names": "error",
         "houzs/no-as-never": "error"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.ts"
+      ],
+      "rules": {
+        "houzs/company-scope": "error",
+        "houzs/counted-database-client": "error"
       }
     },
     {

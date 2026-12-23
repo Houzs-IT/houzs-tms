@@ -1,0 +1,527 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "Houzs TMS endpoints for the ERP frontend",
+    "version": "0.1.0",
+    "summary": "The courier endpoints the ERP's screens call.",
+    "description": "Reached through the ERP site's /api/tms/* route. Sign-in, company and access rules are D7 to D10 in docs/decisions.md.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/tms",
+      "description": "The same site as the ERP"
+    }
+  ],
+  "security": [
+    {
+      "loginToken": [],
+      "sessionPass": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Parcels",
+      "description": "Postage DOs and their courier orders."
+    }
+  ],
+  "paths": {
+    "/parcels": {
+      "get": {
+        "operationId": "listParcels",
+        "summary": "List a company's parcels",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "Every postage DO of the company, grouped by SO: 50 SOs a page, highest SO number first. Drafts whose courier order failed are included. SOs with no postage DO yet are not here; they come from the ERP. Needs Courier view.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Part of an SO number, DO number, tracking number or customer name, in any case.",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": false,
+            "description": "Comma-separated. Only parcels with one of these are returned. NOT_BOOKED is a parcel with no courier order yet.",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "NOT_BOOKED",
+                  "BOOKED",
+                  "PACKED",
+                  "IN_TRANSIT",
+                  "DELIVERING",
+                  "DELIVERED",
+                  "PROBLEM",
+                  "CANCELLED"
+                ]
+              }
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Starts at 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParcelList"
+                },
+                "example": {
+                  "salesOrders": [
+                    {
+                      "soNumber": "HC-SO-2612-107",
+                      "parcels": [
+                        {
+                          "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                          "doNumber": "HC-DO-2612-042",
+                          "doStatus": "DRAFT",
+                          "parcelNo": 1,
+                          "parcelCount": 2,
+                          "customerName": "Tan Mei Ling",
+                          "state": "Selangor",
+                          "postcode": "40000",
+                          "courier": "SPX",
+                          "trackingNo": "SPXMY000000000001",
+                          "status": "BOOKED",
+                          "statusLabel": "Pending Pickup",
+                          "statusAt": "2026-12-22T03:15:00.000Z",
+                          "needsAttention": false,
+                          "bookedAt": "2026-12-22T03:15:00.000Z",
+                          "pickupSlot": {
+                            "start": "2026-12-23T02:00:00.000Z",
+                            "end": "2026-12-23T11:00:00.000Z"
+                          },
+                          "weightG": 1500,
+                          "billedWeightG": null,
+                          "feeEstimateSen": 950,
+                          "feeActualSen": null,
+                          "lastError": null
+                        }
+                      ]
+                    }
+                  ],
+                  "page": 1,
+                  "pageSize": 50,
+                  "totalSalesOrders": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query is not valid, or no company was picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_query",
+                  "message": "Page must be a whole number from 1 to 10000."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company or to courier screens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Courier is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "loginToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The ERP login token."
+      },
+      "sessionPass": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Session-Pass",
+        "description": "The ERP session pass."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain words for the user."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "PickupSlot": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CourierError": {
+        "type": "object",
+        "required": [
+          "kind",
+          "message"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "DATA",
+              "SYSTEM"
+            ],
+            "description": "DATA: Purchasing fixes it. SYSTEM: IT does."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Parcel": {
+        "type": "object",
+        "required": [
+          "doId",
+          "doNumber",
+          "doStatus",
+          "parcelNo",
+          "parcelCount",
+          "customerName",
+          "state",
+          "postcode",
+          "courier",
+          "trackingNo",
+          "status",
+          "statusLabel",
+          "statusAt",
+          "needsAttention",
+          "bookedAt",
+          "pickupSlot",
+          "weightG",
+          "billedWeightG",
+          "feeEstimateSen",
+          "feeActualSen",
+          "lastError"
+        ],
+        "properties": {
+          "doId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doNumber": {
+            "type": "string"
+          },
+          "doStatus": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "LOADED",
+              "DISPATCHED",
+              "IN_TRANSIT",
+              "SIGNED",
+              "DELIVERED",
+              "INVOICED",
+              "CANCELLED"
+            ]
+          },
+          "parcelNo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Its place among the SO's parcels, by DO number. Null for a cancelled DO."
+          },
+          "parcelCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many parcels the SO has, cancelled DOs not counted."
+          },
+          "customerName": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postcode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "courier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "FAKE",
+              "SPX",
+              null
+            ]
+          },
+          "trackingNo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "BOOKED",
+              "PACKED",
+              "IN_TRANSIT",
+              "DELIVERING",
+              "DELIVERED",
+              "PROBLEM",
+              "CANCELLED",
+              null
+            ],
+            "description": "Null while there is no courier order."
+          },
+          "statusLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words to show, for example \"Pickup Failed\"."
+          },
+          "statusAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "needsAttention": {
+            "type": "boolean",
+            "description": "Show it red: status PROBLEM, or the last courier action failed."
+          },
+          "bookedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "pickupSlot": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PickupSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weightG": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "billedWeightG": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The weight the courier charged for."
+          },
+          "feeEstimateSen": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Whole sen."
+          },
+          "feeActualSen": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Whole sen. Null until the courier has charged."
+          },
+          "lastError": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourierError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SalesOrderParcels": {
+        "type": "object",
+        "required": [
+          "soNumber",
+          "parcels"
+        ],
+        "properties": {
+          "soNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            }
+          }
+        }
+      },
+      "ParcelList": {
+        "type": "object",
+        "required": [
+          "salesOrders",
+          "page",
+          "pageSize",
+          "totalSalesOrders"
+        ],
+        "properties": {
+          "salesOrders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesOrderParcels"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "totalSalesOrders": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "SOs matching the search and filter, on all pages."
+          }
+        }
+      }
+    }
+  }
+}
