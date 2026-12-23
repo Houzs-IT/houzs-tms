@@ -8,11 +8,18 @@ export function phoneDigits(phone: string): string {
   return phone.replace(/[\s()+-]/g, '');
 }
 
-function contactProblems(who: string, contact: CourierContact, limits: CourierLimits): string[] {
+/** What is wrong with a name and phone number. */
+export function personProblems(who: string, person: Pick<CourierContact, 'name' | 'phone'>, limits: Pick<CourierLimits, 'maxNameLength'>): string[] {
   const problems: string[] = [];
-  if (contact.name.trim() === '') problems.push(`${who} name is missing.`);
-  if (contact.name.length > limits.maxNameLength) problems.push(`${who} name is longer than ${String(limits.maxNameLength)} characters.`);
-  if (!MALAYSIAN_PHONE.test(phoneDigits(contact.phone))) problems.push(`${who} phone number is not a valid Malaysian number.`);
+  if (person.name.trim() === '') problems.push(`${who} name is missing.`);
+  if (person.name.length > limits.maxNameLength) problems.push(`${who} name is longer than ${String(limits.maxNameLength)} characters.`);
+  if (!MALAYSIAN_PHONE.test(phoneDigits(person.phone))) problems.push(`${who} phone number is not a valid Malaysian number.`);
+  return problems;
+}
+
+/** What is wrong with a sender, recipient or return address. */
+export function contactProblems(who: string, contact: CourierContact, limits: Pick<CourierLimits, 'maxNameLength' | 'maxAddressLength'>): string[] {
+  const problems = personProblems(who, contact, limits);
   if (contact.address.trim() === '') problems.push(`${who} address is missing.`);
   if (contact.address.length > limits.maxAddressLength) problems.push(`${who} address is longer than ${String(limits.maxAddressLength)} characters.`);
   if (!MALAYSIAN_POSTCODE.test(contact.postcode)) problems.push(`${who} postcode must be 5 digits.`);

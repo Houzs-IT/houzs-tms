@@ -26,6 +26,10 @@
     {
       "name": "Parcels",
       "description": "Postage DOs and their courier orders."
+    },
+    {
+      "name": "Settings",
+      "description": "Where parcels are sent from, and who collects them."
     }
   ],
   "paths": {
@@ -216,6 +220,296 @@
                 "example": {
                   "error": "database_not_configured",
                   "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/warehouses": {
+      "get": {
+        "operationId": "listWarehouseSettings",
+        "summary": "Courier settings of every warehouse",
+        "tags": [
+          "Settings"
+        ],
+        "description": "Every active warehouse of the company, by code. An inactive one is listed only if it has settings. Needs Courier manage or the settings right.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSettingsList"
+                },
+                "example": {
+                  "warehouses": [
+                    {
+                      "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "code": "PG",
+                      "name": "Penang",
+                      "isActive": true,
+                      "sender": {
+                        "name": "Houzs Penang",
+                        "phone": "0412345678",
+                        "address": "1 Jalan Contoh, Bayan Lepas",
+                        "postcode": "11900"
+                      },
+                      "deliveryMan": {
+                        "name": "Ali",
+                        "phone": "0123456789"
+                      },
+                      "updatedAt": "2026-12-23T03:15:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No company was picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "pick_a_company",
+                  "message": "Please pick a company first."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company or to these settings (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Courier is not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`; trying again does not help, contact IT), or the ERP did not answer (`erp_unavailable`; try again).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "erp_unavailable",
+                  "message": "The ERP did not answer. Please try again."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/warehouses/{warehouseId}": {
+      "put": {
+        "operationId": "saveWarehouseSettings",
+        "summary": "Save one warehouse's courier settings",
+        "tags": [
+          "Settings"
+        ],
+        "description": "Replaces all of the warehouse's settings. When two people save, the last one wins. Needs the settings right.",
+        "parameters": [
+          {
+            "name": "warehouseId",
+            "in": "path",
+            "required": true,
+            "description": "The ERP's warehouse id.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WarehouseSettingsChange"
+              },
+              "example": {
+                "sender": {
+                  "name": "Houzs Penang",
+                  "phone": "0412345678",
+                  "address": "1 Jalan Contoh, Bayan Lepas",
+                  "postcode": "11900"
+                },
+                "deliveryMan": {
+                  "name": "Ali",
+                  "phone": "0123456789"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarehouseSettings"
+                },
+                "example": {
+                  "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                  "code": "PG",
+                  "name": "Penang",
+                  "isActive": true,
+                  "sender": {
+                    "name": "Houzs Penang",
+                    "phone": "0412345678",
+                    "address": "1 Jalan Contoh, Bayan Lepas",
+                    "postcode": "11900"
+                  },
+                  "deliveryMan": {
+                    "name": "Ali",
+                    "phone": "0123456789"
+                  },
+                  "updatedAt": "2026-12-23T03:15:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The details are not valid. The message names every problem.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "Sender postcode must be 5 digits."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company or to these settings (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The company has no such warehouse. Nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "warehouse_not_found",
+                  "message": "This warehouse was not found in your company."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Courier is not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`; trying again does not help, contact IT), or the ERP did not answer (`erp_unavailable`; try again). Nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "erp_unavailable",
+                  "message": "The ERP did not answer. Nothing was saved. Please try again."
                 }
               }
             }
@@ -526,6 +820,144 @@
             "type": "integer",
             "minimum": 0,
             "description": "SOs matching the search and filter, on all pages."
+          }
+        }
+      },
+      "SenderDetails": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone",
+          "address",
+          "postcode"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "phone": {
+            "type": "string",
+            "description": "A Malaysian number. Spaces, dashes, brackets and + are allowed."
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "postcode": {
+            "type": "string",
+            "pattern": "^\\d{5}$"
+          }
+        }
+      },
+      "DeliveryMan": {
+        "type": "object",
+        "required": [
+          "name",
+          "phone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "phone": {
+            "type": "string",
+            "description": "A Malaysian number. Spaces, dashes, brackets and + are allowed."
+          }
+        }
+      },
+      "WarehouseSettingsChange": {
+        "type": "object",
+        "required": [
+          "sender",
+          "deliveryMan"
+        ],
+        "properties": {
+          "sender": {
+            "$ref": "#/components/schemas/SenderDetails"
+          },
+          "deliveryMan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryMan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "WarehouseSettings": {
+        "type": "object",
+        "required": [
+          "warehouseId",
+          "code",
+          "name",
+          "isActive",
+          "sender",
+          "deliveryMan",
+          "updatedAt"
+        ],
+        "properties": {
+          "warehouseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "sender": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SenderDetails"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deliveryMan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryMan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while nothing was saved."
+          }
+        }
+      },
+      "WarehouseSettingsList": {
+        "type": "object",
+        "required": [
+          "warehouses"
+        ],
+        "properties": {
+          "warehouses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseSettings"
+            }
           }
         }
       }

@@ -174,6 +174,13 @@ The TMS checks in this order, from the pass only:
 
 - DO view, DO edit, `scm.so.view_all` and the "no SCM page matrix" pass (HC-0305) do not decide courier access. Positions with full page access, such as HR Manager, would otherwise see every parcel's customer details.
 - Reading the settings is limited because they hold the delivery man's phone number.
+- The warehouse settings (owner, 2026-12-23) are `GET /api/tms/settings/warehouses` and `PUT /api/tms/settings/warehouses/{warehouseId}`. `contracts/tms.openapi.json` holds their fields.
+  - The sender's name, phone, address and postcode are all required. The delivery man may be left empty; then a scan sends no WhatsApp.
+  - A save checks the details with the same rules as a courier order, so a mistake shows at once.
+  - The list shows every active warehouse, and an inactive one only if it has settings.
+  - Only the company's own warehouses can be saved. The TMS asks the ERP first (D15, endpoint 3) and saves nothing when the ERP does not answer.
+  - When two people save, the last one wins.
+  - City and state are not asked for until SPX says it needs them (see Open).
 - The two capabilities are new. The ERP adds them and the default ticks, and goes live before the TMS.
 
 ### D11. Auth code lives in one shared package, `@houzs-it/auth`
@@ -188,6 +195,7 @@ The TMS checks in this order, from the pass only:
 
 - A new `TMS_SERVICE_TOKEN` Cloudflare secret in both Workers. The ERP maps it to a TMS-only identity that can reach only `/internal/tms/*`.
 - A Cloudflare service binding carries the calls, so these endpoints are not reachable from outside.
+- In the TMS the binding is named `HOUZS_ERP`, so it is not mixed up with another ERP (owner, 2026-12-23), and points at the ERP's `TmsInternalEntrypoint`. It and `TMS_SERVICE_TOKEN` are added once the ERP side is on its `main`. Until then the endpoints that need the ERP answer 503 "Courier is not available yet, please contact IT."
 - The ERP records "done by TMS" plus the user who acted, passed along by the TMS.
 
 ## Boundaries with the ERP
@@ -362,6 +370,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
+| When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |
 
 ## Build order
 
