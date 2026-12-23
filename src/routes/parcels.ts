@@ -6,7 +6,7 @@ import { statusLabel } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcels';
 import { DoStatus } from '../db/schema';
-import { ApiErrorCode } from './errors';
+import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readParcelQuery } from './parcel-query';
 
 function labelFor({ doStatus, courier, courierStatus, courierStatusCode }: ParcelRow): string | null {
@@ -62,7 +62,7 @@ parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
   if ('problem' in reading) return c.json({ error: ApiErrorCode.INVALID_QUERY, message: reading.problem }, 400);
   const database = c.env.HYPERDRIVE;
   if (database === undefined) {
-    return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: 'Courier is not available yet, please contact IT.' }, 503);
+    return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
   }
   const companyId = c.get('companyId');
   const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query));

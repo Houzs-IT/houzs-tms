@@ -55,3 +55,17 @@ export const deliveryOrders = scm.table('delivery_orders', {
   lastErrorKind: courierErrorKind('courier_last_error_kind'),
   lastErrorMessage: text('courier_last_error_msg'),
 });
+
+/** Who sends the parcels of a warehouse, and who collects them (D4). City and state stay empty until SPX says it needs them. */
+export const courierSettings = tms.table('courier_settings', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  warehouseId: uuid('warehouse_id').notNull(),
+  senderName: text('sender_name').notNull(),
+  senderPhone: text('sender_phone').notNull(),
+  senderAddress: text('sender_address').notNull(),
+  senderPostcode: text('sender_postcode').notNull(),
+  deliveryManName: text('delivery_man_name'),
+  deliveryManPhone: text('delivery_man_phone'),
+  updatedAt: instant('updated_at').notNull(),
+  updatedBy: bigint('updated_by', { mode: 'number' }),
+});
