@@ -120,7 +120,7 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 - When a new pass cannot fix it (older than the version in D9, or unreadable), the TMS answers 503 `pass_not_supported` with "Courier is not available yet, please contact IT." Signing in again would give the same pass (owner, 2026-12-22).
 - Crew PIN sign-ins (`origin` `field`) and sign-ins that must change their password (`origin` `password_change`) are refused with 403 on every TMS endpoint, before the company and permission checks, for `*` users and the AWB scan too. The codes are the ERP's own: `field_session_scope` and `password_change_required` (owner, 2026-12-22).
 - The pass belongs to one login: the frontend sends the login token (`Authorization: Bearer`) with it, and the TMS checks the pass's `sid` against that token, as the ERP does.
-- Sign-outs and role changes reach the TMS at once: the TMS reads the ERP's revocation list in KV `SESSION_CACHE` (read-only binding) and refuses a pass issued before a revocation. If KV fails, the request goes through, as in the ERP (owner, 2026-12-21).
+- Sign-outs and role changes reach the TMS at once: the TMS reads the ERP's revocation list in KV `SESSION_CACHE` and refuses a pass issued before a revocation. If KV fails, the request goes through, as in the ERP (owner, 2026-12-21). Cloudflare KV has no read-only binding, so the type enforces it: TMS code gets the list through `AuthBindings`, which can only `get`, and typecheck fails on a write (owner, 2026-12-22).
 
 ### D9. Companies go in the pass
 
@@ -133,25 +133,32 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
   - The ERP site comes from `X-Forwarded-Host`, which the ERP's `/api` proxy sets. A faked value can only choose among the person's own companies.
 - The ERP calls `bustUserSessions` when a person's company access changes, in both `PUT /users/:id/companies` and `PATCH /users/:id`, after the change is saved. Without it, a removed company keeps working until the pass expires, up to 8 hours (owner, 2026-12-22).
 
-### D10. Courier access follows the DO rules
+### D10. Courier access is its own tick, not DO access
 
-The TMS applies the ERP's DO check in the same order, from the pass only:
+Two position capabilities decide, beside `scm.do.load` in the ERP's Roles & Permissions (owner, 2026-12-22):
+
+- `scm.do.courier_view` (Courier view): list parcels, print or reprint AWBs.
+- `scm.do.courier_manage` (Courier manage): everything in Courier view, plus pickup slots, fee estimate, create, cancel, mark picked up, AWB scan and reading the settings. It works without Courier view being ticked.
+
+The TMS checks in this order, from the pass only:
 
 1. `*` passes.
-2. Sales staff are refused, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking on the ERP's DO pages (owner, 2026-12-21).
+2. Sales staff are refused, even if ticked, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking on the ERP's DO pages (owner, 2026-12-21).
 3. Staff need SCM access: `scm.access`, or any SCM page granted.
-4. Staff whose position has no SCM page matrix set up pass (HC-0305).
-5. Otherwise `view` on `scm.sales.delivery` (or `scm.sales.orders`) to read, `edit` on `scm.sales.delivery` to change.
+4. The capability in the table.
 
 | Endpoint | Needs |
 | --- | --- |
-| list, pickup slots, fee estimate, read settings | view |
-| create, cancel, print AWB, mark picked up | edit |
-| AWB scan | `scm.do.load` position capability, or edit |
+| list, print or reprint AWB | Courier view or Courier manage |
+| pickup slots, fee estimate, create, cancel, mark picked up | Courier manage |
+| AWB scan | `scm.do.load` or Courier manage |
+| read settings | Courier manage, or `scm_config_writer` in the pass (D9) |
 | change settings | `scm_config_writer` in the pass (D9) |
-| fake courier tester | edit, courier FAKE, not production |
+| fake courier tester | Courier manage, courier FAKE, not production |
 
-All these permissions already exist in the ERP. Nothing new to grant.
+- DO view, DO edit, `scm.so.view_all` and the "no SCM page matrix" pass (HC-0305) do not decide courier access. Positions with full page access, such as HR Manager, would otherwise see every parcel's customer details.
+- Reading the settings is limited because they hold the delivery man's phone number.
+- The two capabilities are new. The ERP adds them and the default ticks, and goes live before the TMS.
 
 ### D11. Auth code lives in one shared package, `@houzs-it/auth`
 
@@ -309,7 +316,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to `main` migrates and deploys staging. Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
-- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.1.0 (D11).
+- Tools: Hono 5, TypeScript 7.1.2, oxlint 1.98 with the `tsrs` type checker, Vitest 5 with `@cloudflare/vitest-plugin`, postgres.js 3.4, Wrangler 4 (Worker types from `wrangler types`, not `@cloudflare/workers-types`), Drizzle 0.45 with hand-written SQL migrations, `egress-tracking` v0.1.3 (the version the ERP runs), `@houzs-it/auth` v0.2.0 (D11).
 - Why these versions: the latest that fit. postgres.js 4 is not yet supported by `egress-tracking`. Linting uses oxlint because `typescript-eslint` stops below TypeScript 6.1 (owner, 2026-12-22). oxlint calls its JS plugin system alpha and the house rules run on it, so versions are pinned exactly and `scripts/oxlint/config.test.mjs` fails if the rules stop loading. Cloudflare's old test runner `@cloudflare/vitest-pool-workers` is deprecated; its successor `@cloudflare/vitest-plugin` supports Vitest 5 (changed 2026-12-21, scaffold PR). If the first CI run shows a real problem, Hono 4 is the fallback; for linting it is TypeScript 6.0.3 with ESLint 10 and `typescript-eslint`.
 
 ### D23. How documents are kept

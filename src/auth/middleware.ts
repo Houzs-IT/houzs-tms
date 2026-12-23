@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import { PassRefusal } from '@houzs-it/auth';
+import { PassRefusal, type RevocationReader } from '@houzs-it/auth';
 import { courierAccess, CourierNeed } from './access';
 import { CompanyRefusal, resolveCompany } from './company';
 import { verifyPass, type PassClaims } from './pass';
@@ -7,7 +7,7 @@ import { AuthErrorCode } from './refusals';
 
 export interface AuthBindings {
   SESSION_SIGNING_KEY: string | undefined;
-  SESSION_CACHE: KVNamespace;
+  SESSION_CACHE: RevocationReader;
 }
 
 export interface AuthVariables {

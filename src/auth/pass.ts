@@ -1,5 +1,5 @@
 import type { PassCompany } from './company';
-import { PassRefusal, PositionCohort, checkPass, toPositionCohort, type RevocationStore } from '@houzs-it/auth';
+import { PassRefusal, PositionCohort, checkPass, toPositionCohort, type RevocationReader } from '@houzs-it/auth';
 
 /** D9: the first ERP pass version that carries `companies`. Newer versions are accepted: the ERP raises the version whenever it adds an access field, and the TMS reads only the fields below. */
 export const MIN_PASS_CLAIMS_VERSION = 6;
@@ -22,8 +22,6 @@ export interface PassClaims {
   department_name: string | null;
   position_policy: PositionPolicyRow | null;
   position_capabilities: string[];
-  scm_l2_configured: boolean;
-  scm_finance_configured: boolean;
   scm_config_writer: boolean;
 }
 
@@ -56,7 +54,7 @@ function readPolicyRow(value: unknown): PolicyRead {
 }
 
 function readClaims(raw: { v: number; uid: number; sid: string; iat: number } & Record<string, unknown>): PassClaims | null {
-  const { v, uid, sid, iat, companies, origin, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_l2_configured, scm_finance_configured, scm_config_writer } = raw;
+  const { v, uid, sid, iat, companies, origin, permissions, page_access, position_name, department_name, position_policy, position_capabilities, scm_config_writer } = raw;
   const policy = readPolicyRow(position_policy);
   const shapeOk =
     policy.ok &&
@@ -67,18 +65,16 @@ function readClaims(raw: { v: number; uid: number; sid: string; iat: number } & 
     isStringOrNull(position_name) &&
     isStringOrNull(department_name) &&
     isStringArray(position_capabilities) &&
-    typeof scm_l2_configured === 'boolean' &&
-    typeof scm_finance_configured === 'boolean' &&
     typeof scm_config_writer === 'boolean';
   if (!shapeOk) return null;
-  return { v, uid, sid, iat, companies, origin, permissions, page_access, position_name, department_name, position_policy: policy.row, position_capabilities, scm_l2_configured, scm_finance_configured, scm_config_writer };
+  return { v, uid, sid, iat, companies, origin, permissions, page_access, position_name, department_name, position_policy: policy.row, position_capabilities, scm_config_writer };
 }
 
 export interface PassInput {
   pass: string;
   loginToken: string;
   signingKey: string;
-  revocations: RevocationStore;
+  revocations: RevocationReader;
   nowMs: number;
 }
 
