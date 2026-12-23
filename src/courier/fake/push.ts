@@ -53,7 +53,7 @@ export async function readFakePush(request: PushRequest, secret: string): Promis
         occurredAt: new Date(body.occurredAt),
         raw: body,
       },
-      actualFee: body.feeSen === null || body.billedWeightG === null ? null : { feeSen: body.feeSen, billedWeightG: body.billedWeightG },
+      actualFee: body.feeSen === null ? null : { feeSen: body.feeSen, billedWeightG: body.billedWeightG },
     },
   };
 }

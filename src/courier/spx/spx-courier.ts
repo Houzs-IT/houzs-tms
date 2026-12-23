@@ -25,7 +25,7 @@ import { SpxErrorCode, dataFailure, refusalFrom, systemFailure, type SpxRefusal 
 import { SPX_BATCH_SIZE, SPX_LABEL_BATCH_SIZE, SPX_LIMITS } from './limits';
 import { actualFeeFrom, feeCheckFields, feeEstimateFrom, foundParcelFrom, orderFields, slotsFrom, type SpxSlot } from './orders';
 import { readSpxPush } from './push';
-import { SPX_STATUSES } from './statuses';
+import { SPX_CODES_BEFORE_PICKUP, SPX_STATUSES } from './statuses';
 
 const PDF_START = '%PDF-';
 
@@ -184,8 +184,7 @@ export class SpxCourier implements Courier {
       const parcel = parcels.get(id);
       if (parcel?.outcome !== Outcome.OK) return { id, result: failed(answer.refusal.failure) };
       if (parcel.value === null) return { id, result: failed(dataFailure('SPX has no parcel with this number.')) };
-      const status = parcel.value.history.at(-1)?.status;
-      const isBeforePickup = status === CourierStatus.BOOKED || status === CourierStatus.CANCELLED;
+      const isBeforePickup = SPX_CODES_BEFORE_PICKUP.has(parcel.value.history.at(-1)?.statusCode);
       return { id, result: isBeforePickup ? ok(null) : failed(answer.refusal.failure) };
     });
   }

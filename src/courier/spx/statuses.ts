@@ -16,6 +16,13 @@ export enum SpxStatusCode {
   CANCELLED = '7001',
 }
 
+/** The codes of a parcel SPX has not picked up, so there is no fee yet. */
+export const SPX_CODES_BEFORE_PICKUP: ReadonlySet<string | undefined> = new Set<string>([
+  SpxStatusCode.PENDING_PICKUP,
+  SpxStatusCode.PICKUP_FAILED,
+  SpxStatusCode.CANCELLED,
+]);
+
 /** What each SPX status code means (D5). */
 export const SPX_STATUSES: ReadonlyMap<string, StatusMeaning> = new Map<string, StatusMeaning>([
   [SpxStatusCode.PENDING_PICKUP, { status: CourierStatus.BOOKED, label: 'Pending Pickup' }],

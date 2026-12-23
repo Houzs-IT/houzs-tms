@@ -39,6 +39,7 @@ interface SentBody {
 }
 
 const PICKUP_TIME = 1_797_926_400;
+const CODES_BEFORE_CHARGING: ReadonlySet<string | undefined> = new Set(['1001', '5001', '7001']);
 const LABEL_PATH = '/label';
 
 const sign = (appId: string, timestamp: string, randomNum: string, body: string) =>
@@ -85,7 +86,7 @@ export class SpxStandIn {
     if (order === undefined) throw new Error('no such parcel');
     this.#clock += 60;
     order.routes.push({ status_code: statusCode, timestamp: this.#clock });
-    const fee = statusCode === '1001' || statusCode === '7001' ? {} : { latest_shipping_fee: 9.5, latest_chargeable_weight: order.parcel_weight };
+    const fee = CODES_BEFORE_CHARGING.has(statusCode) ? {} : { latest_shipping_fee: 9.5, latest_chargeable_weight: order.parcel_weight };
     return signedPush({ status_code: statusCode, order_id: order.order_id, tracking_no: trackingNo, timestamp: this.#clock, id: 'one', ...fee });
   }
 
@@ -149,7 +150,7 @@ export class SpxStandIn {
         });
       }
       case 'batch_get_asf': {
-        const charged = known.filter((order) => lastCode(order) !== '1001');
+        const charged = known.filter((order) => !CODES_BEFORE_CHARGING.has(lastCode(order)));
         const uncharged = asked.filter((trackingNo) => !charged.some((order) => order.tracking_no === trackingNo));
         return this.#reply(0, {
           orders: charged.map(({ tracking_no, parcel_weight }) => ({

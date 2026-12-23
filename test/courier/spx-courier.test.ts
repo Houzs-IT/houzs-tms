@@ -32,6 +32,7 @@ itBehavesLikeACourier('SpxCourier', () => {
     courierDown: goingTo(StandInPostcode.LOGIN_REFUSED),
     replyLost: goingTo(StandInPostcode.REPLY_LOST),
     moveTo: (trackingNo, status) => Promise.resolve(spx.move(trackingNo, CODE_FOR[status] ?? '')),
+    failPickup: (trackingNo) => Promise.resolve(spx.move(trackingNo, SpxStatusCode.PICKUP_FAILED)),
   };
 });
 
@@ -239,6 +240,37 @@ describe('SPX history, fees and labels', () => {
     expect(valueOf(onlyResult(await courier.actualFees(['T1'])))).toBeNull();
   });
 
+  it.each([
+    ['0', { chargeable_weight: 0 }],
+    ['missing', {}],
+  ])('keeps a charged fee when the weight is %s', async (_label, parcel_info) => {
+    const { spx, courier } = setUp();
+    spx.replies.set('batch_get_asf', tracked({ parcel_info, fee_info: { actual_shipping_fee: 8 } }));
+    expect(valueOf(onlyResult(await courier.actualFees(['T1'])))).toEqual({ feeSen: 800, billedWeightG: null });
+  });
+
+  it('keeps a fee SPX did charge for a failed pickup', async () => {
+    const { spx, courier } = setUp();
+    const trackingNo = await book(courier, 'REF-1', {});
+    spx.move(trackingNo, SpxStatusCode.PICKUP_FAILED);
+    spx.replies.set('batch_get_asf', tracked({ tracking_no: trackingNo, parcel_info: { chargeable_weight: 1 }, fee_info: { actual_shipping_fee: 8 } }));
+    expect(valueOf(onlyResult(await courier.actualFees([trackingNo])))).toEqual({ feeSen: 800, billedWeightG: 1_000 });
+  });
+
+  it.each([SpxStatusCode.IN_TRANSIT, SpxStatusCode.DAMAGED, SpxStatusCode.LOST, SpxStatusCode.RETURNING])(
+    'calls a missing fee after pickup a SYSTEM failure, at status %s',
+    async (statusCode) => {
+      const { spx, courier } = setUp();
+      const trackingNo = await book(courier, 'REF-1', {});
+      spx.move(trackingNo, statusCode);
+      spx.replies.set('batch_get_asf', reply(0, { orders: [], fail_list: [{ tracking_no: trackingNo, ret_code: 13151 }] }));
+      expect(onlyResult(await courier.actualFees([trackingNo]))).toMatchObject({
+        outcome: Outcome.FAILED,
+        failure: { kind: CourierErrorKind.SYSTEM, rawCode: '13151' },
+      });
+    },
+  );
+
   it('turns ringgit and kilograms into whole sen and grams', async () => {
     const { spx, courier } = setUp();
     spx.replies.set('batch_get_asf', tracked({ parcel_info: { chargeable_weight: 4.34 }, fee_info: { actual_shipping_fee: 8.29 } }));
@@ -264,6 +296,14 @@ describe('SPX webhook', () => {
     expect(await setUp().courier.readStatusPush(push)).toEqual({
       outcome: PushOutcome.ACCEPTED,
       push: { orderRef: 'REF-1', trackingNo: 'T1', update: null, actualFee: { feeSen: 1_700, billedWeightG: 4_340 } },
+    });
+  });
+
+  it("keeps the fee in SPX's published fee message, which has no weight", async () => {
+    const push = signedPush({ tracking_no: 'SPXVN04927934604C', order_id: 'ET20241226000OL', timestamp: 1745578552, latest_shipping_fee: 100 });
+    expect(await setUp().courier.readStatusPush(push)).toEqual({
+      outcome: PushOutcome.ACCEPTED,
+      push: { orderRef: 'ET20241226000OL', trackingNo: 'SPXVN04927934604C', update: null, actualFee: { feeSen: 10_000, billedWeightG: null } },
     });
   });
 

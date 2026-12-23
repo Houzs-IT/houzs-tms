@@ -59,6 +59,7 @@ export interface CourierUnderTest {
   courierDown: Partial<CourierOrder>;
   replyLost: Partial<CourierOrder>;
   moveTo: (trackingNo: string, status: CourierStatus) => Promise<PushRequest>;
+  failPickup: (trackingNo: string) => Promise<PushRequest>;
 }
 
 export function itBehavesLikeACourier(name: string, setUp: () => CourierUnderTest): void {
@@ -191,6 +192,14 @@ export function itBehavesLikeACourier(name: string, setUp: () => CourierUnderTes
       const fee = valueOf(onlyResult(await courier.actualFees([trackingNo])));
       expect(fee?.feeSen).toBeGreaterThan(0);
       expect(fee?.billedWeightG).toBeGreaterThan(0);
+    });
+
+    it('has no actual fee for a parcel whose pickup failed', async () => {
+      const { courier, failPickup } = setUp();
+      const trackingNo = await book(courier, 'REF-1', {});
+      const reading = await courier.readStatusPush(await failPickup(trackingNo));
+      expect(reading).toMatchObject({ outcome: PushOutcome.ACCEPTED, push: { update: { status: CourierStatus.PROBLEM }, actualFee: null } });
+      expect(onlyResult(await courier.actualFees([trackingNo]))).toEqual({ outcome: Outcome.OK, value: null });
     });
 
     it('reads a signed push, and shows the same status when asked', async () => {

@@ -276,6 +276,10 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - When SPX refuses a create or cancel, the adapter looks the parcel up before it answers "failed". If it cannot look, it answers "not sure".
   - An internal SPX error (99xxx), a lost reply or an answer that leaves a parcel out is "not sure" for create and cancel.
   - Fees are asked one parcel at a time, because SPX documents no order id in that request. Names and phones are not sent for a price.
+  - Review of PR 9 (owner, 2026-12-23):
+    - A fee without a weight is kept, because SPX's own fee message example has no weight. `billedWeightG` is then null. When the DO is written later, an empty weight must not replace the weight already there. No fee, or a fee of 0, still means "not charged yet".
+    - When SPX has no actual fee and the parcel's last code is 1001, 5001 or 7001, it was not picked up, so the answer is "not charged yet". At any other code a missing fee is a SYSTEM failure. A fee SPX does give is always kept.
+    - At most 6 requests are open to SPX at once, across all actions. The time stamp, the signature and the 30 second limit start only when a request is really sent.
   - One label file holds at most 30 parcels. SPX's pages say 30 in one place and 100 in another. Parcels over 30 come back as "print in the next batch".
   - SPX can take a second or more to show a new order, so "no such order" just after a "not sure" create is not final. Sending the same order ref again is safe while SPX refuses used refs.
 - Review of PR 6 (owner, 2026-12-22):

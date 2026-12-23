@@ -1,6 +1,8 @@
 import { hmacHex, hmacMatches } from '../hmac';
 import { isRecord, parsedJson, textOf, type JsonRecord } from '../json';
 import { refusalFrom, systemFailure, type SpxRefusal } from './errors';
+import { SPX_MOST_REQUESTS_AT_ONCE } from './limits';
+import { RequestLimit } from './request-limit';
 
 /** The SPX login. `appSecret` signs our requests and SPX's webhook messages. */
 export interface SpxAccount {
@@ -49,11 +51,12 @@ export async function isSignedBySpx(account: SpxAccount, headers: Headers, body:
   return hmacMatches((headers.get('check-sign') ?? '').toLowerCase(), text, account.appSecret);
 }
 
-/** Sends signed requests to SPX and says how each one ended. It never throws. */
+/** Sends signed requests to SPX and says how each one ended. It never throws. At most six are open at once (D24). */
 export class SpxClient {
   readonly #account: SpxAccount;
   readonly #fetch: typeof fetch;
   readonly #now: () => Date;
+  readonly #limit = new RequestLimit(SPX_MOST_REQUESTS_AT_ONCE);
 
   constructor(options: { account: SpxAccount; fetch: typeof fetch; now: () => Date }) {
     const { account, fetch: send } = options;
@@ -62,7 +65,15 @@ export class SpxClient {
     this.#now = options.now;
   }
 
-  async post(action: string, fields: JsonRecord): Promise<SpxReply> {
+  post(action: string, fields: JsonRecord): Promise<SpxReply> {
+    return this.#limit.run(() => this.#send(action, fields));
+  }
+
+  download(link: string): Promise<{ bytes: Uint8Array } | { error: string }> {
+    return this.#limit.run(() => this.#fetchFile(link));
+  }
+
+  async #send(action: string, fields: JsonRecord): Promise<SpxReply> {
     const body = JSON.stringify({ user_id: this.#account.userId, user_secret: this.#account.userSecret, ...fields });
     const timestamp = String(Math.floor(this.#now().getTime() / 1_000));
     const headers = await signedHeaders(this.#account, body, timestamp, randomInt63());
@@ -89,7 +100,7 @@ export class SpxClient {
     }
   }
 
-  async download(link: string): Promise<{ bytes: Uint8Array } | { error: string }> {
+  async #fetchFile(link: string): Promise<{ bytes: Uint8Array } | { error: string }> {
     try {
       const response = await this.#fetch(new URL(link), { signal: AbortSignal.timeout(REPLY_TIMEOUT_MS) });
       if (!response.ok) return { error: `HTTP ${String(response.status)}` };
