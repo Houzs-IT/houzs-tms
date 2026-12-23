@@ -29,6 +29,8 @@ The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The T
 | 409 `idempotency_conflict` | retries after the first request finishes |
 | 5xx or no answer | retries the same request with the same key, backing off |
 
+The parcel list is the exception (owner, 2026-12-23): it waits 3 seconds for each call to endpoints 1 and 2 and never retries. It opens without the answer and says so (`soNumbersComplete`), so opening the page again is the retry.
+
 ## Safe to repeat
 
 - 5, 6 and 7 are safe by status: a move that is already done answers 200 with `alreadyDone: true` and changes nothing. The courier webhook and the hourly check can both send the same move.

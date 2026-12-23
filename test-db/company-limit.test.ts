@@ -140,7 +140,7 @@ describe('inCompany', () => {
 
   it('sends every query as a prepared statement, because Hyperdrive can hang on others', async () => {
     const statements = await inCompany(HYPERDRIVE.connectionString, HOUZS, async (db) => {
-      await findParcels(db, HOUZS, { search: 'x', statuses: [], page: 1 });
+      await findParcels(db, HOUZS, { search: 'x', statuses: [], page: 1 }, [SOME_ID]);
       return db.execute<{ statement: string }>(sql`SELECT statement FROM pg_prepared_statements ORDER BY prepare_time`);
     });
     const texts = statements.map(({ statement }) => statement);
@@ -153,7 +153,7 @@ describe('inCompany', () => {
     const lines: Record<string, unknown>[] = [];
     setEgressLogger((line) => lines.push({ ...line }));
     try {
-      await inCompany(HYPERDRIVE.connectionString, HOUZS, (db) => findParcels(db, HOUZS, { search: '', statuses: [], page: 1 }));
+      await inCompany(HYPERDRIVE.connectionString, HOUZS, (db) => findParcels(db, HOUZS, { search: '', statuses: [], page: 1 }, []));
     } finally {
       setEgressLogger((line) => {
         console.log(line);

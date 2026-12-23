@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import spec from '../../contracts/erp-internal.openapi.json';
 import { ErpFailure, erpClientFrom } from '../../src/erp/client';
-import { CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
+import { CONTRACT_DO_LINES, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
 
 const CALLER = { companyId: 1, actingUser: '42' };
 
@@ -37,6 +37,81 @@ describe('the ERP client', () => {
       expect(await ask(answer).result).toEqual({ ok: false, failure });
       expect(log).toHaveBeenCalledOnce();
       expect(JSON.stringify(log.mock.calls)).not.toContain(TEST_SERVICE_TOKEN);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('reads every SO of each DO from the contract answer, and nothing else', async () => {
+    const { bindings, requests } = fakeErp(() => Response.json(CONTRACT_DO_LINES));
+    const [example] = CONTRACT_DO_LINES.deliveryOrders;
+    const ids = [example?.doId ?? '', '6f1c2a3e-0000-4000-8000-000000000002'];
+    const answer = await erpClientFrom(bindings, CALLER)?.soNumbersOfDos(ids);
+    expect(answer).toEqual({ ok: true, value: new Map([[example?.doId, ['SO-2612-0107', 'SO-2612-0111']]]) });
+    const url = new URL(requests[0]?.url ?? '');
+    expect(url.pathname).toBe(`${spec.servers[0]?.url ?? ''}/delivery-orders/lines`);
+    expect(url.searchParams.get('ids')).toBe(ids.join(','));
+  });
+
+  it("reads the ids of an SO's postage DOs from the contract answer", async () => {
+    const { bindings, requests } = fakeErp(() => Response.json(CONTRACT_SO_DOS));
+    const answer = await erpClientFrom(bindings, CALLER)?.postageDoIdsOfSo('SO-2612-0107');
+    expect(answer).toEqual({ ok: true, value: CONTRACT_SO_DOS.deliveryOrders.map(({ doId }) => doId) });
+    expect(new URL(requests[0]?.url ?? '').pathname).toBe(`${spec.servers[0]?.url ?? ''}/sales-orders/SO-2612-0107/postage-delivery-orders`);
+  });
+
+  it('takes an SO the company does not have as no DOs, but not a 404 for another reason', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const askFor = (response: Response) => erpClientFrom(fakeErp(() => response).bindings, CALLER)?.postageDoIdsOfSo('SO-2612-9999');
+    try {
+      expect(await askFor(Response.json({ error: 'not_found_in_company', message: 'x' }, { status: 404 }))).toEqual({ ok: true, value: [] });
+      expect(log).not.toHaveBeenCalled();
+      expect(await askFor(new Response('404 Not Found', { status: 404 }))).toEqual({ ok: false, failure: ErpFailure.NO_ANSWER });
+      expect(log).toHaveBeenCalledOnce();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a DO id that is not a UUID', { deliveryOrders: [{ doId: "x' OR 1=1", soNumbers: ['SO-1'] }] }],
+    ['a DO without its SOs', { deliveryOrders: [{ doId: '6f1c2a3e-0000-4000-8000-000000000001' }] }],
+    ['a DO with no SO', { deliveryOrders: [{ doId: '6f1c2a3e-0000-4000-8000-000000000001', soNumbers: [] }] }],
+    ['no list', {}],
+  ])('does not use an answer with %s', async (_label, body) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { bindings } = fakeErp(() => Response.json(body));
+      expect(await erpClientFrom(bindings, CALLER)?.soNumbersOfDos(['a'])).toEqual({ ok: false, failure: ErpFailure.NO_ANSWER });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('gives up on a list call after 3 seconds without trying again, and logs no id, number or key', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const silent = fakeErp(
+      (request) =>
+        new Promise((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+          });
+        }),
+    );
+    try {
+      const started = Date.now();
+      const erp = erpClientFrom(silent.bindings, CALLER);
+      const answers = await Promise.all([erp?.soNumbersOfDos(['6f1c2a3e-0000-4000-8000-000000000001']), erp?.postageDoIdsOfSo('HC-SO-2612-086')]);
+      const waited = Date.now() - started;
+      expect(answers).toEqual([
+        { ok: false, failure: ErpFailure.NO_ANSWER },
+        { ok: false, failure: ErpFailure.NO_ANSWER },
+      ]);
+      expect(waited).toBeGreaterThan(2_500);
+      expect(waited).toBeLessThan(4_500);
+      expect(silent.requests).toHaveLength(2);
+      expect(log).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(new RegExp(`6f1c2a3e|SO-2612|${TEST_SERVICE_TOKEN}`));
     } finally {
       log.mockRestore();
     }

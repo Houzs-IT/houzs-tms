@@ -6,8 +6,10 @@ import { statusLabel } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcels';
 import { DoStatus } from '../db/schema';
+import { erpClientFrom, type ErpBindings } from '../erp/client';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readParcelQuery } from './parcel-query';
+import { doIdsOfSearchedSo, soNumbersByDo } from './parcel-sales-orders';
 
 function labelFor({ doStatus, courier, courierStatus, courierStatusCode }: ParcelRow): string | null {
   const status = courierStatus ?? (doStatus === DoStatus.CANCELLED ? CourierStatus.CANCELLED : null);
@@ -19,11 +21,14 @@ function needsAttention({ doStatus, courierStatus, lastErrorKind }: ParcelRow): 
   return courierStatus === CourierStatus.PROBLEM || lastErrorKind !== null;
 }
 
-function parcelJson(row: ParcelRow) {
+type SoNumbersByDo = ReadonlyMap<string, string[]>;
+
+function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
   return {
     doId: row.id,
     doNumber: row.doNumber,
     doStatus: row.doStatus,
+    soNumbers: soNumbers.get(row.id) ?? (row.soNumber === null ? [] : [row.soNumber]),
     parcelNo: row.parcelNo,
     parcelCount: row.parcelCount,
     customerName: row.customerName,
@@ -45,17 +50,17 @@ function parcelJson(row: ParcelRow) {
   };
 }
 
-function groupedBySalesOrder(rows: ParcelRow[]) {
+function groupedBySalesOrder(rows: ParcelRow[], soNumbers: SoNumbersByDo) {
   const groups = new Map<string, { soNumber: string | null; parcels: ReturnType<typeof parcelJson>[] }>();
   for (const row of rows) {
     const group = groups.get(row.groupNumber);
-    if (group === undefined) groups.set(row.groupNumber, { soNumber: row.soNumber, parcels: [parcelJson(row)] });
-    else group.parcels.push(parcelJson(row));
+    if (group === undefined) groups.set(row.groupNumber, { soNumber: row.soNumber, parcels: [parcelJson(row, soNumbers)] });
+    else group.parcels.push(parcelJson(row, soNumbers));
   }
   return [...groups.values()];
 }
 
-export const parcelRoutes = new Hono<{ Bindings: AuthBindings & DatabaseBindings; Variables: AuthVariables }>();
+export const parcelRoutes = new Hono<{ Bindings: AuthBindings & DatabaseBindings & ErpBindings; Variables: AuthVariables }>();
 
 parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
   const reading = readParcelQuery(new URL(c.req.url).searchParams);
@@ -65,6 +70,18 @@ parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
     return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
   }
   const companyId = c.get('companyId');
-  const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query));
-  return c.json({ salesOrders: groupedBySalesOrder(rows), page: reading.query.page, pageSize: SALES_ORDERS_PER_PAGE, totalSalesOrders });
+  const erp = erpClientFrom(c.env, { companyId, actingUser: String(c.get('user').uid) });
+  const searched = await doIdsOfSearchedSo(erp, reading.query.search);
+  const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query, searched.doIds));
+  const soNumbers = await soNumbersByDo(
+    erp,
+    rows.map(({ id }) => id),
+  );
+  return c.json({
+    salesOrders: groupedBySalesOrder(rows, soNumbers),
+    page: reading.query.page,
+    pageSize: SALES_ORDERS_PER_PAGE,
+    totalSalesOrders,
+    soNumbersComplete: searched.answered && rows.every(({ id }) => soNumbers.has(id)),
+  });
 });

@@ -95,6 +95,9 @@ The parcel list is `GET /api/tms/parcels` (owner, 2026-12-23):
 
 - `contracts/tms.openapi.json` holds the path, the filters and the answer's fields. The ERP frontend builds against it.
 - Parcels are grouped by SO, 50 SOs a page, highest SO number first. That stands in for "newest first", because `tms_app` cannot read the date a DO was created (D13).
+- A parcel with goods of several SOs is listed once, in the group of the SO on its DO, and names all its SOs in `soNumbers` (D15). The parcel count, the SO count and the pages do not change.
+- The whole number of any of its SOs finds such a parcel. Part of a number finds only the SO on the DO. `src/erp/so-number.ts` holds the shapes of an SO number; other text is not sent to the ERP.
+- The list opens without the ERP. It waits 3 seconds for each ERP call and does not try again. Without an answer it shows the SO on the DO and searches as before, and `soNumbersComplete` is false.
 
 When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 
