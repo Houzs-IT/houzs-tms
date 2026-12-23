@@ -1,9 +1,9 @@
-import { CourierStatus } from '../courier/courier';
+import { CourierStatus, ProblemStatus } from '../courier/courier';
 
-/** The status filter's word for a parcel with no courier order yet. */
+/** The status filter's word for a parcel with no courier order yet, on a DO that is not cancelled. */
 export const NOT_BOOKED = 'NOT_BOOKED';
 
-export type StatusFilter = CourierStatus | typeof NOT_BOOKED;
+export type StatusFilter = CourierStatus | ProblemStatus | typeof NOT_BOOKED;
 
 /** What the list was asked for. `search` is empty and `statuses` is empty when not used. */
 export interface ParcelQuery {
@@ -16,7 +16,7 @@ const LONGEST_SEARCH = 100;
 const LAST_PAGE = 10_000;
 const FILTERS: ReadonlyMap<string, StatusFilter> = new Map<string, StatusFilter>([
   [NOT_BOOKED, NOT_BOOKED],
-  ...Object.values(CourierStatus).map((status) => [status, status] as const),
+  ...[...Object.values(CourierStatus), ...Object.values(ProblemStatus)].map((status) => [status, status] as const),
 ]);
 
 /** Reads `search`, `status` and `page` from the address. Status is comma-separated, in any case (D6). */

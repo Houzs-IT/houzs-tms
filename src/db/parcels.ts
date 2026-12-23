@@ -1,7 +1,8 @@
-import { and, asc, countDistinct, desc, eq, getTableColumns, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import { CourierStatus } from '../courier/courier';
-import { NOT_BOOKED, type ParcelQuery } from '../routes/parcel-query';
+import { and, asc, countDistinct, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { CourierStatus, ProblemStatus } from '../courier/courier';
+import { codesOfProblem } from '../courier/status-label';
+import { NOT_BOOKED, type ParcelQuery, type StatusFilter } from '../routes/parcel-query';
+import type { CompanyDatabase } from './client';
 import { DeliveryType, DoStatus, deliveryOrders } from './schema';
 
 export const SALES_ORDERS_PER_PAGE = 50;
@@ -11,7 +12,7 @@ const containing = (search: string) => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
 /** A postage DO with its place among the SO's parcels. A cancelled DO has no place and is not counted. */
 export type ParcelRow = typeof deliveryOrders.$inferSelect & { groupNumber: string; parcelNo: number | null; parcelCount: number };
 
-function companyParcels(db: PostgresJsDatabase, companyId: number) {
+function companyParcels(db: CompanyDatabase, companyId: number) {
   const groupNumber = sql<string>`coalesce(${deliveryOrders.soNumber}, ${deliveryOrders.doNumber})`;
   const isCancelled = sql`(${deliveryOrders.doStatus} = ${DoStatus.CANCELLED})`;
   return db
@@ -28,24 +29,33 @@ function companyParcels(db: PostgresJsDatabase, companyId: number) {
 
 type CompanyParcels = ReturnType<typeof companyParcels>;
 
+const PROBLEMS: ReadonlySet<StatusFilter> = new Set(Object.values(ProblemStatus));
+const isProblem = (filter: StatusFilter): filter is ProblemStatus => PROBLEMS.has(filter);
+
+function hasStatus(parcels: CompanyParcels, filter: StatusFilter): SQL | undefined {
+  if (filter === NOT_BOOKED) return and(isNull(parcels.courierStatus), ne(parcels.doStatus, DoStatus.CANCELLED));
+  if (isProblem(filter)) {
+    const codes = codesOfProblem(filter).map(({ courier, statusCodes }) => and(eq(parcels.courier, courier), inArray(parcels.courierStatusCode, statusCodes)));
+    return and(eq(parcels.courierStatus, CourierStatus.PROBLEM), or(...codes));
+  }
+  if (filter === CourierStatus.CANCELLED) {
+    return or(eq(parcels.courierStatus, filter), and(isNull(parcels.courierStatus), eq(parcels.doStatus, DoStatus.CANCELLED)));
+  }
+  return eq(parcels.courierStatus, filter);
+}
+
 function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery): SQL | undefined {
-  const courierStatuses = statuses.filter((status): status is CourierStatus => status !== NOT_BOOKED);
   const pattern = containing(search);
   return and(
     search === ''
       ? undefined
       : or(ilike(parcels.soNumber, pattern), ilike(parcels.doNumber, pattern), ilike(parcels.trackingNo, pattern), ilike(parcels.customerName, pattern)),
-    statuses.length === 0
-      ? undefined
-      : or(
-          courierStatuses.length === 0 ? undefined : inArray(parcels.courierStatus, courierStatuses),
-          statuses.includes(NOT_BOOKED) ? isNull(parcels.courierStatus) : undefined,
-        ),
+    or(...statuses.map((status) => hasStatus(parcels, status))),
   );
 }
 
 /** One page of a company's parcels: 50 SOs, newest SO number first, each SO's parcels in DO number order. */
-export async function findParcels(db: PostgresJsDatabase, companyId: number, query: ParcelQuery): Promise<{ rows: ParcelRow[]; totalSalesOrders: number }> {
+export async function findParcels(db: CompanyDatabase, companyId: number, query: ParcelQuery): Promise<{ rows: ParcelRow[]; totalSalesOrders: number }> {
   const parcels = companyParcels(db, companyId);
   const filter = filterFor(parcels, query);
   const [total] = await db.select({ salesOrders: countDistinct(parcels.groupNumber) }).from(parcels).where(filter).prepare('count_sales_orders').execute();

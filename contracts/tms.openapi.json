@@ -63,7 +63,7 @@
             "required": false,
             "style": "form",
             "explode": false,
-            "description": "Comma-separated. Only parcels with one of these are returned. NOT_BOOKED is a parcel with no courier order yet.",
+            "description": "Comma-separated, in any case. Only parcels with one of these are returned. NOT_BOOKED: no courier order yet, and the DO is not cancelled. CANCELLED: the courier order is cancelled, or the DO was cancelled before it had one. PROBLEM: every parcel with a problem. PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED and RETURNED: that one problem, the same as statusLabel.",
             "schema": {
               "type": "array",
               "items": {
@@ -76,7 +76,14 @@
                   "DELIVERING",
                   "DELIVERED",
                   "PROBLEM",
-                  "CANCELLED"
+                  "CANCELLED",
+                  "PICKUP_FAILED",
+                  "ON_HOLD",
+                  "DAMAGED",
+                  "LOST",
+                  "RETURNING",
+                  "RETURN_FAILED",
+                  "RETURNED"
                 ]
               }
             }
@@ -394,14 +401,14 @@
               "CANCELLED",
               null
             ],
-            "description": "Null while there is no courier order."
+            "description": "The status of the courier order. Null while there is none, also when the DO was cancelled before it had one."
           },
           "statusLabel": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The words to show, for example \"Pickup Failed\"."
+            "description": "The words to show, for example \"Pickup Failed\". \"Cancelled\" for a DO cancelled before it had a courier order. Null for any other DO without one."
           },
           "statusAt": {
             "type": [
@@ -412,7 +419,7 @@
           },
           "needsAttention": {
             "type": "boolean",
-            "description": "Show it red: status PROBLEM, or the last courier action failed."
+            "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed. DO cancelled: there is a courier order that is not cancelled, so the courier may still come."
           },
           "bookedAt": {
             "type": [

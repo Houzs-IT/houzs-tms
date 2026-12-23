@@ -18,7 +18,7 @@ describe('GET /api/tms/parcels without a database', () => {
   });
 
   it('refuses a bad query before it opens the database', async () => {
-    const response = await app.request('/api/tms/parcels?status=LOST', { headers: await headers() }, env);
+    const response = await app.request('/api/tms/parcels?status=NO_SUCH_STATUS', { headers: await headers() }, env);
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: 'invalid_query' });
   });
@@ -41,7 +41,7 @@ describe('readParcelQuery', () => {
     expect(read('search=%20abc%20&status=booked,%20Not_Booked&page=2')).toEqual({ query: { search: 'abc', statuses: ['BOOKED', 'NOT_BOOKED'], page: 2 } });
   });
 
-  it.each(['page=0', 'page=-1', 'page=1.5', 'page=x', 'page=99999', 'status=BOOKED,LOST', `search=${'a'.repeat(101)}`])('refuses %s', (query) => {
+  it.each(['page=0', 'page=-1', 'page=1.5', 'page=x', 'page=99999', 'status=BOOKED,NO_SUCH_STATUS', `search=${'a'.repeat(101)}`])('refuses %s', (query) => {
     expect(read(query)).toHaveProperty('problem');
   });
 });

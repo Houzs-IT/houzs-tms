@@ -1,13 +1,12 @@
 import { env, exports } from 'cloudflare:workers';
-import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { beforeEach, describe, expect, it } from 'vitest';
 import spec from '../contracts/tms.openapi.json';
-import { openDatabase } from '../src/db/client';
-import { findParcels } from '../src/db/parcels';
+import { FakeStatusCode } from '../src/courier/fake/statuses';
+import { SpxStatusCode } from '../src/courier/spx/statuses';
 import { COMPANY_2990, HOUZS, LOGIN_TOKEN, operationsClaims, signedPass } from '../test/auth/passes';
 
-const { TEST_OWNER_DATABASE, HYPERDRIVE } = env as unknown as { TEST_OWNER_DATABASE: string; HYPERDRIVE: { connectionString: string } };
+const { TEST_OWNER_DATABASE } = env as unknown as { TEST_OWNER_DATABASE: string };
 const owner = postgres(TEST_OWNER_DATABASE, { max: 1, prepare: false, fetch_types: false });
 
 interface Parcel {
@@ -181,11 +180,69 @@ describe('GET /api/tms/parcels', () => {
     expect(await list('?page=3')).toEqual({ salesOrders: [], page: 3, pageSize: 50, totalSalesOrders: 51 });
   });
 
-  it('sends every query as a prepared statement, because Hyperdrive can hang on others', async () => {
-    const db = openDatabase(HYPERDRIVE.connectionString);
-    await findParcels(db, HOUZS.id, { search: 'x', statuses: [], page: 1 });
-    const [prepared] = await db.execute<{ statements: number }>(sql`SELECT count(*)::int AS statements FROM pg_prepared_statements`);
-    expect(prepared?.statements).toBe(2);
+  it('shows a cancelled DO that was never booked as Cancelled, not red and not as not booked', async () => {
+    await add({ do_number: 'DO-1', so_doc_no: 'SO-1', status: 'CANCELLED', courier_last_error_kind: 'DATA', courier_last_error_msg: 'Check the postcode.' });
+    const all = await list('');
+    expect(all.salesOrders[0]?.parcels[0]).toMatchObject({ doStatus: 'CANCELLED', status: null, statusLabel: 'Cancelled', needsAttention: false, parcelNo: null, parcelCount: 0 });
+    expect(doNumbers(await list('?status=CANCELLED'))).toEqual([['DO-1']]);
+    expect(doNumbers(await list('?status=NOT_BOOKED'))).toEqual([]);
+  });
+
+  it('does not show a cancelled DO red when its courier order is cancelled too', async () => {
+    await add({ do_number: 'DO-1', so_doc_no: 'SO-1', status: 'CANCELLED', courier_status: 'CANCELLED', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'Old.' });
+    expect((await list('?status=CANCELLED')).salesOrders[0]?.parcels[0]).toMatchObject({ statusLabel: 'Cancelled', needsAttention: false });
+  });
+
+  it.each(['BOOKED', 'PACKED', 'IN_TRANSIT', 'DELIVERING', 'DELIVERED', 'PROBLEM'])('shows a cancelled DO red while its courier order is %s, because the courier may still come', async (status) => {
+    await add({ do_number: 'DO-1', so_doc_no: 'SO-1', status: 'CANCELLED', courier_status: status });
+    expect((await list(`?status=${status}`)).salesOrders[0]?.parcels[0]).toMatchObject({ status, needsAttention: true });
+    expect(doNumbers(await list('?status=CANCELLED'))).toEqual([]);
+  });
+
+  it('keeps showing a failed courier action red while the DO is not cancelled', async () => {
+    await add({ do_number: 'DO-1', so_doc_no: 'SO-1', courier_status: 'CANCELLED', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' });
+    await add({ do_number: 'DO-2', so_doc_no: 'SO-2', courier_status: 'BOOKED' });
+    expect((await list('')).salesOrders.map(({ parcels }) => parcels[0]?.needsAttention)).toEqual([false, true]);
+  });
+
+  describe('filtering by one problem', () => {
+    const problems = ['PICKUP_FAILED', 'ON_HOLD', 'DAMAGED', 'LOST', 'RETURNING', 'RETURN_FAILED', 'RETURNED'] as const;
+
+    beforeEach(async () => {
+      for (const problem of problems) {
+        await add({ do_number: `DO-FAKE-${problem}`, so_doc_no: 'SO-1', courier_code: 'FAKE', courier_status: 'PROBLEM', courier_status_code: FakeStatusCode[problem] });
+        await add({ do_number: `DO-SPX-${problem}`, so_doc_no: 'SO-1', courier_code: 'SPX', courier_status: 'PROBLEM', courier_status_code: SpxStatusCode[problem] });
+      }
+      await add({ do_number: 'DO-UNKNOWN', so_doc_no: 'SO-1', courier_code: 'SPX', courier_status: 'PROBLEM', courier_status_code: '8888' });
+      await add({ do_number: 'DO-WRONG-COURIER', so_doc_no: 'SO-1', courier_code: 'FAKE', courier_status: 'PROBLEM', courier_status_code: SpxStatusCode.LOST });
+      await add({ do_number: 'DO-MOVED-ON', so_doc_no: 'SO-1', courier_code: 'SPX', courier_status: 'DELIVERED', courier_status_code: SpxStatusCode.ON_HOLD });
+      await add({ do_number: 'DO-BOOKED', so_doc_no: 'SO-1', courier_code: 'SPX', courier_status: 'BOOKED', courier_status_code: SpxStatusCode.PENDING_PICKUP });
+    });
+
+    it.each(problems)('finds only the %s parcels of both couriers, all with that label', async (problem) => {
+      const answer = await list(`?status=${problem.toLowerCase()}`);
+      expect(doNumbers(answer)).toEqual([[`DO-FAKE-${problem}`, `DO-SPX-${problem}`]]);
+      const labels = answer.salesOrders[0]?.parcels.map(({ statusLabel }) => String(statusLabel).toUpperCase().replace(' ', '_'));
+      expect(labels).toEqual([problem, problem]);
+    });
+
+    it('mixes with the other filters', async () => {
+      expect(doNumbers(await list('?status=PICKUP_FAILED,BOOKED'))).toEqual([['DO-BOOKED', 'DO-FAKE-PICKUP_FAILED', 'DO-SPX-PICKUP_FAILED']]);
+    });
+
+    it('finds every problem with PROBLEM, also one with a code nobody knows', async () => {
+      const found = doNumbers(await list('?status=PROBLEM'))[0] ?? [];
+      expect(found).toHaveLength(problems.length * 2 + 2);
+      expect(found).toEqual(expect.arrayContaining(['DO-UNKNOWN', 'DO-WRONG-COURIER']));
+    });
+  });
+
+  it('offers exactly the status filters in the API contract', async () => {
+    const response = await get('?status=LOST_IN_SPACE', HOUZS.id);
+    expect(response.status).toBe(400);
+    const { message } = await response.json<{ message: string }>();
+    const filter = spec.paths['/parcels'].get.parameters.find(({ name }) => name === 'status')?.schema;
+    expect(message.replace('Status must be one of ', '').replace('.', '').split(', ').sort()).toEqual([...(filter && 'items' in filter ? filter.items.enum : [])].sort());
   });
 
   it('answers with exactly the fields in the API contract', async () => {

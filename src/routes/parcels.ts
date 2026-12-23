@@ -3,10 +3,21 @@ import { CourierNeed } from '../auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../auth/middleware';
 import { CourierStatus } from '../courier/courier';
 import { statusLabel } from '../courier/status-label';
-import { openDatabase, type DatabaseBindings } from '../db/client';
+import { inCompany, type DatabaseBindings } from '../db/client';
 import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcels';
+import { DoStatus } from '../db/schema';
 import { ApiErrorCode } from './errors';
 import { readParcelQuery } from './parcel-query';
+
+function labelFor({ doStatus, courier, courierStatus, courierStatusCode }: ParcelRow): string | null {
+  const status = courierStatus ?? (doStatus === DoStatus.CANCELLED ? CourierStatus.CANCELLED : null);
+  return status === null ? null : statusLabel(courier, status, courierStatusCode);
+}
+
+function needsAttention({ doStatus, courierStatus, lastErrorKind }: ParcelRow): boolean {
+  if (doStatus === DoStatus.CANCELLED) return courierStatus !== null && courierStatus !== CourierStatus.CANCELLED;
+  return courierStatus === CourierStatus.PROBLEM || lastErrorKind !== null;
+}
 
 function parcelJson(row: ParcelRow) {
   return {
@@ -21,9 +32,9 @@ function parcelJson(row: ParcelRow) {
     courier: row.courier,
     trackingNo: row.trackingNo,
     status: row.courierStatus,
-    statusLabel: row.courierStatus === null ? null : statusLabel(row.courier, row.courierStatus, row.courierStatusCode),
+    statusLabel: labelFor(row),
     statusAt: row.courierStatusAt,
-    needsAttention: row.courierStatus === CourierStatus.PROBLEM || row.lastErrorKind !== null,
+    needsAttention: needsAttention(row),
     bookedAt: row.bookedAt,
     pickupSlot: row.pickupSlotStart === null || row.pickupSlotEnd === null ? null : { start: row.pickupSlotStart, end: row.pickupSlotEnd },
     weightG: row.weightG,
@@ -53,6 +64,7 @@ parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
   if (database === undefined) {
     return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: 'Courier is not available yet, please contact IT.' }, 503);
   }
-  const { rows, totalSalesOrders } = await findParcels(openDatabase(database.connectionString), c.get('companyId'), reading.query);
+  const companyId = c.get('companyId');
+  const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query));
   return c.json({ salesOrders: groupedBySalesOrder(rows), page: reading.query.page, pageSize: SALES_ORDERS_PER_PAGE, totalSalesOrders });
 });

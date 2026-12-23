@@ -1,4 +1,4 @@
-import { CourierCode, CourierStatus, type StatusMeaning } from './courier';
+import { CourierCode, CourierStatus, type ProblemStatus, type StatusMeaning } from './courier';
 import { FAKE_STATUSES } from './fake/statuses';
 import { SPX_STATUSES } from './spx/statuses';
 
@@ -16,6 +16,14 @@ const OUR_LABELS: Record<CourierStatus, string> = {
   [CourierStatus.PROBLEM]: 'Problem',
   [CourierStatus.CANCELLED]: 'Cancelled',
 };
+
+/** Each courier with its own codes for this problem. */
+export function codesOfProblem(problem: ProblemStatus): { courier: CourierCode; statusCodes: string[] }[] {
+  return Object.values(CourierCode).map((courier) => ({
+    courier,
+    statusCodes: [...STATUSES_OF[courier]].filter(([, meaning]) => meaning.status === CourierStatus.PROBLEM && meaning.problem === problem).map(([code]) => code),
+  }));
+}
 
 /** The words staff see for a parcel. The courier's own words, unless its code is unknown or means another status than ours, as after our AWB scan. */
 export function statusLabel(courier: CourierCode | null, status: CourierStatus, statusCode: string | null): string {
