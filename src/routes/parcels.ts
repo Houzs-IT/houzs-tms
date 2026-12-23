@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { CourierNeed } from '../auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../auth/middleware';
+import { shownCourier } from '../courier/company-couriers';
 import { CourierStatus } from '../courier/courier';
 import { statusLabel } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
@@ -34,7 +35,7 @@ function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
     customerName: row.customerName,
     state: row.state,
     postcode: row.postcode,
-    courier: row.courier,
+    courier: row.courier === null ? null : shownCourier(row.courier),
     trackingNo: row.trackingNo,
     status: row.courierStatus,
     statusLabel: labelFor(row),

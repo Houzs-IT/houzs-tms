@@ -1,0 +1,279 @@
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
+import type { CompanyDatabase } from './client';
+import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders } from './schema';
+
+export type DeliveryOrderRow = typeof deliveryOrders.$inferSelect;
+
+/** What staff fill in for one parcel, in whole grams, mm and sen. */
+export interface ParcelDetails {
+  returnWarehouseId: string;
+  weightG: number;
+  lengthMm: number | null;
+  widthMm: number | null;
+  heightMm: number | null;
+  declaredValueSen: number;
+}
+
+/** The last attempt for a DO. One without an error message has no answer yet. */
+export interface LastAttempt {
+  id: string;
+  isRunning: boolean;
+  ageSeconds: number;
+}
+
+const errorColumns = (kind: CourierErrorKind, message: string) => ({ lastErrorKind: kind, lastErrorMessage: message });
+const NO_ERROR = { lastErrorKind: null, lastErrorMessage: null };
+
+const oneOf = (companyId: number, doId: string) =>
+  and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), eq(deliveryOrders.id, doId));
+
+const isFreeDraft = and(eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNull(deliveryOrders.trackingNo), isNull(deliveryOrders.courierOrderRef));
+
+/** The company's postage DOs among these ids. */
+export function findDeliveryOrders(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<DeliveryOrderRow[]> {
+  return db
+    .select()
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), inArray(deliveryOrders.id, doIds)))
+    .prepare('delivery_orders_by_id')
+    .execute();
+}
+
+/** The last attempt of each DO that has one, by DO id. */
+export async function findLastAttempts(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<Map<string, LastAttempt>> {
+  const rows = await db
+    .selectDistinctOn([createAttempts.deliveryOrderId], {
+      doId: createAttempts.deliveryOrderId,
+      id: createAttempts.id,
+      isRunning: sql<boolean>`(${createAttempts.outcome} = ${AttemptOutcome.NOT_SURE} AND ${createAttempts.errorMessage} IS NULL)`,
+      ageSeconds: sql<number>`extract(epoch FROM now() - ${createAttempts.createdAt})::int`,
+    })
+    .from(createAttempts)
+    .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.deliveryOrderId, doIds)))
+    .orderBy(createAttempts.deliveryOrderId, desc(createAttempts.createdAt))
+    .prepare('last_create_attempts')
+    .execute();
+  return new Map(rows.map(({ doId, ...attempt }) => [doId, attempt]));
+}
+
+/** Saves what staff filled in on a draft that no courier has. False when the DO is anything else. */
+export async function saveParcelDetails(db: CompanyDatabase, companyId: number, doId: string, courier: CourierCode, details: ParcelDetails): Promise<boolean> {
+  const saved = await db
+    .update(deliveryOrders)
+    .set({ courier, ...details })
+    .where(and(oneOf(companyId, doId), isFreeDraft))
+    .returning({ id: deliveryOrders.id })
+    .prepare('save_parcel_details')
+    .execute();
+  return saved.length > 0;
+}
+
+/** Shows on the DO why it could not be sent, when no courier was asked. */
+export async function saveProblem(db: CompanyDatabase, companyId: number, doId: string, message: string): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set(errorColumns(CourierErrorKind.DATA, message))
+    .where(and(oneOf(companyId, doId), isFreeDraft))
+    .prepare('save_parcel_problem')
+    .execute();
+}
+
+/** An attempt that is saved and may now go to the courier. */
+export interface ClaimedOrder {
+  doId: string;
+  attemptId: string;
+  order: CourierOrder;
+}
+
+/**
+ * Takes the drafts that no other request is booking, and saves the exact order of each as an attempt, before the courier is asked (D24).
+ * `orderFor` builds the order from the locked row, or names what is wrong with it. A DO in neither list was taken by someone else.
+ */
+export async function claimDrafts(
+  db: CompanyDatabase,
+  claim: {
+    companyId: number;
+    doIds: string[];
+    courier: CourierCode;
+    pickupSlot: PickupSlot;
+    attemptedBy: number;
+    orderFor: (row: DeliveryOrderRow) => { order: CourierOrder } | { problem: string };
+  },
+): Promise<{ claimed: ClaimedOrder[]; refused: { doId: string; problem: string }[] }> {
+  const { companyId, doIds, courier, pickupSlot, attemptedBy, orderFor } = claim;
+  const rows = await db
+    .select()
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), inArray(deliveryOrders.id, doIds), isFreeDraft))
+    .orderBy(asc(deliveryOrders.id))
+    .for('update')
+    .prepare('lock_drafts')
+    .execute();
+  const claimed: ClaimedOrder[] = [];
+  const refused: { doId: string; problem: string }[] = [];
+  for (const row of rows) {
+    const built = orderFor(row);
+    if ('problem' in built) {
+      refused.push({ doId: row.id, problem: built.problem });
+      continue;
+    }
+    claimed.push({ doId: row.id, attemptId: crypto.randomUUID(), order: built.order });
+  }
+  const saveClaim = async ({ doId, attemptId, order }: ClaimedOrder) => {
+    await db
+      .update(deliveryOrders)
+      .set({ courier, courierOrderRef: order.orderRef, pickupSlotStart: pickupSlot.start, pickupSlotEnd: pickupSlot.end, ...NO_ERROR })
+      .where(oneOf(companyId, doId))
+      .prepare('claim_draft')
+      .execute();
+    await db
+      .insert(createAttempts)
+      .values({ id: attemptId, companyId, deliveryOrderId: doId, courier, orderRef: order.orderRef, attemptedBy, outcome: AttemptOutcome.NOT_SURE, request: order })
+      .prepare('save_create_attempt')
+      .execute();
+  };
+  await Promise.all(claimed.map(saveClaim));
+  return { claimed, refused };
+}
+
+/** A courier order that exists. A fee the courier did not say is null. */
+export interface ExistingOrder {
+  trackingNo: string;
+  status: CourierStatus;
+  statusCode: string | null;
+  statusAt: Date;
+  bookedAt: Date;
+  feeEstimateSen: number | null;
+}
+
+/** Saves that the courier has the order. An answer that was saved before is kept. */
+export async function saveBooked(db: CompanyDatabase, companyId: number, saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown }): Promise<void> {
+  const { trackingNo, status, statusCode, statusAt, bookedAt, feeEstimateSen } = saved.order;
+  await db
+    .update(deliveryOrders)
+    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...NO_ERROR })
+    .where(and(oneOf(companyId, saved.doId), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo)))
+    .prepare('save_booked')
+    .execute();
+  if (saved.attemptId === null) return;
+  await db
+    .update(createAttempts)
+    .set({ outcome: AttemptOutcome.OK, errorCode: null, errorMessage: null, reply: saved.reply })
+    .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, saved.attemptId)))
+    .prepare('attempt_ok')
+    .execute();
+}
+
+/** Saves that the courier surely has no order: the DO is a plain draft again. */
+export async function saveNotBooked(db: CompanyDatabase, companyId: number, attempt: { doId: string; attemptId: string; failure: CourierFailure }): Promise<void> {
+  const { doId, attemptId, failure } = attempt;
+  const outcome = failure.kind === CourierErrorKind.DATA ? AttemptOutcome.DATA_ERROR : AttemptOutcome.SYSTEM_ERROR;
+  await db
+    .update(createAttempts)
+    .set({ outcome, errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply })
+    .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, attemptId)))
+    .prepare('attempt_failed')
+    .execute();
+  await db
+    .update(deliveryOrders)
+    .set({ courierOrderRef: null, ...errorColumns(failure.kind, failure.message) })
+    .where(and(oneOf(companyId, doId), isNull(deliveryOrders.trackingNo)))
+    .prepare('save_not_booked')
+    .execute();
+}
+
+/** Saves that the courier did not say. The DO stays locked by its order ref (D17). */
+export async function saveNotSure(
+  db: CompanyDatabase,
+  companyId: number,
+  attempt: { doId: string; attemptId: string; failure: CourierFailure; messageForStaff: string },
+): Promise<void> {
+  const { doId, attemptId, failure, messageForStaff } = attempt;
+  await db
+    .update(createAttempts)
+    .set({ errorCode: failure.rawCode, errorMessage: failure.message, reply: failure.rawReply })
+    .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, attemptId)))
+    .prepare('attempt_not_sure')
+    .execute();
+  await db
+    .update(deliveryOrders)
+    .set(errorColumns(CourierErrorKind.SYSTEM, messageForStaff))
+    .where(and(oneOf(companyId, doId), isNull(deliveryOrders.trackingNo)))
+    .prepare('save_not_sure')
+    .execute();
+}
+
+/** Unlocks a DO the courier has no order for, unless someone has tried again since `attemptId`. */
+export async function releaseDraft(db: CompanyDatabase, companyId: number, doId: string, attemptId: string | null): Promise<boolean> {
+  const isUncertain = and(eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo));
+  const locked = await db
+    .select({ id: deliveryOrders.id })
+    .from(deliveryOrders)
+    .where(and(oneOf(companyId, doId), isUncertain))
+    .for('update')
+    .prepare('lock_uncertain')
+    .execute();
+  const last = (await findLastAttempts(db, companyId, [doId])).get(doId);
+  if (locked.length === 0 || (last?.id ?? null) !== attemptId) return false;
+  await db
+    .update(deliveryOrders)
+    .set({ courierOrderRef: null, ...NO_ERROR })
+    .where(oneOf(companyId, doId))
+    .prepare('release_draft')
+    .execute();
+  return true;
+}
+
+/** The ERP has the DO as Confirmed, so nothing is wrong any more. */
+export async function clearErrors(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set(NO_ERROR)
+    .where(and(eq(deliveryOrders.companyId, companyId), inArray(deliveryOrders.id, doIds)))
+    .prepare('clear_errors')
+    .execute();
+}
+
+/** Shows on a booked DO that a step after the booking is not done. */
+export async function saveUnfinished(db: CompanyDatabase, companyId: number, doIds: string[], message: string): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set(errorColumns(CourierErrorKind.SYSTEM, message))
+    .where(and(eq(deliveryOrders.companyId, companyId), inArray(deliveryOrders.id, doIds)))
+    .prepare('save_unfinished')
+    .execute();
+}
+
+/** Saves that the courier order is cancelled, and why. */
+export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number; reason: string }): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set({ courierStatus: CourierStatus.CANCELLED, courierStatusAt: sql`now()`, cancelledAt: sql`now()`, cancelledBy: cancelled.by, cancelReason: cancelled.reason })
+    .where(oneOf(companyId, cancelled.doId))
+    .prepare('save_cancelled')
+    .execute();
+}
+
+/** The last attempt that worked, which starts a new outage for the IT bell. Null when none has. */
+export async function findLastGoodAttempt(db: CompanyDatabase, companyId: number, courier: CourierCode): Promise<string | null> {
+  const [last] = await db
+    .select({ id: createAttempts.id })
+    .from(createAttempts)
+    .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.courier, courier), eq(createAttempts.outcome, AttemptOutcome.OK)))
+    .orderBy(desc(createAttempts.createdAt))
+    .limit(1)
+    .prepare('last_good_attempt')
+    .execute();
+  return last?.id ?? null;
+}
+
+/** Records that IT was told about these attempts. */
+export async function saveItTold(db: CompanyDatabase, companyId: number, attemptIds: string[]): Promise<void> {
+  await db
+    .update(createAttempts)
+    .set({ itToldAt: sql`now()` })
+    .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.id, attemptIds)))
+    .prepare('save_it_told')
+    .execute();
+}

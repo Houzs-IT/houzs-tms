@@ -64,7 +64,7 @@ function billedWeightG(parcel: ParcelToShip): number {
   return Math.max(parcel.weightG, Math.ceil(volume / VOLUME_MM3_PER_G));
 }
 
-const newTrackingNo = () => `FAKE${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => String(byte % 10)).join('')}`;
+const newTrackingNo = () => `TEST${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => String(byte % 10)).join('')}`;
 
 const lastKnownCode = (order: FakeOrder) =>
   order.history

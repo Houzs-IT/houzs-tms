@@ -1,5 +1,6 @@
-import { bigint, integer, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, integer, jsonb, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { CourierCode, CourierErrorKind, CourierStatus } from '../courier/courier';
+import type { FakeOrder } from '../courier/fake/store';
 
 /** The ERP's status of a DO. */
 export enum DoStatus {
@@ -18,6 +19,14 @@ export enum DeliveryType {
   POSTAGE = 'POSTAGE',
 }
 
+/** How an attempt to create a courier order ended. It starts as NOT_SURE, and without an error message it is still running or was cut off. */
+export enum AttemptOutcome {
+  OK = 'OK',
+  DATA_ERROR = 'DATA_ERROR',
+  SYSTEM_ERROR = 'SYSTEM_ERROR',
+  NOT_SURE = 'NOT_SURE',
+}
+
 const scm = pgSchema('scm');
 const tms = pgSchema('tms');
 
@@ -26,6 +35,8 @@ const deliveryType = scm.enum('delivery_type', DeliveryType);
 const courierCode = tms.enum('courier_code', CourierCode);
 const courierStatus = tms.enum('courier_status', CourierStatus);
 const courierErrorKind = tms.enum('courier_error_kind', CourierErrorKind);
+
+const attemptOutcome = tms.enum('courier_attempt_outcome', AttemptOutcome);
 
 const instant = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -38,9 +49,15 @@ export const deliveryOrders = scm.table('delivery_orders', {
   deliveryType: deliveryType('delivery_type').notNull(),
   doStatus: doStatus('status').notNull(),
   customerName: text('debtor_name').notNull(),
+  phone: text('phone'),
+  address1: text('address1'),
+  address2: text('address2'),
+  city: text('city'),
   state: text('state'),
   postcode: text('postcode'),
+  warehouseId: uuid('warehouse_id'),
   courier: courierCode('courier_code'),
+  courierOrderRef: text('courier_order_ref'),
   trackingNo: text('courier_tracking_no'),
   courierStatus: courierStatus('courier_status'),
   courierStatusCode: text('courier_status_code'),
@@ -48,12 +65,48 @@ export const deliveryOrders = scm.table('delivery_orders', {
   bookedAt: instant('courier_booked_at'),
   pickupSlotStart: instant('courier_pickup_slot_start'),
   pickupSlotEnd: instant('courier_pickup_slot_end'),
+  returnWarehouseId: uuid('courier_return_warehouse_id'),
   weightG: integer('courier_weight_g'),
+  lengthMm: integer('courier_length_mm'),
+  widthMm: integer('courier_width_mm'),
+  heightMm: integer('courier_height_mm'),
+  declaredValueSen: integer('courier_declared_value_sen'),
   billedWeightG: integer('courier_billed_weight_g'),
   feeEstimateSen: integer('courier_fee_estimate_sen'),
   feeActualSen: integer('courier_fee_actual_sen'),
   lastErrorKind: courierErrorKind('courier_last_error_kind'),
   lastErrorMessage: text('courier_last_error_msg'),
+  cancelledAt: instant('courier_cancelled_at'),
+  cancelledBy: bigint('courier_cancelled_by', { mode: 'number' }),
+  cancelReason: text('courier_cancel_reason'),
+});
+
+/** Every attempt to create a courier order, with the exact order sent (D16). */
+export const createAttempts = tms.table('courier_create_attempts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  courier: courierCode('courier_code').notNull(),
+  orderRef: text('order_ref').notNull(),
+  attemptedBy: bigint('attempted_by', { mode: 'number' }).notNull(),
+  outcome: attemptOutcome('outcome').notNull(),
+  errorCode: text('error_code'),
+  errorMessage: text('error_message'),
+  request: jsonb('request'),
+  reply: jsonb('reply'),
+  itToldAt: instant('it_told_at'),
+  createdAt: instant('created_at').notNull().defaultNow(),
+});
+
+/** Where the fake courier keeps its orders on staging (D24). `history` holds each time as text. */
+export const fakeCourierOrders = tms.table('fake_courier_orders', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  orderRef: text('order_ref').notNull(),
+  trackingNo: text('tracking_no').notNull(),
+  recipientPostcode: text('recipient_postcode').notNull(),
+  weightG: integer('weight_g').notNull(),
+  billedWeightG: integer('billed_weight_g').notNull(),
+  history: jsonb('history').$type<{ statusCode: FakeOrder['history'][number]['statusCode']; occurredAt: string }[]>().notNull(),
 });
 
 /** Who sends the parcels of a warehouse, and who collects them (D4). City and state stay empty until SPX says it needs them. */

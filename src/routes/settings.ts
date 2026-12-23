@@ -1,17 +1,13 @@
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { CourierNeed } from '../auth/access';
-import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../auth/middleware';
+import { requireCourierAccess } from '../auth/middleware';
 import { parsedJson } from '../courier/json';
-import { inCompany, type DatabaseBindings } from '../db/client';
+import { inCompany } from '../db/client';
 import { findCourierSettings, saveCourierSettings, type CourierSettingsRow } from '../db/courier-settings';
-import { ErpFailure, erpClientFrom, type ErpBindings, type ErpWarehouse } from '../erp/client';
+import type { ErpWarehouse } from '../erp/client';
+import { connections, erpFailureJson, type ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readWarehouseSettings } from './settings-body';
-
-interface SettingsEnv {
-  Bindings: AuthBindings & DatabaseBindings & ErpBindings;
-  Variables: AuthVariables;
-}
 
 function settingsJson(warehouse: ErpWarehouse, row: CourierSettingsRow | undefined) {
   const { id, code, name, isActive } = warehouse;
@@ -25,20 +21,7 @@ function settingsJson(warehouse: ErpWarehouse, row: CourierSettingsRow | undefin
   };
 }
 
-function connections(c: Context<SettingsEnv>) {
-  const database = c.env.HYPERDRIVE;
-  if (database === undefined) return { missing: ApiErrorCode.DATABASE_NOT_CONFIGURED };
-  const erp = erpClientFrom(c.env, { companyId: c.get('companyId'), actingUser: String(c.get('user').uid) });
-  if (erp === null) return { missing: ApiErrorCode.ERP_NOT_CONFIGURED };
-  return { erp, connectionString: database.connectionString };
-}
-
-function erpFailureJson(failure: ErpFailure, noAnswerMessage: string) {
-  if (failure === ErpFailure.REFUSED) return { error: ApiErrorCode.ERP_REFUSED, message: NOT_AVAILABLE };
-  return { error: ApiErrorCode.ERP_UNAVAILABLE, message: noAnswerMessage };
-}
-
-export const settingsRoutes = new Hono<SettingsEnv>();
+export const settingsRoutes = new Hono<ConnectedEnv>();
 
 settingsRoutes.get('/warehouses', requireCourierAccess(CourierNeed.READ_SETTINGS), async (c) => {
   const connected = connections(c);

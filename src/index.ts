@@ -1,5 +1,6 @@
 import { callerPath, withEgressCaller } from '@houzs-it/egress-tracking';
 import { Hono } from 'hono';
+import { bookingRoutes } from './routes/booking';
 import { ApiErrorCode, errorForLog } from './routes/errors';
 import { parcelRoutes } from './routes/parcels';
 import { settingsRoutes } from './routes/settings';
@@ -9,6 +10,7 @@ export const app = new Hono();
 app.use((c, next) => withEgressCaller(callerPath(c.req.method, new URL(c.req.url).pathname), next));
 
 app.get('/api/tms/health', (c) => c.json({ ok: true }));
+app.route('/api/tms', bookingRoutes);
 app.route('/api/tms/parcels', parcelRoutes);
 app.route('/api/tms/settings', settingsRoutes);
 

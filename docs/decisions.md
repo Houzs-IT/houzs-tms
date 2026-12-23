@@ -25,11 +25,12 @@ Words: SO = sales order. DO = delivery order. Postage DO = a DO with delivery ty
 
 ### D3. Postage DO lifecycle
 
-- The ERP creates the postage DO as DRAFT before the courier order is made. It stays DRAFT until pickup. No stock moves while it is DRAFT. The ERP has no DO-level reservation; the SO line keeps its batch claim, if it has one, until the DO ships. The stock rule is the same as for lorry DOs (owner, 2026-12-21).
-- Pickup (SPX 2001): the ERP deducts stock from the sending warehouse on its existing ship path, which also clears the SO line's batch claim, and moves DRAFT to IN_TRANSIT.
+- The ERP creates the postage DO as DRAFT before the courier order is made. A draft is only a draft: no stock moves, it uses up no SO quantity, and it has no tracking number.
+- When the courier accepts the order, the DO becomes Confirmed (`LOADED`) and the ERP deducts stock from the sending warehouse, which also clears the SO line's batch claim. This is the rule lorry DOs follow, and it stops the same goods from being sent twice (owner, 2026-12-23). Replaces: DRAFT until pickup, stock deducted at pickup.
+- Pickup (SPX 2001): Confirmed to IN_TRANSIT, no stock movement. The ERP emails the customer now, not at Confirmed (owner, 2026-12-23).
 - Delivered (SPX 4001): the ERP moves IN_TRANSIT to DELIVERED. The SO becomes Delivered once all its postage DOs are delivered.
-- Cancel before pickup: DRAFT to CANCELLED, no stock movement.
-- Matches requirements section 11 and artifact steps 5.2 and 7.
+- Cancel before pickup: Confirmed to CANCELLED, and the stock is put back.
+- Changes: requirements sections 9, 10 and 11, and artifact steps 5.2 and 7.
 
 ### D4. Columns and tables
 
@@ -80,7 +81,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 
 | SPX code | Our status | Effect |
 | --- | --- | --- |
-| create success, 1001 | BOOKED | |
+| create success, 1001 | BOOKED | ERP confirmed call (D3) |
 | our AWB scan | PACKED | WhatsApp to the delivery man |
 | 2001 | IN_TRANSIT | ERP picked-up call, tracking link to the customer |
 | 2006 | DELIVERING | |
@@ -125,7 +126,7 @@ When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 
 ### D7. Which endpoints need a signed-in user
 
-- Signed-in user: list postage DOs, pickup slots, fee estimate, create orders, cancel, batch AWB, AWB scan, mark picked up (later), settings, and the fake courier tester (only while the courier is FAKE and never in production).
+- Signed-in user: list postage DOs, pickup slots, fee estimate, create orders, cancel, batch AWB, AWB scan, mark picked up (later), settings, and the fake courier tester (only where SPX is simulated, never in production).
 - Courier signature: the webhook.
 - No caller: the cron jobs.
 - Random code: the public tracking page.
@@ -173,7 +174,7 @@ The TMS checks in this order, from the pass only:
 | AWB scan | `scm.do.load` or Courier manage |
 | read settings | Courier manage, or `scm_config_writer` in the pass (D9) |
 | change settings | `scm_config_writer` in the pass (D9) |
-| fake courier tester | Courier manage, courier FAKE, not production |
+| fake courier tester | Courier manage, only where SPX is simulated, never in production |
 
 - DO view, DO edit, `scm.so.view_all` and the "no SCM page matrix" pass (HC-0305) do not decide courier access. Positions with full page access, such as HR Manager, would otherwise see every parcel's customer details.
 - Reading the settings is limited because they hold the delivery man's phone number.
@@ -229,20 +230,21 @@ The TMS checks in this order, from the pass only:
 - Stock always stays in the ERP. The TMS calls the ERP to deduct.
 - There is never a time with two writers for the same column.
 
-### D15. Eight internal ERP endpoints for Phase 1
+### D15. Nine internal ERP endpoints for Phase 1
 
 All under `/internal/tms/*`, reachable only through the service binding with the TMS key. Every change endpoint is safe to repeat.
 
 | # | Endpoint | Kind | The ERP |
 | --- | --- | --- | --- |
-| 1 | postage DO lines | read | item code, name, quantity, unit price, every SO of the DO |
+| 1 | postage DO lines | read | item code, name, quantity, unit price, every SO of the DO, whether it can ship |
 | 2 | an SO's postage DOs | read | customer name and the SO's postage DOs, for the tracking page |
 | 3 | warehouses | read | the company's warehouses, for settings |
-| 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement |
-| 5 | postage picked up | change | deduct stock, DRAFT to IN_TRANSIT, dispatch time |
+| 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement; refuses goods that may not be posted |
+| 5 | postage picked up | change | Confirmed to IN_TRANSIT, dispatch time, customer email |
 | 6 | postage delivered | change | IN_TRANSIT to DELIVERED, POD time, SO Delivered when all are done |
-| 7 | cancel postage DO | change | DRAFT to CANCELLED, no stock movement |
+| 7 | cancel postage DO | change | DRAFT or Confirmed to CANCELLED, stock put back |
 | 8 | bell alert | change | PROBLEM, unknown code, create failure |
+| 9 | postage DOs confirmed | change | DRAFT to Confirmed, deduct stock (owner, 2026-12-23) |
 
 - Request and response shapes: `docs/erp-contract.md`.
 - One postage DO can carry goods of several SOs of one customer (owner, 2026-12-23):
@@ -259,8 +261,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 ### D17. A postage DO is locked once it has a tracking number
 
-- The ERP refuses edits to lines, quantities, warehouse and address on a postage DO with `courier_tracking_no` set.
-- To change it: cancel the courier order (before pickup), then edit and create again.
+- The ERP refuses edits to lines, quantities, warehouse and address, and a cancel by staff, on a postage DO with `courier_order_ref` set.
+- The TMS sets `courier_order_ref` just before it asks the courier, and empties it when the courier surely has no order. So a DO is also locked while the courier has not said whether it has the order (owner, 2026-12-23).
+- To change it: cancel the courier order (before pickup), which cancels the DO too, then make a new parcel. The courier refuses an order ref it has seen, so the DO cannot be used again.
 
 ### D18. WhatsApp goes straight to Houzs Connect
 
@@ -317,6 +320,19 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Weight must be over 0.1 kg, not equal to it, as SPX's own documentation says.
 - The fake courier keeps its orders in `tms.fake_courier_orders`, added in the migrations step, with `company_id` like every table. It holds no customer name, phone or address. Until then only the tests keep orders, in memory.
 - The fake uses its own status codes, not SPX's numbers, so code that relies on SPX codes fails in tests. Customer postcodes 00001, 00002 and 00003 give a data failure, a system failure and a lost reply.
+- Which courier (owner, 2026-12-23):
+  - `ACTIVE_COURIERS` in `wrangler.jsonc` lists, per company code, the couriers for new orders. Several may be on at once and staff pick one. A company that is not listed gets "Courier is not available yet, please contact IT." Phase 1 is HOUZS only. An empty list is the off switch.
+  - A parcel that has an order keeps its own courier (`courier_code`), whatever the list says.
+  - Staff never see the fake courier. No API answer, tracking number or label names it. On staging the screens show SPX and the fake does the work, because SPX is in `SIMULATED_COURIERS`; the database keeps `FAKE`. Production never simulates, and a test fails if its config does.
+- Creating a courier order (spx-10, owner, 2026-12-23):
+  - One button, two calls: `POST /api/tms/parcels` makes the drafts, `POST /api/tms/parcels/book` asks the courier. `GET /api/tms/couriers` gives the couriers and pickup slots. `contracts/tms.openapi.json` holds the fields.
+  - The order ref is the DO number, which is unique across companies. Booking again is always safe: the TMS first asks the courier for that ref.
+  - Before the courier is asked, the TMS saves the attempt with the exact order as NOT_SURE. An attempt without an answer after 5 minutes was cut off, and the DO can be booked again.
+  - When the courier did not say, staff see "SPX has not confirmed this order yet. Please try again." This is the one time staff see "not sure", which changes the review of PR 6 below.
+  - A refusal within a minute of a "not sure" stays "not sure", because SPX can be slow to show a new order.
+  - When the courier has the order but the ERP does not answer, the tracking number is kept and the row is red. Booking again repeats only the ERP step.
+  - When the ERP then says the goods are gone, the TMS cancels the courier order and the DO.
+  - A SYSTEM failure rings IT once, until a create works again. DATA failures ring no one.
 - `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake and SPX.
 - The SPX adapter is built before the API key arrives, from SPX's public API pages (owner, 2026-12-23), so the key only has to be put in, tested and switched on. Until then it is tested against a stand-in for SPX that checks our signatures.
   - The SPX address is in `wrangler.jsonc`: SPX's test system for staging, the real one for production. The login is four Cloudflare secrets: `SPX_APP_ID`, `SPX_APP_SECRET`, `SPX_USER_ID` and `SPX_USER_SECRET`. The app secret also checks SPX's webhook messages.
@@ -330,7 +346,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - One label file holds at most 30 parcels. SPX's pages say 30 in one place and 100 in another. Parcels over 30 come back as "print in the next batch".
   - SPX can take a second or more to show a new order, so "no such order" just after a "not sure" create is not final. Sending the same order ref again is safe while SPX refuses used refs.
 - Review of PR 6 (owner, 2026-12-22):
-  - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff never see "not sure".
+  - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff see "not sure" only when that look-up has no answer either.
   - A phone number with an extra 0 is refused, not corrected.
   - Phone lengths follow the ERP's rule: after the 0 or 60, a mobile has 9 or 10 digits and a landline 8 or 9. A wrong length that still fits this rule is accepted.
   - One item with a bad quantity or no name refuses the whole parcel.
@@ -352,7 +368,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Worker | `houzs-tms` | `houzs-tms-staging` |
 | Route | `erp.houzscentury.com/api/tms/*` | the staging ERP host `/api/tms/*` |
 | Database login | `tms_app`, own Hyperdrive | the same, on staging |
-| Active courier | OFF, then FAKE, then SPX | FAKE |
+| `ACTIVE_COURIERS` | none, then SPX for HOUZS | SPX for HOUZS |
+| `SIMULATED_COURIERS` | always none | SPX, until its key arrives |
 
 - Query caching is off on both of the TMS's Hyperdrive configs (owner, 2026-12-23). It is on by default and can give an answer up to 75 seconds old, so a parcel just booked could still show as not booked.
 - CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
@@ -381,7 +398,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | The webhook and the hourly status check have no signed-in user, so they do not know the company at the start, and the database gives them no rows without one (D13). Decide how each finds its company. | owner, when they are built (spx-20 and the hourly check) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
-| Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
+| Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |
+| How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |
 
 ## Build order

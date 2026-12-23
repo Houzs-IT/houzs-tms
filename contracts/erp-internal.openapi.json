@@ -111,7 +111,8 @@
                           "uom": "UNIT",
                           "unitPriceSen": 3900
                         }
-                      ]
+                      ],
+                      "cannotShip": null
                     }
                   ]
                 }
@@ -254,7 +255,7 @@
         "tags": [
           "Delivery orders"
         ],
-        "description": "One DRAFT DO per parcel, delivery_type POSTAGE, customer and address from the SO. All parcels or none. No stock moves. A repeat with the same Idempotency-Key gets the first answer back with header Idempotent-Replay: true.",
+        "description": "One DRAFT DO per parcel, delivery_type POSTAGE, customer and address from the SO. All parcels or none. No stock moves, and a draft uses up no SO quantity. Refused with 409 and nothing created when a line is not an accessory, is not READY, has too few units left, sits in another warehouse, or when the parcel's SOs differ in customer or address, the address is not confirmed or converted, or the name, phone, address or postcode is missing. A repeat with the same Idempotency-Key gets the first answer back with header Idempotent-Replay: true.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CompanyId"
@@ -334,7 +335,7 @@
       "post": {
         "operationId": "markPostagePickedUp",
         "summary": "5. Postage picked up",
-        "description": "DRAFT to IN_TRANSIT, stock deducted on the ERP's existing ship path, dispatched_at = pickedUpAt. Never refused for short stock. From IN_TRANSIT or DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
+        "description": "LOADED (Confirmed) to IN_TRANSIT, dispatched_at = pickedUpAt, and the ERP emails the customer that the order is on its way. No stock moves: endpoint 9 did that. From DRAFT (endpoint 9 was missed): endpoint 9's work is done first, never refused for short stock. From IN_TRANSIT or DELIVERED: alreadyDone true. From CANCELLED: 409 wrong_status.",
         "tags": [
           "Delivery orders"
         ],
@@ -492,7 +493,7 @@
       "post": {
         "operationId": "cancelPostageDo",
         "summary": "7. Cancel postage DO",
-        "description": "DRAFT to CANCELLED, no stock movement. From CANCELLED: alreadyDone true. From any other status: 409 wrong_status.",
+        "description": "DRAFT or LOADED (Confirmed) to CANCELLED. From LOADED the stock is put back. From CANCELLED: alreadyDone true. From any other status: 409 wrong_status.",
         "tags": [
           "Delivery orders"
         ],
@@ -623,6 +624,81 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFoundInCompany"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/delivery-orders/postage-confirmed": {
+      "post": {
+        "operationId": "confirmPostageDos",
+        "summary": "9. Postage DOs confirmed",
+        "description": "The courier order exists. DRAFT to LOADED (Confirmed), stock deducted from the DO's warehouse, as for a lorry DO. No customer email: that goes out at endpoint 5. Each DO is its own transaction and gets its own answer, in any order. A DO that is already Confirmed or further is confirmed true and changes nothing. A DO is refused when its goods are no longer there or used by another DO, or when it is CANCELLED, not postage or not in this company; the TMS then cancels the courier order.",
+        "tags": [
+          "Delivery orders"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CompanyId"
+          },
+          {
+            "$ref": "#/components/parameters/ActingUser"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPostageRequest"
+              },
+              "example": {
+                "doIds": [
+                  "6f1c2a3e-0000-4000-8000-000000000001",
+                  "6f1c2a3e-0000-4000-8000-000000000002"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmPostageResult"
+                },
+                "example": {
+                  "deliveryOrders": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "confirmed": true,
+                      "refusal": null
+                    },
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000002",
+                      "confirmed": false,
+                      "refusal": {
+                        "error": "over_remaining",
+                        "message": "SO-2612-0107 has no Pillow left to deliver."
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidBody"
+          },
+          "401": {
+            "$ref": "#/components/responses/BadServiceToken"
           },
           "500": {
             "$ref": "#/components/responses/ServerError"
@@ -800,6 +876,17 @@
                   "items": {
                     "$ref": "#/components/schemas/PostageDoLine"
                   }
+                },
+                "cannotShip": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why this DO may not be sent to a courier now, or null when it may. The same checks as endpoint 9, without changing anything."
                 }
               },
               "required": [
@@ -808,7 +895,8 @@
                 "soNumbers",
                 "status",
                 "warehouseId",
-                "lines"
+                "lines",
+                "cannotShip"
               ]
             }
           }
@@ -1131,6 +1219,85 @@
           "sent",
           "alreadySent"
         ]
+      },
+      "Refusal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain words the TMS shows to staff."
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ]
+      },
+      "ConfirmPostageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "doIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "doIds"
+        ]
+      },
+      "ConfirmPostageResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "deliveryOrders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "confirmed": {
+                  "type": "boolean",
+                  "description": "True when the DO is now Confirmed or further."
+                },
+                "refusal": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Refusal"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the DO stayed a draft. Null when confirmed."
+                }
+              },
+              "required": [
+                "doId",
+                "confirmed",
+                "refusal"
+              ]
+            }
+          }
+        },
+        "required": [
+          "deliveryOrders"
+        ]
       }
     },
     "responses": {
@@ -1214,7 +1381,7 @@
         }
       },
       "CreateConflict": {
-        "description": "Too many units, or the Idempotency-Key is busy or reused with a different body.",
+        "description": "The parcels may not be created, or the Idempotency-Key is busy or was used with a different body. Nothing was created.",
         "content": {
           "application/json": {
             "schema": {
@@ -1224,14 +1391,59 @@
               "over_remaining": {
                 "value": {
                   "error": "over_remaining",
-                  "message": "SO line has 1 unit left to deliver",
+                  "message": "SO-2612-0107 has 1 Pillow left to deliver. SPX is collecting DO-2612-0040.",
                   "soItemId": "4d5e6f70-0000-4000-8000-000000000020"
                 }
               },
-              "idempotency_conflict": {
+              "not_ready": {
                 "value": {
-                  "error": "idempotency_conflict",
-                  "message": "This key is still in progress"
+                  "error": "not_ready",
+                  "message": "SO-2612-0107: Pillow is not in stock yet.",
+                  "soItemId": "4d5e6f70-0000-4000-8000-000000000020"
+                }
+              },
+              "not_accessory": {
+                "value": {
+                  "error": "not_accessory",
+                  "message": "SO-2612-0107: Sofa is not an accessory.",
+                  "soItemId": "4d5e6f70-0000-4000-8000-000000000020"
+                }
+              },
+              "address_not_confirmed": {
+                "value": {
+                  "error": "address_not_confirmed",
+                  "message": "SO-2612-0107: the customer address is not confirmed yet."
+                }
+              },
+              "contact_missing": {
+                "value": {
+                  "error": "contact_missing",
+                  "message": "SO-2612-0107 has no customer phone number."
+                }
+              },
+              "warehouse_mismatch": {
+                "value": {
+                  "error": "warehouse_mismatch",
+                  "message": "SO-2612-0107: Pillow is in KL, not in PG.",
+                  "soItemId": "4d5e6f70-0000-4000-8000-000000000020"
+                }
+              },
+              "mixed_customers": {
+                "value": {
+                  "error": "mixed_customers",
+                  "message": "SO-2612-0107 and SO-2612-0111 go to different addresses."
+                }
+              },
+              "idempotency_in_flight": {
+                "value": {
+                  "error": "idempotency_in_flight",
+                  "message": "This request is still in progress"
+                }
+              },
+              "idempotency_key_reused": {
+                "value": {
+                  "error": "idempotency_key_reused",
+                  "message": "This key was used for other parcels"
                 }
               }
             }

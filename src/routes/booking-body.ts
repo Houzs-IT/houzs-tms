@@ -1,0 +1,112 @@
+import type { ShownCourier } from '../courier/company-couriers';
+import type { PickupSlot } from '../courier/courier';
+import { isRecord, type JsonRecord } from '../courier/json';
+import type { ParcelDetails } from '../db/courier-orders';
+import { isUuid, type ErpNewDraft } from '../erp/client';
+
+const MAX_PARCELS = 100;
+const MAX_INTEGER = 2_147_483_647;
+
+/** One parcel to make a draft for. */
+export interface NewParcel extends ErpNewDraft {
+  details: ParcelDetails;
+}
+
+const wholeFrom = (least: number, value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= least && value <= MAX_INTEGER;
+
+const idIn = (value: unknown): string | null => (typeof value === 'string' && isUuid(value) ? value.toLowerCase() : null);
+
+function readDetails(value: unknown): { details: ParcelDetails } | { problems: string[] } {
+  const fields = isRecord(value) ? value : {};
+  const { weightG, lengthMm, widthMm, heightMm, declaredValueSen } = fields;
+  const returnWarehouseId = idIn(fields['returnWarehouseId']);
+  const isSize = (size: unknown): size is number | null => size === null || wholeFrom(1, size);
+  const problems: string[] = [];
+  if (returnWarehouseId === null) problems.push('Pick a return warehouse.');
+  if (!wholeFrom(1, weightG)) problems.push('Weight must be whole grams above 0.');
+  if (!isSize(lengthMm) || !isSize(widthMm) || !isSize(heightMm)) problems.push('Length, width and height must be whole mm above 0, or null when not measured.');
+  if (!wholeFrom(0, declaredValueSen)) problems.push('Declared value must be whole sen, 0 or more.');
+  if (returnWarehouseId === null || !wholeFrom(1, weightG) || !isSize(lengthMm) || !isSize(widthMm) || !isSize(heightMm) || !wholeFrom(0, declaredValueSen)) return { problems };
+  return { details: { returnWarehouseId, weightG, lengthMm, widthMm, heightMm, declaredValueSen } };
+}
+
+function readLines(value: unknown): ErpNewDraft['lines'] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const lines = value.flatMap((line) => {
+    const soItemId = isRecord(line) ? idIn(line['soItemId']) : null;
+    const qty: unknown = isRecord(line) ? line['qty'] : null;
+    return soItemId !== null && wholeFrom(1, qty) ? [{ soItemId, qty }] : [];
+  });
+  return lines.length === value.length ? lines : null;
+}
+
+function readNewParcel(value: unknown): { parcel: NewParcel } | { problems: string[] } {
+  const fields = isRecord(value) ? value : {};
+  const warehouseId = idIn(fields['warehouseId']);
+  const lines = readLines(fields['lines']);
+  const reading = readDetails(fields['details']);
+  const problems = 'problems' in reading ? reading.problems : [];
+  if (warehouseId === null) problems.unshift('Pick a warehouse.');
+  if (lines === null) problems.unshift('Pick at least one item, each with a whole quantity above 0.');
+  if (warehouseId === null || lines === null || 'problems' in reading) return { problems };
+  return { parcel: { warehouseId, lines, details: reading.details } };
+}
+
+function readSlot(value: unknown): PickupSlot | null {
+  const { start, end } = isRecord(value) ? value : {};
+  if (typeof start !== 'string' || typeof end !== 'string') return null;
+  const slot = { start: new Date(start), end: new Date(end) };
+  return slot.start.getTime() < slot.end.getTime() ? slot : null;
+}
+
+const readCourier = (fields: JsonRecord, active: ShownCourier[]) => active.find((code) => code === fields['courier']);
+
+function parcelListIn(fields: JsonRecord): unknown[] | null {
+  const list = fields['parcels'];
+  return Array.isArray(list) && list.length > 0 && list.length <= MAX_PARCELS ? list : null;
+}
+
+const NO_COURIER = 'Pick a courier.';
+const WRONG_COUNT = `Send 1 to ${String(MAX_PARCELS)} parcels at a time.`;
+
+/** The words for a problem of one parcel in a list, counted from 1. */
+export const parcelProblem = (index: number, problems: string[]): string => `Parcel ${String(index + 1)}: ${problems.join(' ')}`;
+
+/** Reads the body that makes drafts. Whether the courier takes the weight and size is not checked here. */
+export function readNewParcels(body: unknown, active: ShownCourier[]): { courier: ShownCourier; parcels: NewParcel[] } | { problems: string[] } {
+  const fields = isRecord(body) ? body : {};
+  const courier = readCourier(fields, active);
+  if (courier === undefined) return { problems: [NO_COURIER] };
+  const list = parcelListIn(fields);
+  if (list === null) return { problems: [WRONG_COUNT] };
+  const readings = list.map(readNewParcel);
+  const problems = readings.flatMap((reading, index) => ('problems' in reading ? [parcelProblem(index, reading.problems)] : []));
+  if (problems.length > 0) return { problems };
+  return { courier, parcels: readings.flatMap((reading) => ('parcel' in reading ? [reading.parcel] : [])) };
+}
+
+/** Reads the body that books drafts. */
+export function readBooking(
+  body: unknown,
+  active: ShownCourier[],
+): { courier: ShownCourier; pickupSlot: PickupSlot; parcels: { doId: string; details: ParcelDetails | null }[] } | { problems: string[] } {
+  const fields = isRecord(body) ? body : {};
+  const courier = readCourier(fields, active);
+  if (courier === undefined) return { problems: [NO_COURIER] };
+  const pickupSlot = readSlot(fields['pickupSlot']);
+  if (pickupSlot === null) return { problems: ['Pick a pickup slot.'] };
+  const list = parcelListIn(fields);
+  if (list === null) return { problems: [WRONG_COUNT] };
+  const problems: string[] = [];
+  const parcels: { doId: string; details: ParcelDetails | null }[] = [];
+  for (const [index, entry] of list.entries()) {
+    const doId = isRecord(entry) ? idIn(entry['doId']) : null;
+    const given: unknown = isRecord(entry) ? entry['details'] : undefined;
+    const reading = given === null ? { details: null } : readDetails(given);
+    if (doId === null) problems.push(parcelProblem(index, ['The delivery order id is not valid.']));
+    else if (parcels.some((parcel) => parcel.doId === doId)) problems.push(parcelProblem(index, ['This delivery order is in the list twice.']));
+    else if ('problems' in reading) problems.push(parcelProblem(index, reading.problems));
+    else parcels.push({ doId, details: reading.details });
+  }
+  return problems.length > 0 ? { problems } : { courier, pickupSlot, parcels };
+}
