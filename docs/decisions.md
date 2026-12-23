@@ -224,7 +224,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 | # | Endpoint | Kind | The ERP |
 | --- | --- | --- | --- |
-| 1 | postage DO lines | read | item code, name, quantity, unit price, SO number |
+| 1 | postage DO lines | read | item code, name, quantity, unit price, every SO of the DO |
 | 2 | an SO's postage DOs | read | customer name and the SO's postage DOs, for the tracking page |
 | 3 | warehouses | read | the company's warehouses, for settings |
 | 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement |
@@ -234,6 +234,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | 8 | bell alert | change | PROBLEM, unknown code, create failure |
 
 - Request and response shapes: `docs/erp-contract.md`.
+- One postage DO can carry goods of several SOs of one customer (owner, 2026-12-23):
+  - A DO belongs to every SO that one of its lines comes from. The SO on the DO's header (`so_doc_no`) counts only when no line comes from an SO, or the DO has no lines.
+  - The ERP works this out, because the TMS cannot read DO lines (D13). Endpoint 1 gives a DO's SOs in `soNumbers`; endpoint 2 gives an SO's DOs by the same rule.
 - Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
 
 ### D16. Snapshot of what was sent to the courier
@@ -250,7 +253,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 ### D18. WhatsApp goes straight to Houzs Connect
 
-- The TMS sends the tracking link to the customer at pickup and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
+- The TMS sends the tracking link to the customer at pickup, once per SO (D21), and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
 - TMS Cloudflare secrets for the Connect URL and key. Unset means no send, which is the off switch. Every send is logged in `tms`.
 - Connect needs one change: accept the TMS key and the two message types.
 - Fact checked: the ERP's own "Delivery Completed" WhatsApp fires only with real proof of delivery (signature, photo or GPS), so endpoint 6 does not trigger it.
@@ -281,6 +284,10 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - `tms.tracking_links`: `id`, `company_id`, `so_doc_no` (the ERP's SO key), `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
 - Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
+- A parcel with goods of several SOs (owner, 2026-12-23):
+  - Its SOs come from `soNumbers` of endpoint 1 (D15), never from `so_doc_no` on the DO, which names one SO at most.
+  - Each of its SOs has its own link and gets its own WhatsApp, so such a parcel can send several.
+  - Each SO is sent its link once only, however many parcels it has.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
 ### D24. One interface for every courier, and a fake courier (owner, 2026-12-22)

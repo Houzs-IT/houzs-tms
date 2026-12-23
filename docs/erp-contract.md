@@ -38,7 +38,9 @@ The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The T
 ## Behaviour per endpoint
 
 1. **Postage DO lines.** Up to 100 DOs, the most SPX takes in one batch. An id that is not a postage DO of this company is left out; the TMS treats it as not found. The TMS uses the lines for the courier's item list and declared value.
-2. **An SO's postage DOs.** For the public tracking page (D21). D15 lists the customer name; what the public page shows of it is the TMS's choice under D21. No prices. Whether lorry DOs join the list is the open question on spx-16; adding them later is a new field, not a change.
+   - `soNumbers` holds every SO the DO belongs to (D15): the SO of each line that comes from one. The DO header's SO is used only when no line comes from an SO, or the DO has no lines.
+   - The TMS sends tracking links to the SOs in `soNumbers`, never to `delivery_orders.so_doc_no` (D21).
+2. **An SO's postage DOs.** For the public tracking page (D21). Finds DOs by the same rule as endpoint 1, so a DO with goods of two SOs is in the answer for both. It takes a whole SO number only. D15 lists the customer name; what the public page shows of it is the TMS's choice under D21. No prices. Whether lorry DOs join the list is the open question on spx-16; adding them later is a new field, not a change.
 3. **Warehouses.** From `scm.warehouses`, active and inactive, for the courier settings screen.
 4. **Create draft postage DOs.**
    - One DRAFT DO per parcel, `delivery_type` `POSTAGE`. Customer, address and phone come from the SO, as Convert to postage left them. `index` is the parcel's place in the request.
