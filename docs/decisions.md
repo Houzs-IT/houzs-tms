@@ -370,6 +370,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The endpoints must send whole sen, grams and mm. | when the fee estimate and create endpoints are built (spx-10, spx-17) |
+| When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |
 
 ## Build order
 

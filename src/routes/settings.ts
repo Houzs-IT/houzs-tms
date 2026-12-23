@@ -4,7 +4,7 @@ import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../
 import { parsedJson } from '../courier/json';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { findCourierSettings, saveCourierSettings, type CourierSettingsRow } from '../db/courier-settings';
-import { erpClientFrom, type ErpBindings, type ErpWarehouse } from '../erp/client';
+import { ErpFailure, erpClientFrom, type ErpBindings, type ErpWarehouse } from '../erp/client';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readWarehouseSettings } from './settings-body';
 
@@ -33,6 +33,11 @@ function connections(c: Context<SettingsEnv>) {
   return { erp, connectionString: database.connectionString };
 }
 
+function erpFailureJson(failure: ErpFailure, noAnswerMessage: string) {
+  if (failure === ErpFailure.REFUSED) return { error: ApiErrorCode.ERP_REFUSED, message: NOT_AVAILABLE };
+  return { error: ApiErrorCode.ERP_UNAVAILABLE, message: noAnswerMessage };
+}
+
 export const settingsRoutes = new Hono<SettingsEnv>();
 
 settingsRoutes.get('/warehouses', requireCourierAccess(CourierNeed.READ_SETTINGS), async (c) => {
@@ -43,7 +48,7 @@ settingsRoutes.get('/warehouses', requireCourierAccess(CourierNeed.READ_SETTINGS
     connected.erp.warehouses(),
     inCompany(connected.connectionString, companyId, (db) => findCourierSettings(db, companyId)),
   ]);
-  if (!warehouses.ok) return c.json({ error: ApiErrorCode.ERP_UNAVAILABLE, message: 'The ERP did not answer. Please try again.' }, 503);
+  if (!warehouses.ok) return c.json(erpFailureJson(warehouses.failure, 'The ERP did not answer. Please try again.'), 503);
   const rowOf = new Map(rows.map((row) => [row.warehouseId, row]));
   const shown = warehouses.value.filter(({ id, isActive }) => isActive || rowOf.has(id));
   return c.json({ warehouses: shown.map((warehouse) => settingsJson(warehouse, rowOf.get(warehouse.id))) });
@@ -55,9 +60,7 @@ settingsRoutes.put('/warehouses/:warehouseId', requireCourierAccess(CourierNeed.
   const connected = connections(c);
   if ('missing' in connected) return c.json({ error: connected.missing, message: NOT_AVAILABLE }, 503);
   const warehouses = await connected.erp.warehouses();
-  if (!warehouses.ok) {
-    return c.json({ error: ApiErrorCode.ERP_UNAVAILABLE, message: 'The ERP did not answer. Nothing was saved. Please try again.' }, 503);
-  }
+  if (!warehouses.ok) return c.json(erpFailureJson(warehouses.failure, 'The ERP did not answer. Nothing was saved. Please try again.'), 503);
   const warehouseId = c.req.param('warehouseId').toLowerCase();
   const warehouse = warehouses.value.find(({ id }) => id === warehouseId);
   if (warehouse === undefined) {

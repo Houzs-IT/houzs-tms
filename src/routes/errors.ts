@@ -6,6 +6,7 @@ export enum ApiErrorCode {
   DATABASE_NOT_CONFIGURED = 'database_not_configured',
   ERP_NOT_CONFIGURED = 'erp_not_configured',
   ERP_UNAVAILABLE = 'erp_unavailable',
+  ERP_REFUSED = 'erp_refused',
   SERVER_ERROR = 'server_error',
 }
 

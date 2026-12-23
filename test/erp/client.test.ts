@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import spec from '../../contracts/erp-internal.openapi.json';
-import { erpClientFrom } from '../../src/erp/client';
+import { ErpFailure, erpClientFrom } from '../../src/erp/client';
 import { CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
 
 const CALLER = { companyId: 1, actingUser: '42' };
@@ -23,17 +23,18 @@ describe('the ERP client', () => {
     expect(request?.headers.get('X-Acting-User')).toBe('42');
   });
 
-  it.each<[string, () => Response | Promise<Response>]>([
-    ['an ERP error', () => Response.json({ error: 'load_failed', message: 'x' }, { status: 500 })],
-    ['a refused key', () => Response.json({ error: 'bad_service_token', message: 'x' }, { status: 401 })],
-    ['no answer', () => Promise.reject(new Error('connection lost'))],
-    ['an answer that is not JSON', () => new Response('<html>')],
-    ['an answer without the list', () => Response.json({})],
-    ['a list with one unreadable warehouse', () => Response.json({ warehouses: [...CONTRACT_WAREHOUSES.warehouses, { id: 'x' }] })],
-  ])('says the ERP failed on %s, and logs it without the key', async (_label, answer) => {
+  it.each<[string, ErpFailure, () => Response | Promise<Response>]>([
+    ['a refused key', ErpFailure.REFUSED, () => Response.json({ error: 'bad_service_token', message: 'x' }, { status: 401 })],
+    ['a refused request', ErpFailure.REFUSED, () => Response.json({ error: 'invalid_body', message: 'x' }, { status: 400 })],
+    ['an ERP error', ErpFailure.NO_ANSWER, () => Response.json({ error: 'load_failed', message: 'x' }, { status: 500 })],
+    ['a lost connection', ErpFailure.NO_ANSWER, () => Promise.reject(new Error('connection lost'))],
+    ['an answer that is not JSON', ErpFailure.NO_ANSWER, () => new Response('<html>')],
+    ['an answer without the list', ErpFailure.NO_ANSWER, () => Response.json({})],
+    ['a list with one unreadable warehouse', ErpFailure.NO_ANSWER, () => Response.json({ warehouses: [...CONTRACT_WAREHOUSES.warehouses, { id: 'x' }] })],
+  ])('on %s says the call was %s, and logs it without the key', async (_label, failure, answer) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      expect(await ask(answer).result).toEqual({ ok: false });
+      expect(await ask(answer).result).toEqual({ ok: false, failure });
       expect(log).toHaveBeenCalledOnce();
       expect(JSON.stringify(log.mock.calls)).not.toContain(TEST_SERVICE_TOKEN);
     } finally {

@@ -12,8 +12,14 @@ export interface ErpCaller {
   actingUser: string;
 }
 
+/** Why a call to the ERP gave nothing. Trying again cannot fix `REFUSED`: the ERP answered 400 or 401, so the key or the request is wrong. */
+export enum ErpFailure {
+  REFUSED = 'refused',
+  NO_ANSWER = 'no_answer',
+}
+
 /** The ERP's answer. A failure is logged here, so the caller only has to tell the user. */
-export type ErpAnswer<T> = { ok: true; value: T } | { ok: false };
+export type ErpAnswer<T> = { ok: true; value: T } | { ok: false; failure: ErpFailure };
 
 export interface ErpWarehouse {
   id: string;
@@ -24,6 +30,7 @@ export interface ErpWarehouse {
 
 const BASE_URL = 'https://erp.internal/internal/tms';
 const REPLY_TIMEOUT_MS = 10_000;
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 
 function isWarehouse(value: unknown): value is ErpWarehouse {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['code'] === 'string' && typeof value['name'] === 'string' && typeof value['isActive'] === 'boolean';
@@ -57,10 +64,11 @@ export class ErpClient {
       if (value !== null) return { ok: true, value };
       const reason = isRecord(body) && typeof body['error'] === 'string' ? body['error'] : 'unreadable_answer';
       console.error({ event: 'erp-call-failed', path, status: response.status, reason });
+      return { ok: false, failure: REFUSED_STATUSES.has(response.status) ? ErpFailure.REFUSED : ErpFailure.NO_ANSWER };
     } catch (error) {
       console.error({ event: 'erp-call-failed', path, status: null, reason: error instanceof Error ? error.message : String(error) });
+      return { ok: false, failure: ErpFailure.NO_ANSWER };
     }
-    return { ok: false };
   }
 }
 

@@ -23,6 +23,7 @@ const WAREHOUSES = [
   { id: PG, code: 'PG', name: 'Penang', isActive: true },
 ];
 const erpUp = () => fakeErp(() => Response.json({ warehouses: WAREHOUSES }));
+const erpRefusing = () => fakeErp(() => Response.json({ error: 'bad_service_token', message: 'x' }, { status: 401 }));
 const erpDown = () => fakeErp(() => Response.json({ error: 'load_failed', message: 'x' }, { status: 500 }));
 
 const SENDER = { name: 'Houzs PG', phone: '04-1234567', address: '1 Jalan Contoh, Penang', postcode: '11900' };
@@ -92,7 +93,15 @@ describe('GET /api/tms/settings/warehouses', () => {
     const response = await call('GET', PATH, null, erpDown(), HOUZS.id);
     log.mockRestore();
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: 'erp_unavailable' });
+    expect(await response.json()).toEqual({ error: 'erp_unavailable', message: 'The ERP did not answer. Please try again.' });
+  });
+
+  it('says to contact IT when the ERP refuses the call', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await call('GET', PATH, null, erpRefusing(), HOUZS.id);
+    log.mockRestore();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'erp_refused', message: 'Courier is not available yet, please contact IT.' });
   });
 });
 
@@ -135,7 +144,16 @@ describe('PUT /api/tms/settings/warehouses/{warehouseId}', () => {
     const response = await call('PUT', `${PATH}/${PG}`, { sender: SENDER, deliveryMan: null }, erpDown(), HOUZS.id);
     log.mockRestore();
     expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: 'erp_unavailable', message: expect.stringContaining('Nothing was saved') as unknown });
+    expect(await response.json()).toEqual({ error: 'erp_unavailable', message: 'The ERP did not answer. Nothing was saved. Please try again.' });
+    expect(await savedRows()).toHaveLength(0);
+  });
+
+  it('saves nothing and says to contact IT when the ERP refuses the call', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await call('PUT', `${PATH}/${PG}`, { sender: SENDER, deliveryMan: null }, erpRefusing(), HOUZS.id);
+    log.mockRestore();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'erp_refused', message: 'Courier is not available yet, please contact IT.' });
     expect(await savedRows()).toHaveLength(0);
   });
 
