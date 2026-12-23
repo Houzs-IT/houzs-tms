@@ -47,7 +47,7 @@
         "tags": [
           "Delivery orders"
         ],
-        "description": "Lines of up to 100 postage DOs. An id that is not a postage DO of this company is left out. soNumbers lists every SO the DO carries goods for: the SO of each DO line that names an SO item. Only when no line names an SO item (or the DO has no lines) is it the DO header's SO. Use soNumbers, never the header, to decide which SOs get a tracking link. The same rule decides which DOs endpoint 2 returns for an SO.",
+        "description": "Lines of up to 100 postage DOs. An id that is not a postage DO of this company is left out. soNumbers lists every SO the DO carries goods for: the SO of each DO line that names an SO item. Only when no line names an SO item (or the DO has no lines) is it the DO header's SO. Use soNumbers, never the header, to decide which SOs get a tracking link. The same rule decides which DOs endpoint 2 returns for an SO. Each line's soNumber is the SO that line comes from, or null when it names no SO item.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CompanyId"
@@ -95,11 +95,21 @@
                       "lines": [
                         {
                           "lineId": "1b2c3d4e-0000-4000-8000-000000000010",
+                          "soNumber": "SO-2612-0107",
                           "itemCode": "ACC-PILLOW-01",
                           "description": "Pillow",
                           "qty": 2,
                           "uom": "UNIT",
                           "unitPriceSen": 5900
+                        },
+                        {
+                          "lineId": "1b2c3d4e-0000-4000-8000-000000000011",
+                          "soNumber": "SO-2612-0111",
+                          "itemCode": "ACC-BOLSTER-01",
+                          "description": "Bolster",
+                          "qty": 1,
+                          "uom": "UNIT",
+                          "unitPriceSen": 3900
                         }
                       ]
                     }
@@ -715,6 +725,13 @@
             "type": "string",
             "format": "uuid"
           },
+          "soNumber": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The SO this line comes from. Null when the line names no SO item. The DO header's SO is never used here."
+          },
           "itemCode": {
             "type": "string"
           },
@@ -737,6 +754,7 @@
         },
         "required": [
           "lineId",
+          "soNumber",
           "itemCode",
           "description",
           "qty",

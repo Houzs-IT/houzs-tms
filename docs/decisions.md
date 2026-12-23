@@ -287,7 +287,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - A parcel with goods of several SOs (owner, 2026-12-23):
   - Its SOs come from `soNumbers` of endpoint 1 (D15), never from `so_doc_no` on the DO, which names one SO at most.
   - Each of its SOs has its own link and gets its own WhatsApp, so such a parcel can send several.
-  - Each SO is sent its link once only, however many parcels it has.
+  - Each SO is sent its link once only, however many parcels it has. Only a message that Connect accepted counts. After a failed one, the TMS sends again when the SO's next parcel is picked up.
+  - When a link is revoked and gets a new code, the TMS does not send the new link by itself. Staff decide.
+  - Each SO's page shows every item in the parcel. An item of another SO is marked with that SO's number. An item that comes from no SO is shown without a mark.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
 ### D24. One interface for every courier, and a fake courier (owner, 2026-12-22)
