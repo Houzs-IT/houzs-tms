@@ -156,8 +156,8 @@
                           "type": "object",
                           "required": ["deliver_post_code", "deliver_name", "deliver_phone", "deliver_detail_address"],
                           "properties": {
-                            "deliver_state": { "type": "string", "description": "Customer state. SPX works it out from the postcode and asks to leave it out." },
-                            "deliver_city": { "type": "string", "description": "Customer city. SPX works it out from the postcode and asks to leave it out." },
+                            "deliver_state": { "type": "string", "description": "Customer state. SPX contradicts itself: its table makes it mandatory for service type 1, its note asks to leave it out because the postcode gives it, and its example sends it empty." },
+                            "deliver_city": { "type": "string", "description": "Customer city. SPX contradicts itself: its table makes it mandatory for service type 1, its note asks to leave it out because the postcode gives it, and its example sends it empty." },
                             "deliver_post_code": { "type": "string", "description": "Customer postcode.", "maxLength": 6 },
                             "deliver_longitude": { "type": "string", "description": "Customer longitude.", "maxLength": 16 },
                             "deliver_latitude": { "type": "string", "description": "Customer latitude.", "maxLength": 16 },
@@ -595,7 +595,7 @@
         "operationId": "updateOrder",
         "summary": "1.11 Update Order V2",
         "tags": ["Orders"],
-        "description": "Changes one order. Send every field: one that is left out is overwritten with an empty value. Print the label again afterwards. Each group of fields can fail on its own, so read update_order_result_list and send the failed ones again. This call has no field for the return address or COD, and SPX does not say what happens to them.\n\nThe flowchart for the older Update Order (1.9) is stricter, and SPX does not say whether it still holds: once a pickup is assigned, while the status is still Pending Pickup, the pickup time and the sender can no longer change; some orders can never change; one order can change at most 3 times. Flowchart: https://spx.com.my/integration/en/guide/174483c48a9b4e2fa93183df2b87c97e",
+        "description": "Changes one order. Send every field: one that is left out is overwritten with an empty value. Print the label again afterwards. Each group of fields can fail on its own, so read update_order_result_list and send the failed ones again. This call has no field for the return address or COD, and SPX does not say what happens to them.\n\nThe flowchart for the older Update Order (1.9) is stricter, and SPX does not say whether it still holds: once a pickup is assigned, while the status is still Pending Pickup, the pickup time and the sender can no longer change; after the pickup only COD and the customer phone can change, at most 3 times; once the parcel has reached the destination branch, nothing can change; some orders can never change. Flowchart: https://spx.com.my/integration/en/guide/174483c48a9b4e2fa93183df2b87c97e",
         "externalDocs": { "url": "https://spx.com.my/integration/en/api/f84ceea216044a788b67798ac6e710c9", "description": "SPX page" },
         "parameters": [
           { "$ref": "#/components/parameters/Timestamp" },
@@ -660,7 +660,7 @@
                           "deliver_longitude": { "type": "string", "description": "Customer longitude. Can change until pickup.", "maxLength": 16 },
                           "deliver_latitude": { "type": "string", "description": "Customer latitude. Can change until pickup.", "maxLength": 16 },
                           "deliver_name": { "type": "string", "description": "Customer name. Can change until pickup.", "maxLength": 64 },
-                          "deliver_phone": { "type": "string", "description": "Customer phone. Can change until delivery. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.", "pattern": "^(0\\d{8,10}|60\\d{8,10})$" },
+                          "deliver_phone": { "type": "string", "description": "Customer phone. Can change until delivery, by the old flowchart only until the parcel reaches the destination branch. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.", "pattern": "^(0\\d{8,10}|60\\d{8,10})$" },
                           "deliver_detail_address": { "type": "string", "description": "Customer street address. Can change until pickup.", "maxLength": 256 },
                           "deliver_instruction": { "type": "string", "description": "Note for the delivery. Can change until pickup.", "maxLength": 256 },
                           "deliver_country": { "type": "string", "description": "Only in an example of SPX." }
@@ -1494,7 +1494,7 @@
           "13301": "No pickup times",
           "13351": "Batch does not exist",
           "13352": "Task status is wrong",
-          "13401": "Only COD and the customer phone can still change, or already changed 3 times (only in the older Update Order flowchart)",
+          "13401": "After the pickup: only COD and the customer phone can still change, or already changed 3 times (only in the older Update Order flowchart)",
           "99001": "SPX internal error, try later",
           "99002": "SPX database error, try later",
           "99003": "SPX record not found, try later",
