@@ -216,6 +216,16 @@ describe('SPX history, fees and labels', () => {
     expect(await historyOf({ status_code: '1001', routes: [] })).toEqual([['1001', NOW.getTime()]]);
   });
 
+  it('says what an order was made with, in our units, and null for what SPX leaves out', async () => {
+    const { spx, courier } = setUp();
+    const booked = async () => valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))?.booked;
+    const midnightOf24DecInMalaysia = Date.UTC(2026, 11, 23, 16) / 1_000;
+    spx.replies.set('batch_search_order', tracked({ status_code: '1001', fulfillment_info: { pickup_time: midnightOf24DecInMalaysia }, parcel_info: { parcel_weight: 1.5, parcel_length: 30, parcel_width: 0, parcel_value: 118 } }));
+    expect(await booked()).toEqual({ pickupDate: '2026-12-24', weightG: 1500, lengthMm: 300, widthMm: null, heightMm: null, declaredValueSen: 11800 });
+    spx.replies.set('batch_search_order', tracked({ status_code: '1001', fulfillment_info: { pickup_time: midnightOf24DecInMalaysia * 1_000 } }));
+    expect(await booked()).toEqual({ pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null });
+  });
+
   it('puts the current status last when two routes have the same time', async () => {
     const routes = [
       { status_code: '4001', timestamp: 100 },

@@ -1,3 +1,4 @@
+import type { ParcelItem } from '../courier/courier';
 import { isRecord, parsedJson } from '../courier/json';
 
 /** The ERP Worker's internal entrypoint and the key for it (D12). Both stay unset until the ERP side is live. */
@@ -12,14 +13,18 @@ export interface ErpCaller {
   actingUser: string;
 }
 
-/** Why a call to the ERP gave nothing. Trying again cannot fix `REFUSED`: the ERP answered 400 or 401, so the key or the request is wrong. */
+/** Why a call to the ERP gave nothing. Trying again cannot fix `REFUSED`: the ERP answered 400 or 401, so the key or the request is wrong. `DECLINED` is a rule of the ERP, in words for staff. */
 export enum ErpFailure {
   REFUSED = 'refused',
+  DECLINED = 'declined',
   NO_ANSWER = 'no_answer',
 }
 
 /** The ERP's answer. A failure is logged here, so the caller only has to tell the user. */
-export type ErpAnswer<T> = { ok: true; value: T } | { ok: false; failure: ErpFailure };
+export type ErpAnswer<T> = { ok: true; value: T } | { ok: false; failure: ErpFailure.REFUSED | ErpFailure.NO_ANSWER };
+
+/** The ERP's answer to a change it may decline. */
+export type ErpDecision<T> = ErpAnswer<T> | { ok: false; failure: ErpFailure.DECLINED; message: string };
 
 export interface ErpWarehouse {
   id: string;
@@ -28,13 +33,46 @@ export interface ErpWarehouse {
   isActive: boolean;
 }
 
+/** What a DO holds, and why it may not be sent now, in words for staff. `cannotShip` is null when it may. */
+export interface ErpParcelContents {
+  items: ParcelItem[];
+  cannotShip: string | null;
+}
+
+/** One draft DO to make. */
+export interface ErpNewDraft {
+  warehouseId: string;
+  lines: { soItemId: string; qty: number }[];
+}
+
+/** A draft DO the ERP made. `index` is its place in the request. */
+export interface ErpDraft {
+  index: number;
+  doId: string;
+  doNumber: string;
+}
+
+/** A create failure for the ERP's bell. The same `dedupeKey` rings once. */
+export interface ErpAlert {
+  title: string;
+  body: string;
+  dedupeKey: string;
+}
+
 const BASE_URL = 'https://erp.internal/internal/tms';
 const REPLY_TIMEOUT_MS = 10_000;
 /** The parcel list opens without the ERP, so it waits less for it (owner, 2026-12-23). */
 const LIST_REPLY_TIMEOUT_MS = 3_000;
+const CHANGE_REPLY_TIMEOUT_MS = 20_000;
+const DECLINED_STATUSES: ReadonlySet<number> = new Set([404, 409]);
+const STILL_RUNNING = 'idempotency_in_flight';
 const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 const NOT_FOUND_IN_COMPANY = 'not_found_in_company';
+const MAX_REASON_LENGTH = 500;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Whether a text is an id as the ERP writes it. */
+export const isUuid = (text: string): boolean => UUID.test(text);
 
 /** The most DOs endpoint 1 takes in one call. */
 export const DOS_PER_CALL = 100;
@@ -45,6 +83,14 @@ interface ErpRead<T> {
   timeoutMs: number;
   read: (body: unknown) => T | null;
   whenNotFound: T | null;
+}
+
+interface ErpChange<T> {
+  path: string;
+  pathForLog: string;
+  body: unknown;
+  headers: Record<string, string>;
+  read: (body: unknown) => T | null;
 }
 
 function isWarehouse(value: unknown): value is ErpWarehouse {
@@ -83,9 +129,64 @@ function soNumbersIn(body: unknown): Map<string, string[]> | null {
   return byDo;
 }
 
+function itemIn(line: unknown): ParcelItem | null {
+  if (!isRecord(line) || typeof line['itemCode'] !== 'string' || typeof line['qty'] !== 'number') return null;
+  const description = typeof line['description'] === 'string' ? line['description'].trim() : '';
+  return { name: description === '' ? line['itemCode'] : description, quantity: line['qty'] };
+}
+
+const UNREADABLE = Symbol('unreadable');
+
+function refusalIn(value: unknown): string | null | typeof UNREADABLE {
+  if (value === null) return null;
+  return isRecord(value) && typeof value['message'] === 'string' ? value['message'] : UNREADABLE;
+}
+
+function contentsIn(body: unknown): Map<string, ErpParcelContents> | null {
+  const list = isRecord(body) ? body['deliveryOrders'] : null;
+  if (!Array.isArray(list)) return null;
+  const byDo = new Map<string, ErpParcelContents>();
+  for (const entry of list) {
+    const doId = doIdIn(entry);
+    const lines: unknown = isRecord(entry) ? entry['lines'] : null;
+    const cannotShip = isRecord(entry) ? refusalIn(entry['cannotShip']) : UNREADABLE;
+    const items = Array.isArray(lines) ? lines.map(itemIn).filter((item) => item !== null) : null;
+    if (doId === null || cannotShip === UNREADABLE || items === null || items.length !== (lines as unknown[]).length) return null;
+    byDo.set(doId, { items, cannotShip });
+  }
+  return byDo;
+}
+
+function draftsIn(body: unknown): ErpDraft[] | null {
+  const list = isRecord(body) ? body['parcels'] : null;
+  if (!Array.isArray(list)) return null;
+  const drafts = list.flatMap((entry): ErpDraft[] => {
+    const doId = doIdIn(entry);
+    if (doId === null || !isRecord(entry) || typeof entry['index'] !== 'number' || typeof entry['doNumber'] !== 'string') return [];
+    return [{ index: entry['index'], doId, doNumber: entry['doNumber'] }];
+  });
+  return drafts.length === list.length ? drafts : null;
+}
+
+function confirmationsIn(body: unknown): Map<string, string | null> | null {
+  const list = isRecord(body) ? body['deliveryOrders'] : null;
+  if (!Array.isArray(list)) return null;
+  const byDo = new Map<string, string | null>();
+  for (const entry of list) {
+    const doId = doIdIn(entry);
+    const refusal = isRecord(entry) ? refusalIn(entry['refusal']) : UNREADABLE;
+    if (doId === null || refusal === UNREADABLE || !isRecord(entry) || entry['confirmed'] !== (refusal === null)) return null;
+    byDo.set(doId, refusal);
+  }
+  return byDo;
+}
+
+const anyAnswer = (body: unknown): true | null => (isRecord(body) ? true : null);
+
 /**
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
+ * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
  */
 export class ErpClient {
@@ -110,6 +211,60 @@ export class ErpClient {
   postageDoIdsOfSo(soNumber: string): Promise<ErpAnswer<string[]>> {
     const pathFor = (number: string) => `/sales-orders/${number}/postage-delivery-orders`;
     return this.#get({ path: pathFor(encodeURIComponent(soNumber)), pathForLog: pathFor('{soNumber}'), timeoutMs: LIST_REPLY_TIMEOUT_MS, read: doIdsIn, whenNotFound: [] });
+  }
+
+  parcelContents(doIds: string[]): Promise<ErpAnswer<Map<string, ErpParcelContents>>> {
+    const path = '/delivery-orders/lines';
+    return this.#get({ path: `${path}?ids=${doIds.join(',')}`, pathForLog: path, timeoutMs: REPLY_TIMEOUT_MS, read: contentsIn, whenNotFound: null });
+  }
+
+  createDrafts(parcels: ErpNewDraft[], idempotencyKey: string): Promise<ErpDecision<ErpDraft[]>> {
+    const path = '/delivery-orders/postage-drafts';
+    return this.#post({ path, pathForLog: path, body: { parcels }, headers: { 'Idempotency-Key': idempotencyKey }, read: draftsIn });
+  }
+
+  confirmDos(doIds: string[]): Promise<ErpDecision<Map<string, string | null>>> {
+    const path = '/delivery-orders/postage-confirmed';
+    return this.#post({ path, pathForLog: path, body: { doIds }, headers: {}, read: confirmationsIn });
+  }
+
+  cancelDo(doId: string, reason: string): Promise<ErpDecision<true>> {
+    const body = { reason: reason.slice(0, MAX_REASON_LENGTH) };
+    return this.#post({ path: `/delivery-orders/${doId}/cancel`, pathForLog: '/delivery-orders/{doId}/cancel', body, headers: {}, read: anyAnswer });
+  }
+
+  markPickedUp(doId: string, pickedUpAt: Date): Promise<ErpDecision<true>> {
+    return this.#post({ path: `/delivery-orders/${doId}/picked-up`, pathForLog: '/delivery-orders/{doId}/picked-up', body: { pickedUpAt }, headers: {}, read: anyAnswer });
+  }
+
+  markDelivered(doId: string, deliveredAt: Date): Promise<ErpDecision<true>> {
+    return this.#post({ path: `/delivery-orders/${doId}/delivered`, pathForLog: '/delivery-orders/{doId}/delivered', body: { deliveredAt }, headers: {}, read: anyAnswer });
+  }
+
+  alertCreateFailed(alert: ErpAlert): Promise<ErpDecision<true>> {
+    return this.#post({ path: '/alerts', pathForLog: '/alerts', body: { kind: 'CREATE_FAILED', ...alert }, headers: {}, read: anyAnswer });
+  }
+
+  async #post<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpDecision<T>> {
+    try {
+      const response = await this.#erp.fetch(`${BASE_URL}${path}`, {
+        method: 'POST',
+        headers: { ...this.#headers, ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(CHANGE_REPLY_TIMEOUT_MS),
+      });
+      const answer = parsedJson(await response.text());
+      const value = response.ok ? read(answer) : null;
+      if (value !== null) return { ok: true, value };
+      const reason = isRecord(answer) && typeof answer['error'] === 'string' ? answer['error'] : 'unreadable_answer';
+      const message = isRecord(answer) && typeof answer['message'] === 'string' ? answer['message'] : null;
+      console.error({ event: 'erp-call-failed', path: pathForLog, status: response.status, reason });
+      if (DECLINED_STATUSES.has(response.status) && message !== null && reason !== STILL_RUNNING) return { ok: false, failure: ErpFailure.DECLINED, message };
+      return { ok: false, failure: REFUSED_STATUSES.has(response.status) ? ErpFailure.REFUSED : ErpFailure.NO_ANSWER };
+    } catch (error) {
+      console.error({ event: 'erp-call-failed', path: pathForLog, status: null, reason: error instanceof Error ? error.message : String(error) });
+      return { ok: false, failure: ErpFailure.NO_ANSWER };
+    }
   }
 
   async #get<T>({ path, pathForLog, timeoutMs, read, whenNotFound }: ErpRead<T>): Promise<ErpAnswer<T>> {

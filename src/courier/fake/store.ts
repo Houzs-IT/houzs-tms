@@ -13,6 +13,7 @@ export interface FakeOrder {
   recipientPostcode: string;
   weightG: number;
   billedWeightG: number;
+  pickupDate: string | null;
   history: FakeStatusEntry[];
 }
 

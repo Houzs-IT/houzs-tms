@@ -198,6 +198,11 @@ describe('GET /api/tms/parcels', () => {
     expect((await list('?status=CANCELLED')).salesOrders[0]?.parcels[0]).toMatchObject({ statusLabel: 'Cancelled', needsAttention: false });
   });
 
+  it('does not show a cancelled DO red while no courier status is known (D5)', async () => {
+    await add({ do_number: 'DO-1', so_doc_no: 'SO-1', status: 'CANCELLED', courier_order_ref: 'DO-1' });
+    expect((await list('?status=CANCELLED')).salesOrders[0]?.parcels[0]).toMatchObject({ status: null, statusLabel: 'Cancelled', needsAttention: false });
+  });
+
   it.each(['BOOKED', 'PACKED', 'IN_TRANSIT', 'DELIVERING', 'DELIVERED', 'PROBLEM'])('shows a cancelled DO red while its courier order is %s, because the courier may still come', async (status) => {
     await add({ do_number: 'DO-1', so_doc_no: 'SO-1', status: 'CANCELLED', courier_status: status });
     expect((await list(`?status=${status}`)).salesOrders[0]?.parcels[0]).toMatchObject({ status, needsAttention: true });

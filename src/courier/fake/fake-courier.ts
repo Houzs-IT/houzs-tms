@@ -19,6 +19,7 @@ import {
   type PushReading,
   type PushRequest,
 } from '../courier';
+import { malaysiaDate } from '../malaysia-time';
 import { parcelProblems } from '../parcel-problems';
 import { SPX_LIMITS } from '../spx/limits';
 import { sampleLabel } from './label';
@@ -64,7 +65,7 @@ function billedWeightG(parcel: ParcelToShip): number {
   return Math.max(parcel.weightG, Math.ceil(volume / VOLUME_MM3_PER_G));
 }
 
-const newTrackingNo = () => `FAKE${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => String(byte % 10)).join('')}`;
+const newTrackingNo = () => `TEST${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => String(byte % 10)).join('')}`;
 
 const lastKnownCode = (order: FakeOrder) =>
   order.history
@@ -154,7 +155,8 @@ export class FakeCourier implements Courier {
       const order = await this.#store.find(by, id);
       if (order === null) return ok(null);
       const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, raw: entry }));
-      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, history });
+      const booked = { pickupDate: order.pickupDate, weightG: order.weightG, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
+      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, history });
     };
     return eachParcel(ids, (id) => id, lookUp, (error) => failed(couldNotAsk(error)));
   }
@@ -235,6 +237,7 @@ export class FakeCourier implements Courier {
       recipientPostcode: order.recipient.postcode,
       weightG: order.weightG,
       billedWeightG: billedWeightG(order),
+      pickupDate: malaysiaDate(order.pickupSlot.start),
       history: [{ statusCode: FakeStatusCode.PENDING_PICKUP, occurredAt: this.#now() }],
     });
     if (!added) return notSure(DUPLICATE_REF);

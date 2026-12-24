@@ -26,7 +26,8 @@ export function contactProblems(who: string, contact: CourierContact, limits: Pi
   return problems;
 }
 
-function weightAndSizeProblems(parcel: ParcelToShip, limits: CourierLimits): string[] {
+/** What is wrong with a weight and size, for this courier. */
+export function weightAndSizeProblems(parcel: Pick<ParcelToShip, 'weightG' | 'lengthMm' | 'widthMm' | 'heightMm'>, limits: CourierLimits): string[] {
   const problems: string[] = [];
   if (!(parcel.weightG > limits.weightOverG)) problems.push(`Weight must be over ${String(limits.weightOverG / 1000)} kg.`);
   if (parcel.weightG > limits.maxWeightG) problems.push(`Weight is over ${String(limits.maxWeightG / 1000)} kg. Split the parcel.`);

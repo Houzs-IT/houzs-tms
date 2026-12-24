@@ -230,6 +230,173 @@
             }
           }
         }
+      },
+      "post": {
+        "operationId": "createDrafts",
+        "summary": "Make draft delivery orders, one per parcel",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "All parcels or none. Nothing is sent to the courier: call `/parcels/book` next with the DO ids. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "description": "A UUID the screen makes for these parcels. Send the same one again after `erp_unavailable`, and a new one after any other refusal.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDraftsRequest"
+              },
+              "example": {
+                "courier": "SPX",
+                "parcels": [
+                  {
+                    "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                    "lines": [
+                      {
+                        "soItemId": "4d5e6f70-0000-4000-8000-000000000020",
+                        "qty": 2
+                      }
+                    ],
+                    "details": {
+                      "returnWarehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "weightG": 1500,
+                      "lengthMm": 300,
+                      "widthMm": 200,
+                      "heightMm": 100,
+                      "declaredValueSen": 11800
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created, or created earlier with the same key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateDraftsResult"
+                },
+                "example": {
+                  "parcels": [
+                    {
+                      "index": 0,
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "detailsSaved": true
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The parcels are not valid. The message names every problem. Nothing was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "Parcel 1: Weight must be over 0.1 kg."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ERP does not allow these parcels. Nothing was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "parcels_refused",
+                  "message": "SO-2612-0107: Pillow is not in stock yet."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Courier is not switched on for this company or not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`), or the ERP did not answer (`erp_unavailable`). After `erp_unavailable` the DOs may exist: send the same key again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/settings/warehouses": {
@@ -521,6 +688,422 @@
           }
         }
       }
+    },
+    "/couriers": {
+      "get": {
+        "operationId": "listCouriers",
+        "summary": "Couriers for new orders, with their pickup slots",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "The couriers switched on for the company. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourierList"
+                },
+                "example": {
+                  "couriers": [
+                    {
+                      "code": "SPX",
+                      "name": "SPX",
+                      "pickupSlots": [
+                        {
+                          "start": "2026-12-24T02:00:00.000Z",
+                          "end": "2026-12-24T11:00:00.000Z"
+                        }
+                      ],
+                      "problem": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No company was picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "pick_a_company",
+                  "message": "Please pick a company first."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Courier is not switched on for this company or not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`), or the ERP did not answer (`erp_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parcels/book": {
+      "post": {
+        "operationId": "bookParcels",
+        "summary": "Order pickup for draft delivery orders",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "For the first try and for every retry. Safe to repeat: a DO never gets two courier orders. To finish an order the courier already has, as with a Try again now button, send courier and pickupSlot as null: no slot is needed, also when GET /couriers gives none. A DO the courier turns out to have no order for then answers FAILED and asks for a slot. Booking runs in the background: a 202 gives a jobId, and GET /parcels/bookings/{jobId} gives the results. Ask it every few seconds until finishedAt is set. An order the courier already has is finished even while the courier is switched off for new orders. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookParcelsRequest"
+              },
+              "example": {
+                "courier": "SPX",
+                "pickupSlot": {
+                  "start": "2026-12-24T02:00:00.000Z",
+                  "end": "2026-12-24T11:00:00.000Z"
+                },
+                "parcels": [
+                  {
+                    "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                    "details": null
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The queue was not available, so the DOs were booked in this request. Read each result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingJob"
+                },
+                "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": "2026-12-23T08:00:04.000Z",
+                  "parcels": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "result": "BOOKED",
+                      "trackingNo": "SPXMY000000000001",
+                      "feeEstimateSen": 950,
+                      "error": null,
+                      "note": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The job is saved and waits in the queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingJob"
+                },
+                "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": null,
+                  "parcels": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "Pick a pickup slot."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parcels/bookings/{jobId}": {
+      "get": {
+        "operationId": "getBooking",
+        "summary": "The results of a booking",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "finishedAt is null while the job waits or runs, and parcels holds the DOs that are done so far. A DO that someone else is working on, or whose booking was cut off, is tried again every 30 seconds for about 6 minutes. If finishedAt is still null after 10 minutes, say that it takes too long and let staff press the button again; that is safe. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The jobId that POST /parcels/book gave.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingJob"
+                },
+                "example": {
+                  "jobId": "0b7f5a52-6f0e-4c8e-9a51-3f1f2f0c7a11",
+                  "finishedAt": "2026-12-23T08:00:04.000Z",
+                  "parcels": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "result": "BOOKED",
+                      "trackingNo": "SPXMY000000000001",
+                      "feeEstimateSen": 950,
+                      "error": null,
+                      "note": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No company was picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "pick_a_company",
+                  "message": "Please pick a company first."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The company has no booking with this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "booking_not_found",
+                  "message": "This booking was not found."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -683,7 +1266,6 @@
               "null"
             ],
             "enum": [
-              "FAKE",
               "SPX",
               null
             ]
@@ -727,7 +1309,7 @@
           },
           "needsAttention": {
             "type": "boolean",
-            "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed. DO cancelled: there is a courier order that is not cancelled, so the courier may still come."
+            "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed or is not finished. DO cancelled: there is, or may be, a courier order that is not cancelled, so the courier may still come."
           },
           "bookedAt": {
             "type": [
@@ -977,6 +1559,358 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WarehouseSettings"
+            }
+          }
+        }
+      },
+      "Courier": {
+        "type": "object",
+        "required": [
+          "code",
+          "name",
+          "pickupSlots",
+          "problem"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "SPX"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "pickupSlots": {
+            "type": "array",
+            "description": "Earliest first. Empty when the courier could not be asked.",
+            "items": {
+              "$ref": "#/components/schemas/PickupSlot"
+            }
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there are no pickup slots, in words for staff."
+          }
+        }
+      },
+      "CourierList": {
+        "type": "object",
+        "required": [
+          "couriers"
+        ],
+        "properties": {
+          "couriers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Courier"
+            }
+          }
+        }
+      },
+      "ParcelDetails": {
+        "type": "object",
+        "required": [
+          "returnWarehouseId",
+          "weightG",
+          "lengthMm",
+          "widthMm",
+          "heightMm",
+          "declaredValueSen"
+        ],
+        "properties": {
+          "returnWarehouseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "weightG": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lengthMm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Null when not measured."
+          },
+          "widthMm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Null when not measured."
+          },
+          "heightMm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Null when not measured."
+          },
+          "declaredValueSen": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "NewParcel": {
+        "type": "object",
+        "required": [
+          "warehouseId",
+          "lines",
+          "details"
+        ],
+        "properties": {
+          "warehouseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "soItemId",
+                "qty"
+              ],
+              "properties": {
+                "soItemId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "qty": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "details": {
+            "$ref": "#/components/schemas/ParcelDetails"
+          }
+        }
+      },
+      "CreateDraftsRequest": {
+        "type": "object",
+        "required": [
+          "courier",
+          "parcels"
+        ],
+        "properties": {
+          "courier": {
+            "type": "string",
+            "enum": [
+              "SPX"
+            ]
+          },
+          "parcels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/NewParcel"
+            }
+          }
+        }
+      },
+      "CreateDraftsResult": {
+        "type": "object",
+        "required": [
+          "parcels"
+        ],
+        "properties": {
+          "parcels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "doId",
+                "doNumber",
+                "detailsSaved"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "The parcel's place in the request."
+                },
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "doNumber": {
+                  "type": "string"
+                },
+                "detailsSaved": {
+                  "type": "boolean",
+                  "description": "False when the DO was made but its weight and other details were not saved. Send the details with the booking."
+                }
+              }
+            }
+          }
+        }
+      },
+      "BookParcelsRequest": {
+        "type": "object",
+        "required": [
+          "courier",
+          "pickupSlot",
+          "parcels"
+        ],
+        "properties": {
+          "courier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "SPX",
+              null
+            ],
+            "description": "Null, together with pickupSlot, only finishes orders a courier already has."
+          },
+          "pickupSlot": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PickupSlot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null only together with courier."
+          },
+          "parcels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "doId",
+                "details"
+              ],
+              "properties": {
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "details": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ParcelDetails"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Null keeps the saved details."
+                }
+              }
+            }
+          }
+        }
+      },
+      "BookingResult": {
+        "type": "object",
+        "required": [
+          "doId",
+          "doNumber",
+          "result",
+          "trackingNo",
+          "feeEstimateSen",
+          "error",
+          "note"
+        ],
+        "properties": {
+          "doId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "doNumber": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when the DO was not found."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "BOOKED",
+              "FAILED",
+              "NOT_CONFIRMED",
+              "ERP_PENDING",
+              "CANCELLED"
+            ],
+            "description": "BOOKED: done, the DO is Confirmed, or further when the courier already collected the parcel. FAILED: the courier has no order; fix it and book again. NOT_CONFIRMED: the courier did not say; the DO is locked. ERP_PENDING: the courier has the order but the ERP is not updated, or the order could not be cancelled. The error of these two says whether the TMS tries again by itself; Try again now does it at once. CANCELLED: the courier order and the DO are cancelled; make a new parcel."
+          },
+          "trackingNo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feeEstimateSen": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourierError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Something to show staff although nothing is wrong, for example that the courier already had an order, so the new pickup slot was not used."
+          }
+        }
+      },
+      "BookingJob": {
+        "type": "object",
+        "required": [
+          "jobId",
+          "finishedAt",
+          "parcels"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while the job waits or runs."
+          },
+          "parcels": {
+            "type": "array",
+            "description": "One result per DO that is done, in the order asked. All of them once the job is finished.",
+            "items": {
+              "$ref": "#/components/schemas/BookingResult"
             }
           }
         }

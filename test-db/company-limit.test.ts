@@ -40,6 +40,8 @@ const SAMPLES: Record<string, (companyId: number) => Record<string, string | num
     raw: owner.json({}),
   }),
   courier_create_attempts: () => ({ delivery_order_id: SOME_ID, courier_code: 'FAKE', order_ref: 'REF-1', attempted_by: 42, outcome: 'OK' }),
+  booking_jobs: () => ({ requested_by: 42, request: owner.json({}) }),
+  parcel_turns: () => ({ delivery_order_id: SOME_ID, holder: SOME_ID, expires_at: '2026-12-23T00:00:00Z' }),
   courier_scan_log: () => ({ delivery_order_id: SOME_ID, warehouse_id: SOME_ID, scanned_by: 42 }),
   tracking_links: (id) => ({ id: `${LINK_ID}${String(id)}`, so_doc_no: 'SO-1', code: `code-${String(id)}` }),
   tracking_link_sends: (id) => ({ tracking_link_id: `${LINK_ID}${String(id)}`, delivery_order_id: SOME_ID, whatsapp_phone: '0123456789', whatsapp_status: 'SENT' }),

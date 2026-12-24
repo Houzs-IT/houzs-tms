@@ -29,7 +29,7 @@ function barcode(text: string): string {
 
 function pageContent(order: FakeOrder): string {
   return [
-    textLine(16, 380, 'FAKE COURIER'),
+    textLine(16, 380, 'SAMPLE LABEL'),
     textLine(10, 362, 'SAMPLE LABEL - DO NOT POST'),
     barcode(order.trackingNo),
     textLine(16, 205, order.trackingNo),

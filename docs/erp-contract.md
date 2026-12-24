@@ -1,12 +1,12 @@
 # Contract: the ERP's internal endpoints for the TMS
 
-The eight endpoints of D15, which the ERP builds and the TMS calls.
+The nine endpoints of D15, which the ERP builds and the TMS calls.
 
 - Shapes (paths, headers, request and response bodies, error codes, examples): [`contracts/erp-internal.openapi.json`](../contracts/erp-internal.openapi.json), OpenAPI 3.2. It is the only copy; this file does not repeat it.
 - This file holds the rules a schema cannot hold.
 - Where either disagrees with `docs/decisions.md`, the decision record wins and the contract is fixed.
 
-The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The TMS builds one client for all eight. CI lints the spec, and checks every example against its schema, with `npm run check:contract`.
+The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The TMS builds one client for all of them. CI lints the spec, and checks every example against its schema, with `npm run check:contract`.
 
 ## Reaching the ERP
 
@@ -25,16 +25,18 @@ The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The T
 | Answer | The TMS |
 | --- | --- |
 | 400, 401 | does not retry; alerts IT |
-| 404, 409 `not_postage`, 409 `wrong_status`, 409 `over_remaining` | does not retry; shows or logs the reason |
-| 409 `idempotency_conflict` | retries after the first request finishes |
+| 404, 409 `not_postage`, 409 `wrong_status`, every 409 refusal of endpoint 4, 409 `idempotency_key_reused` | does not retry; shows or logs the reason |
+| 409 `idempotency_in_flight` | asks staff to try again; the screen sends the same key |
 | 5xx or no answer | retries the same request with the same key, backing off |
 
 The parcel list is the exception (owner, 2026-12-23): it waits 3 seconds for each call to endpoints 1 and 2 and never retries. It opens without the answer and says so (`soNumbersComplete`), so opening the page again is the retry.
 
+When staff are waiting (creating drafts, booking), the TMS does not repeat a call by itself. The screen says so and staff press the button again (owner, 2026-12-23).
+
 ## Safe to repeat
 
-- 5, 6 and 7 are safe by status: a move that is already done answers 200 with `alreadyDone: true` and changes nothing. The courier webhook and the hourly check can both send the same move.
-- 4 is safe by `Idempotency-Key`, through the ERP's existing idempotency middleware. A repeat gets the first answer back with header `Idempotent-Replay: true`.
+- 5, 6, 7 and 9 are safe by status: a move that is already done answers 200 with `alreadyDone: true` and changes nothing. The courier webhook and the hourly check can both send the same move.
+- 4 is safe by `Idempotency-Key`, through the ERP's existing idempotency middleware. A repeat gets the first answer back with header `Idempotent-Replay: true`. The ERP frees the key whenever it created nothing, so a refused or failed create can be tried again.
 - 8 is safe by `dedupeKey`.
 
 ## Behaviour per endpoint
@@ -48,18 +50,30 @@ The parcel list is the exception (owner, 2026-12-23): it waits 3 seconds for eac
 4. **Create draft postage DOs.**
    - One DRAFT DO per parcel, `delivery_type` `POSTAGE`. Customer, address and phone come from the SO, as Convert to postage left them. `index` is the parcel's place in the request.
    - One transaction: every parcel or none. The TMS checks the parcels before it calls, so a refusal is rare.
-   - No stock moves, as the ERP's `asDraft` path already does. The stock rule is the same as for lorry DOs (D3).
+   - No stock moves, as the ERP's `asDraft` path already does. A draft uses up no SO quantity (D3).
+   - The TMS cannot see stock, item groups or whether an address is confirmed, so the ERP checks them here and refuses with the codes in the contract. The `asDraft` path skips the READY check today; this endpoint must not. `message` is shown to staff, so it names the SO and the item.
+   - A confirmed address is one the customer confirmed, or one sent by Convert to postage.
 5. **Postage picked up.**
-   - DRAFT to IN_TRANSIT. Stock is deducted from the DO's warehouse on the ERP's existing ship path. `dispatched_at` = `pickedUpAt`.
-   - Never refused for short stock: the parcel has left the building. The ERP records the deduction, as its `confirmShortStock` path does today.
+   - LOADED (Confirmed) to IN_TRANSIT. `dispatched_at` = `pickedUpAt`. No stock moves; endpoint 9 did that.
+   - The ERP's customer email goes out here, not at Confirmed (owner, 2026-12-23). Its "will arrive as scheduled above" does not fit a parcel and needs other words.
+   - From DRAFT (endpoint 9 was missed): the ERP does endpoint 9's work first. Never refused for short stock: the parcel has left the building. The ERP records the deduction, as its `confirmShortStock` path does today.
    - From IN_TRANSIT or DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
 6. **Postage delivered.**
    - IN_TRANSIT to DELIVERED, `delivered_at` = `deliveredAt`, then the ERP's SO check. `soDelivered` is true when this call made the SO Delivered.
-   - From DRAFT (the pickup event was missed): the ERP does endpoint 5's work first, with `dispatched_at` = `deliveredAt`. Status only moves forward (D5).
+   - From LOADED (Confirmed) or DRAFT (the pickup event was missed): the ERP does endpoint 5's work first, customer email included, with `dispatched_at` = `deliveredAt`. Status only moves forward (D5).
    - The courier sends no proof-of-delivery photo or signature, so the ERP's "Delivery Completed" WhatsApp does not fire (D18).
    - From DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
-7. **Cancel postage DO.** After the courier order is cancelled, or for a draft that never got a courier order. DRAFT to CANCELLED, no stock movement (D3). From CANCELLED: `alreadyDone`. From any other status: `wrong_status`, because the parcel has been picked up. The TMS also keeps the reason in `courier_cancel_reason`.
+7. **Cancel postage DO.** After the courier order is cancelled, or for a draft that never got a courier order. DRAFT or LOADED (Confirmed) to CANCELLED; from LOADED the stock is put back (D3). From CANCELLED: `alreadyDone`. From any other status: `wrong_status`, because the parcel has been picked up. The TMS also keeps the reason in `courier_cancel_reason`.
 8. **Bell alert.** Through the ERP's personal-notice bell. The TMS writes title and body in plain words, with no customer phone or address.
+9. **Postage DOs confirmed.** Called when the courier has accepted the orders. DRAFT to LOADED, which staff see as Confirmed, and stock is deducted, as for a lorry DO (D3).
+   - The DO must have `courier_tracking_no`; the TMS saves it before it calls. Without one the DO is refused with `wrong_status` (D17).
+   - No customer email here.
+   - Goods can be gone since the draft was made, for example taken by another DO. Then that DO is refused and the TMS cancels its courier order and the DO. Two calls at the same time for the same goods: one is refused.
+   - `cannotShip` of endpoint 1 gives the same answer without changing anything, but leaves out the check for a courier tracking number, because a draft has none yet. The TMS reads it just before it asks the courier, so a refusal here is rare.
+
+The ERP refuses staff edits and cancels on a postage DO while `courier_order_ref` is set (D17). Endpoints 5, 6, 7 and 9 still work on it.
+
+The ERP also refuses every status change by staff on a postage DO, the Operations lead's revert included (D17). Only endpoints 5, 6, 7 and 9 move it. The one exception: staff may cancel a draft whose `courier_order_ref` is empty.
 
 | `kind` | Who gets it | `doId` |
 | --- | --- | --- |

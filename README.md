@@ -32,6 +32,9 @@ Migrations are hand-written SQL in `migrations/`. `npm run test:db` tests them o
 | | Production | Staging |
 | --- | --- | --- |
 | Worker | `houzs-tms` | `houzs-tms-staging` (`wrangler --env staging`) |
+| Booking queue | `houzs-tms-booking` | `houzs-tms-booking-staging` |
+
+The queues must exist before the first deploy: `npx wrangler queues create <name>`.
 
 ## Secrets
 

@@ -12,6 +12,12 @@ export const CONTRACT_DO_LINES = spec.paths['/delivery-orders/lines'].get.respon
 /** The ERP's own example answer of endpoint 2. */
 export const CONTRACT_SO_DOS = spec.paths['/sales-orders/{soNumber}/postage-delivery-orders'].get.responses['200'].content['application/json'].example;
 
+/** The ERP's own example answer of endpoint 4. */
+export const CONTRACT_DRAFTS = spec.paths['/delivery-orders/postage-drafts'].post.responses['201'].content['application/json'].example;
+
+/** The ERP's own example answer of endpoint 9: one confirmed, one refused. */
+export const CONTRACT_CONFIRMED = spec.paths['/delivery-orders/postage-confirmed'].post.responses['200'].content['application/json'].example;
+
 /** An ERP that answers as told and keeps the requests it got. */
 export function fakeErp(answer: (request: Request) => Response | Promise<Response>): { bindings: ErpBindings; requests: Request[] } {
   const requests: Request[] = [];

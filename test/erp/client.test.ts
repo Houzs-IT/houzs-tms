@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import spec from '../../contracts/erp-internal.openapi.json';
 import { ErpFailure, erpClientFrom } from '../../src/erp/client';
-import { CONTRACT_DO_LINES, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
+import { CONTRACT_CONFIRMED, CONTRACT_DO_LINES, CONTRACT_DRAFTS, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
 
 const CALLER = { companyId: 1, actingUser: '42' };
 
@@ -122,5 +122,66 @@ describe('the ERP client', () => {
     expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: undefined }, CALLER)).toBeNull();
     expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: '' }, CALLER)).toBeNull();
     expect(erpClientFrom({ HOUZS_ERP: undefined, TMS_SERVICE_TOKEN }, CALLER)).toBeNull();
+  });
+});
+
+describe('the ERP client for a booking', () => {
+  const DO_ID = '6f1c2a3e-0000-4000-8000-000000000001';
+  const clientOf = (answer: () => Response | Promise<Response>) => {
+    const { bindings, requests } = fakeErp(answer);
+    const client = erpClientFrom(bindings, CALLER);
+    if (client === null) throw new Error('no client');
+    return { client, requests };
+  };
+  const quietly = async <T>(work: () => Promise<T>): Promise<T> => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      return await work();
+    } finally {
+      log.mockRestore();
+    }
+  };
+
+  it('reads the items of a parcel and whether it can ship', async () => {
+    const answer = await clientOf(() => Response.json(CONTRACT_DO_LINES)).client.parcelContents([DO_ID]);
+    const [example] = CONTRACT_DO_LINES.deliveryOrders;
+    const items = example?.lines.map(({ description, qty }) => ({ name: description, quantity: qty }));
+    expect(answer).toEqual({ ok: true, value: new Map([[example?.doId, { items, cannotShip: null }]]) });
+  });
+
+  it('never takes a DO for one that can ship when the ERP does not say', async () => {
+    const [example] = CONTRACT_DO_LINES.deliveryOrders;
+    const { client } = clientOf(() => Response.json({ deliveryOrders: [{ ...example, cannotShip: undefined }] }));
+    expect(await quietly(() => client.parcelContents([DO_ID]))).toEqual({ ok: false, failure: ErpFailure.NO_ANSWER });
+  });
+
+  it('makes drafts with the key, and reads them', async () => {
+    const { client, requests } = clientOf(() => Response.json(CONTRACT_DRAFTS, { status: 201 }));
+    expect(await client.createDrafts([], 'the-key')).toEqual({ ok: true, value: CONTRACT_DRAFTS.parcels });
+    expect(requests[0]?.headers.get('Idempotency-Key')).toBe('the-key');
+  });
+
+  it('reads which DOs are confirmed and why the others are not', async () => {
+    const answer = await clientOf(() => Response.json(CONTRACT_CONFIRMED)).client.confirmDos([DO_ID]);
+    expect(answer).toEqual({ ok: true, value: new Map(CONTRACT_CONFIRMED.deliveryOrders.map(({ doId, refusal }) => [doId, refusal?.message ?? null])) });
+  });
+
+  it.each<[string, number, string, object]>([
+    ['a rule of the ERP', 409, 'not_ready', { ok: false, failure: ErpFailure.DECLINED, message: 'words' }],
+    ['something not in the company', 404, 'not_found_in_company', { ok: false, failure: ErpFailure.DECLINED, message: 'words' }],
+    ['the same request still running', 409, 'idempotency_in_flight', { ok: false, failure: ErpFailure.NO_ANSWER }],
+    ['a refused key', 401, 'bad_service_token', { ok: false, failure: ErpFailure.REFUSED }],
+    ['an ERP error', 503, 'stock_busy', { ok: false, failure: ErpFailure.NO_ANSWER }],
+  ])('tells %s apart', async (_label, status, error, expected) => {
+    const { client } = clientOf(() => Response.json({ error, message: 'words' }, { status }));
+    expect(await quietly(() => client.createDrafts([], 'the-key'))).toEqual(expected);
+  });
+
+  it('cancels a DO with a reason, and rings IT', async () => {
+    const { client, requests } = clientOf(() => Response.json({}));
+    await client.cancelDo(DO_ID, 'gone');
+    await client.alertCreateFailed({ title: 't', body: 'b', dedupeKey: 'k' });
+    expect(await Promise.all(requests.map((request) => request.json()))).toEqual([{ reason: 'gone' }, { kind: 'CREATE_FAILED', title: 't', body: 'b', dedupeKey: 'k' }]);
+    expect(new URL(requests[0]?.url ?? '').pathname).toBe(`${spec.servers[0]?.url ?? ''}/delivery-orders/${DO_ID}/cancel`);
   });
 });
