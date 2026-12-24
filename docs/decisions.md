@@ -316,6 +316,10 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - A packed parcel that the courier has not collected can be cancelled. A draft that was never sent to the courier is cancelled in the ERP. While the courier has not said whether it has the order, or someone else is working on the DO, staff try again later.
   - The courier is asked first. When it says no, the DO goes on as before and staff read why.
   - When the courier does not answer, the DO is red and the TMS goes on by itself: every run asks the courier first, and cancels again when the order is still alive. If the courier has collected the parcel by then, or says no, it is not cancelled and the ERP's bell tells staff.
+  - When the courier answers a cancel with an error of its own, IT hears it by the bell the first time, once for each DO, with the courier's words (owner, 2026-12-24). After that only the log says so, while the TMS goes on trying. When the courier has answered yes or no, IT hears that too. That last bell is tried once; when it does not ring, only the log says so.
+  - The ERP's screen waits 45 seconds for the answer, so what the TMS answers after 40 seconds counts as not read: the bell tells staff that the parcel was not cancelled (owner, 2026-12-24). It rings for each press that failed, so the text names the time.
+  - "Not cancelled" is never replaced by something else that staff must know about the DO, such as another pickup day or an ERP that refuses the pickup. They read both (owner, 2026-12-24).
+  - Cancels that wait for the ERP never use up the calls that new parcels need for their confirmation (owner, 2026-12-24).
   - The request is on the DO before the courier hears it: `courier_cancelled_by` and `courier_cancel_reason` are filled, and `courier_cancelled_at` is empty until the courier has cancelled. They are emptied when it is not cancelled.
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 

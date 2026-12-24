@@ -6,7 +6,7 @@ import { askToCancel, findDeliveryOrders, type DeliveryOrderRow } from '../db/co
 import { DoStatus } from '../db/schema';
 import { BookingStopped, bookParcels } from './book-parcels';
 import { BookingOutcome, type BookingResult } from './booking-result';
-import { cancelNotSure, isNotCancelled, notCancelled } from './cancel-words';
+import { cancelNotSure, isItToldOfCancel, isNotCancelled, notCancelled } from './cancel-words';
 import type { BookingContext } from './context';
 
 /** How cancelling one parcel ended, as `contracts/tms.openapi.json` explains it. */
@@ -41,7 +41,7 @@ export interface CancelRequest {
 
 type CancelAnswer = CancelResult | { refusal: CancelRefusal };
 
-const WAIT_FOR_ANSWER_MS = 10 * 60_000;
+const SCREEN_WAITS_MS = 40_000;
 const TRY_LATER = 'The TMS will try again by itself.';
 
 const answerOf = ({ id: doId, doNumber }: DeliveryOrderRow, result: CancelOutcome, message: string | null): CancelResult => ({ doId, doNumber, result, message });
@@ -53,7 +53,7 @@ function answerWithoutAsking(row: DeliveryOrderRow | undefined): CancelAnswer | 
   if (courier === null || courierOrderRef === null) return { refusal: CancelRefusal.NO_COURIER_ORDER };
   if (trackingNo === null) return { refusal: CancelRefusal.ORDER_NOT_CONFIRMED };
   if (!isCollected(courier, courierStatus, courierStatusCode)) return null;
-  return answerOf(row, CancelOutcome.NOT_CANCELLED, notCancelled(`${COURIER_NAMES[shownCourier(courier)]} has already collected it.`));
+  return answerOf(row, CancelOutcome.NOT_CANCELLED, notCancelled(new Date(), `${COURIER_NAMES[shownCourier(courier)]} has already collected it.`));
 }
 
 function answerFrom(row: DeliveryOrderRow, result: BookingResult | undefined): CancelResult {
@@ -75,7 +75,8 @@ export async function cancelParcel(context: BookingContext, { doId, reason, user
     said.early = answerWithoutAsking(row);
     if (said.early !== null) return [];
     if (row?.courier && row.courierStatus !== CourierStatus.CANCELLED && row.doStatus !== DoStatus.CANCELLED) {
-      await askToCancel(db, companyId, { doId, by: userId, reason, notSure: cancelNotSure(COURIER_NAMES[shownCourier(row.courier)]) });
+      const notSure = isItToldOfCancel(row.lastErrorMessage) ? row.lastErrorMessage : cancelNotSure(COURIER_NAMES[shownCourier(row.courier)]);
+      await askToCancel(db, companyId, { doId, by: userId, reason, notSure });
     }
     return taken;
   };
@@ -84,7 +85,7 @@ export async function cancelParcel(context: BookingContext, { doId, reason, user
     return Promise.resolve();
   };
   try {
-    const answer = { readUntil: new Date(Date.now() + WAIT_FOR_ANSWER_MS), stillToBook: ask, save };
+    const answer = { readUntil: new Date(Date.now() + SCREEN_WAITS_MS), stillToBook: ask, save };
     const busy = await bookParcels(context, { newOrder: null, parcels: [{ doId, details: null }] }, answer);
     if (said.early !== null) return said.early;
     if (busy.length > 0) return { refusal: CancelRefusal.BUSY };

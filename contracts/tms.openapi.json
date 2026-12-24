@@ -1005,7 +1005,7 @@
         "operationId": "cancelParcel",
         "summary": "Cancel a parcel the courier has not collected",
         "tags": ["Parcels"],
-        "description": "One parcel at a time. The courier order is cancelled first, then the DO, and the ERP puts the stock back. It cannot be undone and the DO cannot be used again, so ask staff to confirm; a new parcel is needed. A draft that was never sent to the courier is cancelled in the ERP. Safe to repeat. Needs Courier manage.",
+        "description": "One parcel at a time. The courier order is cancelled first, then the DO, and the ERP puts the stock back. It cannot be undone and the DO cannot be used again, so ask staff to confirm; a new parcel is needed. A draft that was never sent to the courier is cancelled in the ERP. Wait 45 seconds for the answer. When it comes later, the ERP's bell tells staff that the parcel was not cancelled. Safe to repeat. Needs Courier manage.",
         "parameters": [
           { "name": "X-Company-Id", "in": "header", "required": false, "description": "Company ID or code (D9).", "schema": { "type": "string" } }
         ],
@@ -1953,7 +1953,7 @@
             "enum": ["CANCELLED", "NOT_CANCELLED", "PENDING"],
             "description": "CANCELLED: the courier order and the DO are cancelled. NOT_CANCELLED: the courier refused or already collected it; the DO goes on. PENDING: the courier or the ERP has not answered; the row is red and the TMS goes on by itself (D19)."
           },
-          "message": { "type": ["string", "null"], "description": "Words for staff. Null when cancelled." }
+          "message": { "type": ["string", "null"], "description": "Words for staff, one point on each line. Null when cancelled." }
         }
       },
       "BookingJob": {
