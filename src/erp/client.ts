@@ -1,5 +1,6 @@
 import type { ParcelItem } from '../courier/courier';
 import { isRecord, parsedJson } from '../courier/json';
+import type { ErpCalls } from './calls';
 
 /** The ERP Worker's internal entrypoint and the key for it (D12). Both stay unset until the ERP side is live. */
 export interface ErpBindings {
@@ -52,7 +53,7 @@ export interface ErpDraft {
   doNumber: string;
 }
 
-/** A create failure for the ERP's bell. The same `dedupeKey` rings once. */
+/** Words for the ERP's bell. The same `dedupeKey` rings once. */
 export interface ErpAlert {
   title: string;
   body: string;
@@ -69,6 +70,7 @@ const STILL_RUNNING = 'idempotency_in_flight';
 const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 const NOT_FOUND_IN_COMPANY = 'not_found_in_company';
 const MAX_REASON_LENGTH = 500;
+const MAX_ALERT_LENGTH = 2_000;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Whether a text is an id as the ERP writes it. */
@@ -135,6 +137,7 @@ function itemIn(line: unknown): ParcelItem | null {
   return { name: description === '' ? line['itemCode'] : description, quantity: line['qty'] };
 }
 
+const NO_CALLS_LEFT = 'no_calls_left';
 const UNREADABLE = Symbol('unreadable');
 
 function refusalIn(value: unknown): string | null | typeof UNREADABLE {
@@ -183,20 +186,33 @@ function confirmationsIn(body: unknown): Map<string, string | null> | null {
 
 const anyAnswer = (body: unknown): true | null => (isRecord(body) ? true : null);
 
+function isHeardIn(body: unknown): boolean | null {
+  if (!isRecord(body) || typeof body['sent'] !== 'boolean' || typeof body['alreadySent'] !== 'boolean') return null;
+  return body['sent'] || body['alreadySent'];
+}
+
 /**
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
  * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
+ * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8). Both say whether somebody has it now. A bell that reached nobody is false.
+ * `hasRoomFor` says whether this run of the Worker may still make that many calls. Past the limit no call is made, and the answer is `NO_ANSWER`.
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
  */
 export class ErpClient {
   readonly #erp: { fetch: typeof fetch };
   readonly #headers: Record<string, string>;
+  readonly #calls: ErpCalls;
 
-  constructor(options: { erp: { fetch: typeof fetch }; serviceToken: string; caller: ErpCaller }) {
-    const { erp, serviceToken, caller } = options;
+  constructor(options: { erp: { fetch: typeof fetch }; serviceToken: string; caller: ErpCaller; calls: ErpCalls }) {
+    const { erp, serviceToken, caller, calls } = options;
     this.#erp = erp;
+    this.#calls = calls;
     this.#headers = { Authorization: `Bearer ${serviceToken}`, 'X-Company-Id': String(caller.companyId), 'X-Acting-User': caller.actingUser };
+  }
+
+  hasRoomFor(calls: number): boolean {
+    return this.#calls.hasRoomFor(calls);
   }
 
   warehouses(): Promise<ErpAnswer<ErpWarehouse[]>> {
@@ -241,11 +257,29 @@ export class ErpClient {
     return this.#post({ path: `/delivery-orders/${doId}/delivered`, pathForLog: '/delivery-orders/{doId}/delivered', body: { deliveredAt }, headers: {}, read: anyAnswer });
   }
 
-  alertCreateFailed(alert: ErpAlert): Promise<ErpDecision<true>> {
-    return this.#post({ path: '/alerts', pathForLog: '/alerts', body: { kind: 'CREATE_FAILED', ...alert }, headers: {}, read: anyAnswer });
+  alertCreateFailed(alert: ErpAlert): Promise<boolean> {
+    return this.#alert({ kind: 'CREATE_FAILED' }, alert);
+  }
+
+  alertCourierProblem(doId: string, alert: ErpAlert): Promise<boolean> {
+    return this.#alert({ kind: 'COURIER_PROBLEM', doId }, alert);
+  }
+
+  async #alert(about: { kind: string; doId?: string }, alert: ErpAlert): Promise<boolean> {
+    const body = { ...about, ...alert, body: alert.body.slice(0, MAX_ALERT_LENGTH) };
+    const answer = await this.#post({ path: '/alerts', pathForLog: '/alerts', body, headers: {}, read: isHeardIn });
+    if (answer.ok && !answer.value) console.error({ event: 'erp-bell-reached-nobody', kind: about.kind });
+    return answer.ok && answer.value;
+  }
+
+  #mayCall(pathForLog: string): boolean {
+    if (this.#calls.takeOne()) return true;
+    console.error({ event: 'erp-call-failed', path: pathForLog, status: null, reason: NO_CALLS_LEFT });
+    return false;
   }
 
   async #post<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpDecision<T>> {
+    if (!this.#mayCall(pathForLog)) return { ok: false, failure: ErpFailure.NO_ANSWER };
     try {
       const response = await this.#erp.fetch(`${BASE_URL}${path}`, {
         method: 'POST',
@@ -268,6 +302,7 @@ export class ErpClient {
   }
 
   async #get<T>({ path, pathForLog, timeoutMs, read, whenNotFound }: ErpRead<T>): Promise<ErpAnswer<T>> {
+    if (!this.#mayCall(pathForLog)) return { ok: false, failure: ErpFailure.NO_ANSWER };
     try {
       const response = await this.#erp.fetch(`${BASE_URL}${path}`, { headers: this.#headers, signal: AbortSignal.timeout(timeoutMs) });
       const body = parsedJson(await response.text());
@@ -285,7 +320,7 @@ export class ErpClient {
 }
 
 /** The ERP client for one caller, or null while the binding or the key is not set. */
-export function erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN }: ErpBindings, caller: ErpCaller): ErpClient | null {
+export function erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN }: ErpBindings, caller: ErpCaller, calls: ErpCalls): ErpClient | null {
   if (HOUZS_ERP === undefined || TMS_SERVICE_TOKEN === undefined || TMS_SERVICE_TOKEN === '') return null;
-  return new ErpClient({ erp: HOUZS_ERP, serviceToken: TMS_SERVICE_TOKEN, caller });
+  return new ErpClient({ erp: HOUZS_ERP, serviceToken: TMS_SERVICE_TOKEN, caller, calls });
 }

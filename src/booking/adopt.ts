@@ -3,7 +3,7 @@ import { malaysiaDate } from '../courier/malaysia-time';
 import { isCollected } from '../courier/status-label';
 import type { CompanyDatabase } from '../db/client';
 import { closeAttempts, findUncertainAttempts, saveBooked, type ExistingOrder, type SavedOrderDetails, type UncertainAttempt } from '../db/courier-orders';
-import type { SentOrder } from '../db/schema';
+import type { EventSource, SentOrder } from '../db/schema';
 import { saveLatestStatus, saveStatusEvents } from '../db/status-events';
 
 /** The latest status we know the meaning of, under the courier's latest code (D5). */
@@ -47,9 +47,9 @@ function detailsToKeep(found: FoundParcel, makers: SentOrder[]): SavedOrderDetai
 export async function adoptOrder(
   db: CompanyDatabase,
   companyId: number,
-  adopted: { doId: string; courier: CourierCode; found: FoundParcel; erpNotUpdated: string },
+  adopted: { doId: string; courier: CourierCode; found: FoundParcel; erpNotUpdated: string; source: EventSource },
 ): Promise<void> {
-  const { doId, courier, found, erpNotUpdated } = adopted;
+  const { doId, courier, found, erpNotUpdated, source } = adopted;
   const { trackingNo, history } = found;
   const attempts = await findUncertainAttempts(db, companyId, [doId]);
   const makers = possibleMakers(found, attempts);
@@ -57,13 +57,17 @@ export async function adoptOrder(
   const maker = attempts.length === 1 ? attempts[0] : attempts.find(({ request }) => isMakerKnown && request === makers[0]);
   const order: ExistingOrder = { trackingNo, ...latestStatus(found), bookedAt: history[0]?.occurredAt ?? new Date(), feeEstimateSen: null };
   await saveBooked(db, companyId, { doId, attemptId: maker?.id ?? null, order, reply: null, erpNotUpdated, details: detailsToKeep(found, makers) });
-  await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history, needsErp: wasCollected(courier, found) });
+  await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history, needsErp: wasCollected(courier, found), source });
   const others = attempts.filter(({ id }) => id !== maker?.id).map(({ id }) => id);
   if (others.length > 0) await closeAttempts(db, companyId, others, 'The courier has an order from another attempt, or did not say which attempt made it.');
 }
 
 /** Saves what the courier now says about an order this DO already has. */
-export async function saveFoundStatus(db: CompanyDatabase, companyId: number, doId: string, courier: CourierCode, found: FoundParcel): Promise<void> {
+export async function saveFoundStatus(
+  db: CompanyDatabase,
+  companyId: number,
+  { doId, courier, found, source }: { doId: string; courier: CourierCode; found: FoundParcel; source: EventSource },
+): Promise<void> {
   await saveLatestStatus(db, companyId, doId, latestStatus(found));
-  await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp: wasCollected(courier, found) });
+  await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp: wasCollected(courier, found), source });
 }

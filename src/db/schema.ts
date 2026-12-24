@@ -28,7 +28,7 @@ export enum AttemptOutcome {
   NOT_SURE = 'NOT_SURE',
 }
 
-/** How the TMS came to know a status. MANUAL is a look-up because staff pressed a button. */
+/** How the TMS came to know a status. MANUAL is a look-up because staff pressed a button, HOURLY_CHECK one by the timer (D19). */
 export enum EventSource {
   WEBHOOK = 'WEBHOOK',
   HOURLY_CHECK = 'HOURLY_CHECK',
@@ -148,6 +148,7 @@ export const bookingJobs = tms.table('booking_jobs', {
   request: jsonb('request').$type<BookingJobRequest>().notNull(),
   results: jsonb('results').$type<BookingResult[]>(),
   finishedAt: instant('finished_at'),
+  createdAt: instant('created_at').notNull().defaultNow(),
 });
 
 /** Where the fake courier keeps its orders on staging (D24). `history` holds each time as text. */
@@ -160,6 +161,14 @@ export const fakeCourierOrders = tms.table('fake_courier_orders', {
   billedWeightG: integer('billed_weight_g').notNull(),
   pickupDate: date('pickup_date', { mode: 'string' }),
   history: jsonb('history').$type<{ statusCode: FakeOrder['history'][number]['statusCode']; occurredAt: string }[]>().notNull(),
+});
+
+/** What a company sets for itself (D4). The columns the code does not use yet are left out. */
+export const settings = tms.table('settings', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  bookingRetryMinutes: integer('booking_retry_minutes').notNull(),
+  updatedAt: instant('updated_at').notNull(),
+  updatedBy: bigint('updated_by', { mode: 'number' }),
 });
 
 /** Who sends the parcels of a warehouse, and who collects them (D4). City and state stay empty until SPX says it needs them. */

@@ -1,0 +1,87 @@
+import { findLostJobs, type BookingJobRow } from '../db/booking-jobs';
+import { findCompanySettings } from '../db/company-settings';
+import { findDeliveryOrders, findUnfinishedDoIds } from '../db/courier-orders';
+import { ErpCalls } from '../erp/calls';
+import { MAX_PARCELS } from '../routes/booking-body';
+import { errorForLog } from '../routes/errors';
+import { bookEach } from './book-each';
+import { SystemActor, bookingContextFor, type BookingBindings, type BookingContext } from './context';
+import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
+
+/** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in, by the ERP's id and code (D19). */
+export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings {
+  COMPANIES: { id: number; code: string }[];
+}
+
+function shuffled<T>(things: T[]): T[] {
+  const keys = new Map(things.map((thing) => [thing, Math.random()]));
+  return things.toSorted((one, other) => (keys.get(one) ?? 0) - (keys.get(other) ?? 0));
+}
+
+async function logFailure(companyCode: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    console.error({ event: 'timed-check-failed', company: companyCode, ...(error instanceof Error ? errorForLog(error) : { reason: String(error) }) });
+  }
+}
+
+interface Run {
+  bindings: TimedCheckBindings;
+  calls: ErpCalls;
+}
+
+async function tellItOf({ inCompany, companyId, erp }: BookingContext, failed: string[]): Promise<void> {
+  if (failed.length === 0) return;
+  for (const { id, doNumber } of await inCompany((db) => findDeliveryOrders(db, companyId, failed))) {
+    await erp.alertCreateFailed({
+      title: `Parcel ${doNumber} cannot be finished`,
+      body: `The courier may have an order for ${doNumber}, but the TMS fails each time it tries to finish it. It tries again every 15 minutes. The error is in the TMS log.`,
+      dedupeKey: `CREATE_FAILED:${String(companyId)}:FINISH:${id}`,
+    });
+  }
+}
+
+async function finishParcels(context: BookingContext): Promise<void> {
+  const { inCompany, companyId } = context;
+  const doIds = await inCompany((db) => findUnfinishedDoIds(db, companyId));
+  const parcels = shuffled(doIds).map((doId) => ({ doId, details: null }));
+  for (let start = 0; start < parcels.length; start += MAX_PARCELS) {
+    const { failed } = await bookEach(context, { newOrder: null, parcels: parcels.slice(start, start + MAX_PARCELS) }, null);
+    await tellItOf(context, failed);
+  }
+}
+
+async function startAgain({ companyId, companyCode }: BookingContext, { bindings, calls }: Run, { id: jobId, requestedBy, createdAt }: BookingJobRow, retryMinutes: number): Promise<void> {
+  const asRequester = bookingContextFor(bindings, { companyId, companyCode, actor: requestedBy }, calls);
+  if ('missing' in asRequester) return;
+  if (Date.now() - createdAt.getTime() >= retryMinutes * 60_000) await finishOrGiveUp(asRequester, jobId, retryMinutes);
+  else if (!(await sendToQueue(bindings, { companyId, companyCode, userId: requestedBy, jobId }))) await runBookingJob(asRequester, jobId, WhenBusy.TRY_LATER);
+}
+
+async function startLostJobs(context: BookingContext, run: Run): Promise<void> {
+  const { inCompany, companyId, companyCode } = context;
+  const { jobs, retryMinutes } = await inCompany(async (db) => ({ jobs: await findLostJobs(db, companyId), retryMinutes: (await findCompanySettings(db, companyId)).bookingRetryMinutes }));
+  for (const job of shuffled(jobs)) await logFailure(companyCode, () => startAgain(context, run, job, retryMinutes));
+}
+
+/**
+ * One run of the timer (D19): finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over.
+ * The order is a new one in every run, so work that uses up the calls each time never keeps the rest waiting for good.
+ * A DO that someone is working on is left for the next run, and so is what this run has no calls to the ERP left for. What fails is logged and does not stop the rest.
+ */
+export async function runTimedCheck(bindings: TimedCheckBindings): Promise<void> {
+  const run = { bindings, calls: new ErpCalls() };
+  const work = bindings.COMPANIES.flatMap(({ id: companyId, code: companyCode }) => {
+    const context = bookingContextFor(bindings, { companyId, companyCode, actor: SystemActor.CRON }, run.calls);
+    if ('missing' in context) {
+      console.error({ event: 'timed-check-not-set-up', company: companyCode, missing: context.missing });
+      return [];
+    }
+    return [
+      { companyCode, start: () => finishParcels(context) },
+      { companyCode, start: () => startLostJobs(context, run) },
+    ];
+  });
+  for (const { companyCode, start } of shuffled(work)) await logFailure(companyCode, start);
+}

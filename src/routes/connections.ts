@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { AuthBindings, AuthVariables } from '../auth/middleware';
 import type { DatabaseBindings } from '../db/client';
+import { ErpCalls } from '../erp/calls';
 import { ErpFailure, erpClientFrom, type ErpBindings, type ErpClient } from '../erp/client';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 
@@ -14,7 +15,7 @@ export interface ConnectedEnv {
 export function connections<Env extends ConnectedEnv>(c: Context<Env>): { erp: ErpClient; connectionString: string } | { missing: ApiErrorCode } {
   const database = c.env.HYPERDRIVE;
   if (database === undefined) return { missing: ApiErrorCode.DATABASE_NOT_CONFIGURED };
-  const erp = erpClientFrom(c.env, { companyId: c.get('companyId'), actingUser: String(c.get('user').uid) });
+  const erp = erpClientFrom(c.env, { companyId: c.get('companyId'), actingUser: String(c.get('user').uid) }, new ErpCalls());
   if (erp === null) return { missing: ApiErrorCode.ERP_NOT_CONFIGURED };
   return { erp, connectionString: database.connectionString };
 }

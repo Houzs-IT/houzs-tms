@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import spec from '../../contracts/erp-internal.openapi.json';
+import { ErpCalls } from '../../src/erp/calls';
 import { ErpFailure, erpClientFrom } from '../../src/erp/client';
 import { CONTRACT_CONFIRMED, CONTRACT_DO_LINES, CONTRACT_DRAFTS, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
 
@@ -7,7 +8,7 @@ const CALLER = { companyId: 1, actingUser: '42' };
 
 const ask = (answer: () => Response | Promise<Response>) => {
   const erp = fakeErp(answer);
-  return { requests: erp.requests, result: erpClientFrom(erp.bindings, CALLER)?.warehouses() };
+  return { requests: erp.requests, result: erpClientFrom(erp.bindings, CALLER, new ErpCalls())?.warehouses() };
 };
 
 describe('the ERP client', () => {
@@ -46,7 +47,7 @@ describe('the ERP client', () => {
     const { bindings, requests } = fakeErp(() => Response.json(CONTRACT_DO_LINES));
     const [example] = CONTRACT_DO_LINES.deliveryOrders;
     const ids = [example?.doId ?? '', '6f1c2a3e-0000-4000-8000-000000000002'];
-    const answer = await erpClientFrom(bindings, CALLER)?.soNumbersOfDos(ids);
+    const answer = await erpClientFrom(bindings, CALLER, new ErpCalls())?.soNumbersOfDos(ids);
     expect(answer).toEqual({ ok: true, value: new Map([[example?.doId, ['SO-2612-0107', 'SO-2612-0111']]]) });
     const url = new URL(requests[0]?.url ?? '');
     expect(url.pathname).toBe(`${spec.servers[0]?.url ?? ''}/delivery-orders/lines`);
@@ -55,14 +56,14 @@ describe('the ERP client', () => {
 
   it("reads the ids of an SO's postage DOs from the contract answer", async () => {
     const { bindings, requests } = fakeErp(() => Response.json(CONTRACT_SO_DOS));
-    const answer = await erpClientFrom(bindings, CALLER)?.postageDoIdsOfSo('SO-2612-0107');
+    const answer = await erpClientFrom(bindings, CALLER, new ErpCalls())?.postageDoIdsOfSo('SO-2612-0107');
     expect(answer).toEqual({ ok: true, value: CONTRACT_SO_DOS.deliveryOrders.map(({ doId }) => doId) });
     expect(new URL(requests[0]?.url ?? '').pathname).toBe(`${spec.servers[0]?.url ?? ''}/sales-orders/SO-2612-0107/postage-delivery-orders`);
   });
 
   it('takes an SO the company does not have as no DOs, but not a 404 for another reason', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const askFor = (response: Response) => erpClientFrom(fakeErp(() => response).bindings, CALLER)?.postageDoIdsOfSo('SO-2612-9999');
+    const askFor = (response: Response) => erpClientFrom(fakeErp(() => response).bindings, CALLER, new ErpCalls())?.postageDoIdsOfSo('SO-2612-9999');
     try {
       expect(await askFor(Response.json({ error: 'not_found_in_company', message: 'x' }, { status: 404 }))).toEqual({ ok: true, value: [] });
       expect(log).not.toHaveBeenCalled();
@@ -82,7 +83,7 @@ describe('the ERP client', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const { bindings } = fakeErp(() => Response.json(body));
-      expect(await erpClientFrom(bindings, CALLER)?.soNumbersOfDos(['a'])).toEqual({ ok: false, failure: ErpFailure.NO_ANSWER });
+      expect(await erpClientFrom(bindings, CALLER, new ErpCalls())?.soNumbersOfDos(['a'])).toEqual({ ok: false, failure: ErpFailure.NO_ANSWER });
     } finally {
       log.mockRestore();
     }
@@ -100,7 +101,7 @@ describe('the ERP client', () => {
     );
     try {
       const started = Date.now();
-      const erp = erpClientFrom(silent.bindings, CALLER);
+      const erp = erpClientFrom(silent.bindings, CALLER, new ErpCalls());
       const answers = await Promise.all([erp?.soNumbersOfDos(['6f1c2a3e-0000-4000-8000-000000000001']), erp?.postageDoIdsOfSo('HC-SO-2612-086')]);
       const waited = Date.now() - started;
       expect(answers).toEqual([
@@ -119,9 +120,9 @@ describe('the ERP client', () => {
 
   it('is not there until both the binding and the key are set', () => {
     const { HOUZS_ERP, TMS_SERVICE_TOKEN } = fakeErp(() => Response.json({})).bindings;
-    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: undefined }, CALLER)).toBeNull();
-    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: '' }, CALLER)).toBeNull();
-    expect(erpClientFrom({ HOUZS_ERP: undefined, TMS_SERVICE_TOKEN }, CALLER)).toBeNull();
+    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: undefined }, CALLER, new ErpCalls())).toBeNull();
+    expect(erpClientFrom({ HOUZS_ERP, TMS_SERVICE_TOKEN: '' }, CALLER, new ErpCalls())).toBeNull();
+    expect(erpClientFrom({ HOUZS_ERP: undefined, TMS_SERVICE_TOKEN }, CALLER, new ErpCalls())).toBeNull();
   });
 });
 
@@ -129,7 +130,7 @@ describe('the ERP client for a booking', () => {
   const DO_ID = '6f1c2a3e-0000-4000-8000-000000000001';
   const clientOf = (answer: () => Response | Promise<Response>) => {
     const { bindings, requests } = fakeErp(answer);
-    const client = erpClientFrom(bindings, CALLER);
+    const client = erpClientFrom(bindings, CALLER, new ErpCalls());
     if (client === null) throw new Error('no client');
     return { client, requests };
   };
@@ -141,6 +142,15 @@ describe('the ERP client for a booking', () => {
       log.mockRestore();
     }
   };
+
+  it('calls the ERP at most 30 times in one run, whoever the caller is', async () => {
+    const erp = fakeErp(() => Response.json(CONTRACT_WAREHOUSES));
+    const calls = new ErpCalls();
+    const clients = [CALLER, { companyId: 2, actingUser: '7' }].map((caller) => erpClientFrom(erp.bindings, caller, calls));
+    for (let n = 0; n < 30; n += 1) expect(await clients[n % 2]?.warehouses()).toMatchObject({ ok: true });
+    expect([clients[0]?.hasRoomFor(1), await quietly(async () => clients[1]?.warehouses())]).toEqual([false, { ok: false, failure: ErpFailure.NO_ANSWER }]);
+    expect(erp.requests).toHaveLength(30);
+  });
 
   it('reads the items of a parcel and whether it can ship', async () => {
     const answer = await clientOf(() => Response.json(CONTRACT_DO_LINES)).client.parcelContents([DO_ID]);
@@ -175,6 +185,23 @@ describe('the ERP client for a booking', () => {
   ])('tells %s apart', async (_label, status, error, expected) => {
     const { client } = clientOf(() => Response.json({ error, message: 'words' }, { status }));
     expect(await quietly(() => client.createDrafts([], 'the-key'))).toEqual(expected);
+  });
+
+  it('rings the people who handle delivery problems about one DO, in words the ERP takes', async () => {
+    const { client, requests } = clientOf(() => Response.json({}));
+    await client.alertCourierProblem(DO_ID, { title: 't', body: 'x'.repeat(2_001), dedupeKey: 'k' });
+    expect(await requests[0]?.json()).toEqual({ kind: 'COURIER_PROBLEM', doId: DO_ID, title: 't', body: 'x'.repeat(spec.components.schemas.AlertRequest.properties.body.maxLength), dedupeKey: 'k' });
+  });
+
+  it.each([
+    [{ sent: true, alreadySent: false }, true],
+    [{ sent: false, alreadySent: true }, true],
+    [{ sent: false, alreadySent: false }, false],
+    [{}, false],
+  ])('counts the bell as heard only when somebody has it: %j', async (answer, isHeard) => {
+    const alert = { title: 't', body: 'b', dedupeKey: 'k' };
+    const { client } = clientOf(() => Response.json(answer));
+    expect([await client.alertCreateFailed(alert), await client.alertCourierProblem(DO_ID, alert)]).toEqual([isHeard, isHeard]);
   });
 
   it('cancels a DO with a reason, and rings IT', async () => {

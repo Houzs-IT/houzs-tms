@@ -68,7 +68,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
 | `tms.tracking_link_sends` | every tracking link WhatsApp to a customer: number, message id and result (D18) |
-| `tms.settings` | one row per company: status check interval and last check (D19), how long snapshots are kept (D16) |
+| `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
@@ -194,6 +194,7 @@ The TMS checks in this order, from the pass only:
   - Only the company's own warehouses can be saved. The TMS asks the ERP first (D15, endpoint 3) and saves nothing when the ERP does not answer.
   - When two people save, the last one wins.
   - City and state are not asked for until SPX says it needs them (see Open).
+- What a company sets for itself is `GET` and `PUT /api/tms/settings/company`, with the same rights (owner, 2026-12-24). The ERP shows it on its System Configuration page. It starts with `bookingRetryMinutes` (D19); the status check interval joins it with the status check.
 - The two capabilities are new. The ERP adds them and the default ticks, and goes live before the TMS.
 
 ### D11. Auth code lives in one shared package, `@houzs-it/auth`
@@ -288,7 +289,28 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
 - Each check asks only about parcels not yet DELIVERED or CANCELLED.
-- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy. It is its own PR after spx-10; the part after a deploy waits for the deploy workflow.
+- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
+  - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
+  - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
+  - A booking job counts as lost after 15 minutes, because the queue stops trying after about 6. It goes back in the queue in the name of the person who pressed the button, with what that person filled in.
+  - A DO belongs to its last booking until that is done (owner, 2026-12-24). Until then staff are not asked for a slot, not even after "Try again now", because the TMS books it by itself. Only when no booking is waiting and the courier has no order is the DO an open draft again and red, and staff pick a slot. The draft is opened and that text is saved in one step. A reason that is already on the DO is never replaced by it.
+  - Before a job books a DO, it takes the turn of that DO and looks whether staff booked it again since. If so, it leaves the DO to the later booking, so old details never replace new ones, also when the job has been running for minutes. Only the later press counts (owner, 2026-12-24). A DO that already has its answer in the job is not done again. A later press that only answered "This parcel is being booked right now", or that it was booked again after it, left the DO to another booking, so it does not count.
+  - DOs that fail together are tried one by one, so one bad DO never stops the others of the same press. Each is in the answer as soon as it is done (owner, 2026-12-24).
+  - A booking that fails each time is given up after `booking_retry_minutes`: 60 unless the company chose another time, from 30 minutes to 24 hours (owner, 2026-12-24). It is tried once more, then IT is told, and then the DO is red with "This parcel could not be booked. IT has been told. Please try again later." While IT cannot be told, it is not given up. A DO the courier may have an order for is never called "not booked". When staff booked the DO again in the meantime, its own reason stays.
+  - One run of the Worker (a press, a delivery of the queue or a run of the timer) makes at most 30 calls to the ERP (owner, 2026-12-24). Cloudflare allows 32 Worker invocations in one run, the TMS is one of them, and a later call fails as if the ERP did not answer.
+    - The TMS counts its calls and stops before the limit. A DO it has no calls left for gets no result and is not red for it. It stays with the press that asked for it, never goes back to an earlier one, and staff are not told that it is being booked. The next delivery of the queue, or the next run of the timer, carries on with it.
+    - The timer takes its work in a new order in every run, so work that uses up the calls each time never keeps the rest waiting for good.
+  - When the timer itself fails on a DO, IT is told the first time, once for each DO, and every run tries again (owner, 2026-12-24).
+  - When nobody waits for the answer, staff hear by the ERP's bell what they would have read in it (owner, 2026-12-24): the TMS cancelled the parcel, and why; or the courier has an earlier order, so another pickup day or other details count. The bell rings once for each DO (endpoint 8, `COURIER_PROBLEM`). Until it has rung, the text stays on the DO and every run tries again. A DO that staff cancelled themselves rings no one.
+    - The text is on the DO before the answer is saved. It goes only when the answer is saved within the 10 minutes, or when the bell has rung, so a run that is cut off in between never keeps it from staff (owner, 2026-12-24).
+    - When ringing breaks, only the log says so and no DO is booked again for it (owner, 2026-12-24).
+    - A bell that reached nobody, because nobody has the right to get it, did not ring (owner, 2026-12-24). The same goes for the bell to IT.
+    - An ERP that does not answer never replaces that text (owner, 2026-12-24).
+    - Nobody waits any more 10 minutes after the press, because the screen then stops asking (owner, 2026-12-24).
+    - What staff asked for last is taken from their last press, also when that booking never reached the courier.
+    - A DO that the TMS cancelled is not red while the bell cannot ring. D5 stays as it is (owner, 2026-12-24).
+  - A cancelled DO whose parcel the courier has already collected says "Please contact the courier" once, and is then left out, because only a person can solve that.
+- The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is added to `COMPANIES` with the webhook. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 
 ### D20. The TMS repo migrates the `courier_*` columns
@@ -332,7 +354,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - The fake courier keeps its orders in `tms.fake_courier_orders`, added in the migrations step, with `company_id` like every table. It holds no customer name, phone or address. Until then only the tests keep orders, in memory.
 - The fake uses its own status codes, not SPX's numbers, so code that relies on SPX codes fails in tests. Customer postcodes 00001, 00002 and 00003 give a data failure, a system failure and a lost reply.
 - Which courier (owner, 2026-12-23):
-  - `ACTIVE_COURIERS` in `wrangler.jsonc` lists, per company code, the couriers for new orders. Several may be on at once and staff pick one. A company that is not listed gets "Courier is not available yet, please contact IT." Phase 1 is HOUZS only. An empty list is the off switch. It stops new orders only: an order the courier already has can still be finished (owner, 2026-12-23).
+  - `ACTIVE_COURIERS` in `wrangler.jsonc` lists, per company code, the couriers for new orders. Several may be on at once and staff pick one. A company that is not listed gets "Courier is not available yet, please contact IT." Phase 1 is HOUZS only. An empty list is the off switch. It stops new orders only: an order the courier already has can still be finished (owner, 2026-12-23). A draft that is booked while it is off is red with that same text.
   - A parcel that has an order keeps its own courier (`courier_code`), whatever the list says.
   - Staff never see the fake courier. No API answer, tracking number or label names it. On staging the screens show SPX and the fake does the work, because SPX is in `SIMULATED_COURIERS`; the database keeps `FAKE`. Production never simulates, and a test fails if its config does.
 - Creating a courier order (spx-10, owner, 2026-12-23):
@@ -355,11 +377,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - One at a time (owner, 2026-12-24). Everything that touches the same courier order takes turns: staff's button, the webhook and the check of D19. Different DOs run at the same time.
   - `tms.parcel_turns` holds who is working on a DO. The turn ends after 5 minutes, is extended at every step and is deleted when the work is done. Every save first checks that the turn is still its own.
   - A DO that is taken is tried again later, and nothing is lost. No order of arrival is promised.
-  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It and the check of D19 come in their own PRs.
+  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It comes in its own PR.
   - Several DOs are always locked in the order of their ids, so two people never block each other.
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
   - When the queue does not take the job, the request books by itself and answers with the results.
+    - For a DO that is taken it answers "This parcel is being booked right now" only while the last booking of that DO before it is still open, or when staff only pressed "Try again now". A booking that left the DO to another one does not count. Otherwise nobody would book the DO, so the job stays open for it and the check of D19 does it (owner, 2026-12-24).
+  - When a parcel was booked again after a job was made, the job answers "This parcel was booked again after this. Please check the later booking." for it (D19).
   - A job that stops half way, or meets a DO that is taken or was cut off, is delivered again up to 12 times, 30 seconds apart, and does only the DOs that are left. That is longer than the 5 minutes a turn lasts. After that the check of D19 finds it. Pressing the button again is safe at any time.
   - The log of a stopped booking names the DOs and never the customer.
 - `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake and SPX.
@@ -427,11 +451,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
 | SPX's Update Order page says the pickup time and sender can change until pickup. Its older flowchart is stricter: those only until the pickup is assigned, after the pickup only COD and the customer's phone and at most 3 times, and nothing once the parcel has reached the destination branch. SPX also does not say whether a postcode or the parcel value can change, or whether the return address and COD survive a change. | test when the SPX key arrives, before the TMS can change an order |
 | SPX stops sending webhook messages after repeated refusals. The webhook endpoint must answer 200 within 3 seconds, also for a signed message it cannot read. | when the webhook endpoint is built (spx-20) |
-| The webhook and the hourly status check have no signed-in user, so they do not know the company at the start, and the database gives them no rows without one (D13). Decide how each finds its company. | owner, when they are built (spx-20 and the hourly check) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |
-| The messages say the TMS tries again by itself. That is the check of D19, which is the next PR. It must be live before a courier is switched on. | next PR after spx-10 |
 | SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |

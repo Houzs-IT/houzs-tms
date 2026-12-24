@@ -11,7 +11,7 @@
     "typecheck": "wrangler types && tsc --noEmit -p .",
     "lint": "oxlint --disable-nested-config --report-unused-disable-directives-severity=error --deny-warnings",
     "test": "vitest run",
-    "test:rules": "node --test scripts/oxlint/houzs-plugin.test.mjs scripts/oxlint/config.test.mjs scripts/checks.test.mjs scripts/database-address.test.mjs",
+    "test:rules": "node --test scripts/oxlint/houzs-plugin.test.mjs scripts/oxlint/config.test.mjs scripts/checks.test.mjs scripts/database-address.test.mjs scripts/wrangler-config.test.mjs",
     "test:db": "node scripts/test-db.mjs",
     "check:size": "node scripts/check-file-size.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",

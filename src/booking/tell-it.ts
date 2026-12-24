@@ -12,12 +12,12 @@ export async function tellIt(
   try {
     const name = COURIER_NAMES[shownCourier(courier)];
     const lastGood = await inCompany((db) => findLastGoodAttempt(db, companyId, courier));
-    const told = await erp.alertCreateFailed({
+    const isTold = await erp.alertCreateFailed({
       title: `${name} orders cannot be created`,
       body: `Staff cannot create ${name} orders. ${reason}`,
       dedupeKey: `CREATE_FAILED:${String(companyId)}:${shownCourier(courier)}:${lastGood ?? 'none'}`,
     });
-    if (told.ok && attemptIds.length > 0) await inCompany((db) => saveItTold(db, companyId, attemptIds));
+    if (isTold && attemptIds.length > 0) await inCompany((db) => saveItTold(db, companyId, attemptIds));
   } catch (error) {
     console.error({ event: 'tell-it-failed', reason: error instanceof Error ? error.message : String(error) });
   }

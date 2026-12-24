@@ -5,7 +5,8 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  "vars": { "SPX_BASE_URL": "https://spx.com.my", "ACTIVE_COURIERS": {}, "SIMULATED_COURIERS": [] },
+  "triggers": { "crons": ["*/15 * * * *"] },
+  "vars": { "SPX_BASE_URL": "https://spx.com.my", "COMPANIES": [], "ACTIVE_COURIERS": {}, "SIMULATED_COURIERS": [] },
   "secrets": { "required": ["SESSION_SIGNING_KEY"] },
   "kv_namespaces": [
     { "binding": "SESSION_CACHE", "id": "c25f593faf5a46a2b94155eba91083e1" }
@@ -17,7 +18,7 @@
   "env": {
     "staging": {
       "name": "houzs-tms-staging",
-      "vars": { "SPX_BASE_URL": "https://test-stable.spx.com.my", "ACTIVE_COURIERS": { "HOUZS": ["SPX"] }, "SIMULATED_COURIERS": ["SPX"] },
+      "vars": { "SPX_BASE_URL": "https://test-stable.spx.com.my", "COMPANIES": [{ "id": 1, "code": "HOUZS" }], "ACTIVE_COURIERS": { "HOUZS": ["SPX"] }, "SIMULATED_COURIERS": ["SPX"] },
       "secrets": { "required": ["SESSION_SIGNING_KEY"] },
       "kv_namespaces": [
         { "binding": "SESSION_CACHE", "id": "5f33988b7dc64e96837a1d76eec615e8" }

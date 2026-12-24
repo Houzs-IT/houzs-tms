@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { app } from '../../src/index';
-import { readWarehouseSettings } from '../../src/routes/settings-body';
+import { readCompanySettings, readWarehouseSettings } from '../../src/routes/settings-body';
 import { LOGIN_TOKEN, operationsClaims, signedPass } from '../auth/passes';
 import { fakeErp } from '../erp/fake-erp';
 
@@ -28,6 +28,15 @@ describe('courier settings access (D10)', () => {
     expect((await call('PUT', `${PATH}/${WAREHOUSE}`, claims, erp)).status).toBe(change);
   });
 
+  it.each([
+    ['Courier manage', { scm_config_writer: false }, 503, 403],
+    ['the settings right', { position_capabilities: [] }, 503, 400],
+    ['only Courier view', { scm_config_writer: false, position_capabilities: ['scm.do.courier_view'] }, 403, 403],
+  ])("guards the company's settings the same way: %s", async (_label, claims, read, change) => {
+    expect((await call('GET', '/api/tms/settings/company', claims, erp)).status).toBe(read);
+    expect((await call('PUT', '/api/tms/settings/company', claims, erp)).status).toBe(change);
+  });
+
   it('says courier is not available yet while the ERP connection is not set up', async () => {
     const database = { HYPERDRIVE: { connectionString: 'postgres://nobody@127.0.0.1:1/none' } };
     for (const [method, path] of [['GET', PATH], ['PUT', `${PATH}/${WAREHOUSE}`]] as const) {
@@ -35,6 +44,20 @@ describe('courier settings access (D10)', () => {
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ error: 'erp_not_configured' });
     }
+  });
+});
+
+describe('readCompanySettings', () => {
+  it.each([30, 60, 1440])('takes %d minutes', (bookingRetryMinutes) => {
+    expect(readCompanySettings({ bookingRetryMinutes })).toEqual({ settings: { bookingRetryMinutes } });
+  });
+
+  it.each([29, 1441, 60.5, '60', null, undefined])('refuses %s', (bookingRetryMinutes) => {
+    expect(readCompanySettings({ bookingRetryMinutes })).toEqual({ problems: ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.'] });
+  });
+
+  it('refuses a body that is no object', () => {
+    expect(readCompanySettings(null)).toHaveProperty('problems');
   });
 });
 

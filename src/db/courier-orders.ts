@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
-import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, type SentOrder } from './schema';
+import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, statusEvents, type SentOrder } from './schema';
 
 export type DeliveryOrderRow = typeof deliveryOrders.$inferSelect;
 
@@ -18,6 +18,7 @@ export interface ParcelDetails {
 /** The last attempt for a DO. One without an error message has no answer yet. */
 export interface LastAttempt {
   id: string;
+  createdAt: Date;
   isRunning: boolean;
   ageSeconds: number;
   secondsSinceAnswer: number;
@@ -43,12 +44,37 @@ export function findDeliveryOrders(db: CompanyDatabase, companyId: number, doIds
     .execute();
 }
 
+/** What a cancelled DO shows once the courier turns out to have collected its parcel. Only a person can solve that. */
+export const COLLECTED_AFTER_CANCEL = 'This delivery order is cancelled, but the courier has already collected the parcel. Please contact the courier.';
+
+/**
+ * The DOs whose booking stopped half way (D19): the courier did not say whether it has the order, or the ERP does not know everything yet.
+ * A cancelled DO that already tells staff to contact the courier is left out, because only a person can solve that.
+ */
+export async function findUnfinishedDoIds(db: CompanyDatabase, companyId: number): Promise<string[]> {
+  const openStatus = db
+    .select({ id: statusEvents.id })
+    .from(statusEvents)
+    .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.deliveryOrderId, deliveryOrders.id), eq(statusEvents.trackingNo, deliveryOrders.trackingNo), isNull(statusEvents.processedAt)));
+  const isUnfinished = or(isNull(deliveryOrders.trackingNo), eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNotNull(deliveryOrders.lastErrorKind), exists(openStatus));
+  const canGoOn = or(ne(deliveryOrders.doStatus, DoStatus.CANCELLED), isNull(deliveryOrders.lastErrorMessage), ne(deliveryOrders.lastErrorMessage, COLLECTED_AFTER_CANCEL));
+  const rows = await db
+    .select({ id: deliveryOrders.id })
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), isNotNull(deliveryOrders.courierOrderRef), isUnfinished, canGoOn))
+    .orderBy(asc(deliveryOrders.id))
+    .prepare('unfinished_dos')
+    .execute();
+  return rows.map(({ id }) => id);
+}
+
 /** The last attempt of each DO that has one, by DO id. */
 export async function findLastAttempts(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<Map<string, LastAttempt>> {
   const rows = await db
     .selectDistinctOn([createAttempts.deliveryOrderId], {
       doId: createAttempts.deliveryOrderId,
       id: createAttempts.id,
+      createdAt: createAttempts.createdAt,
       isRunning: sql<boolean>`(${createAttempts.outcome} = ${AttemptOutcome.NOT_SURE} AND ${createAttempts.errorMessage} IS NULL)`,
       ageSeconds: sql<number>`extract(epoch FROM now() - ${createAttempts.createdAt})::int`,
       secondsSinceAnswer: sql<number>`extract(epoch FROM now() - coalesce(${createAttempts.answeredAt}, ${createAttempts.createdAt}))::int`,
@@ -267,21 +293,25 @@ export async function saveNotSure(
     .execute();
 }
 
-/** Unlocks a DO the courier has no order for, whatever the ERP did with it since, unless someone has tried again since `attemptId`. */
-export async function releaseDraft(db: CompanyDatabase, companyId: number, doId: string, attemptId: string | null): Promise<boolean> {
+/**
+ * Unlocks a DO the courier has no order for, whatever the ERP did with it since, unless someone has tried again since `attemptId`.
+ * A draft shows `needsSlot` from the same moment, so a run that is cut off here leaves a red row.
+ */
+export async function releaseDraft(db: CompanyDatabase, companyId: number, released: { doId: string; attemptId: string | null; needsSlot: string }): Promise<boolean> {
+  const { doId, attemptId, needsSlot } = released;
   const isUncertain = and(isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo));
-  const locked = await db
-    .select({ id: deliveryOrders.id })
+  const [locked] = await db
+    .select({ doStatus: deliveryOrders.doStatus })
     .from(deliveryOrders)
     .where(and(oneOf(companyId, doId), isUncertain))
     .for('update')
     .prepare('lock_uncertain')
     .execute();
   const last = (await findLastAttempts(db, companyId, [doId])).get(doId);
-  if (locked.length === 0 || (last?.id ?? null) !== attemptId) return false;
+  if (locked === undefined || (last?.id ?? null) !== attemptId) return false;
   await db
     .update(deliveryOrders)
-    .set({ courierOrderRef: null, ...NO_ERROR })
+    .set({ courierOrderRef: null, ...(locked.doStatus === DoStatus.DRAFT ? errorColumns(CourierErrorKind.DATA, needsSlot) : NO_ERROR) })
     .where(oneOf(companyId, doId))
     .prepare('release_draft')
     .execute();
@@ -309,8 +339,8 @@ export async function saveUnfinished(db: CompanyDatabase, companyId: number, doI
     .execute();
 }
 
-/** Saves that the courier order is cancelled, and why. */
-export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number; reason: string }): Promise<void> {
+/** Saves that the courier order is cancelled, and why. `by` is null when the TMS did it by itself. */
+export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number | null; reason: string }): Promise<void> {
   await db
     .update(deliveryOrders)
     .set({ courierStatus: CourierStatus.CANCELLED, courierStatusAt: sql`now()`, cancelledAt: sql`now()`, cancelledBy: cancelled.by, cancelReason: cancelled.reason })

@@ -14,11 +14,25 @@ export interface WarehouseSettings {
   deliveryMan: DeliveryMan | null;
 }
 
+/** What a company sets for itself. `bookingRetryMinutes` is how long the TMS keeps trying a booking that fails each time (D19). */
+export interface CompanySettings {
+  bookingRetryMinutes: number;
+}
+
+const RETRY_MINUTES = { least: 30, most: 24 * 60 };
+
 function textsIn<Field extends string>(value: unknown, fields: readonly Field[]): Record<Field, string> | null {
   if (!isRecord(value)) return null;
   const texts = fields.map((field) => [field, value[field]] as const);
   if (!texts.every((entry): entry is readonly [Field, string] => typeof entry[1] === 'string')) return null;
   return Object.fromEntries(texts.map(([field, text]) => [field, text.trim()])) as Record<Field, string>;
+}
+
+/** Reads and checks the body that saves the company's settings. */
+export function readCompanySettings(body: unknown): { settings: CompanySettings } | { problems: string[] } {
+  const minutes: unknown = isRecord(body) ? body['bookingRetryMinutes'] : null;
+  const isAllowed = typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= RETRY_MINUTES.least && minutes <= RETRY_MINUTES.most;
+  return isAllowed ? { settings: { bookingRetryMinutes: minutes } } : { problems: ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.'] };
 }
 
 /** Reads and checks the body of a save. `deliveryMan` must be given, null for none, so leaving it out cannot remove one by accident. */

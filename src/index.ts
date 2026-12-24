@@ -1,7 +1,7 @@
 import { callerPath, withEgressCaller } from '@houzs-it/egress-tracking';
 import { Hono } from 'hono';
-import type { BookingBindings } from './booking/context';
 import { handleBookingMessages, type BookingMessage } from './booking/jobs';
+import { runTimedCheck, type TimedCheckBindings } from './booking/timed-check';
 import { bookingRoutes } from './routes/booking';
 import { ApiErrorCode, errorForLog } from './routes/errors';
 import { parcelRoutes } from './routes/parcels';
@@ -24,4 +24,5 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   queue: (batch, bindings) => withEgressCaller('queue booking', () => handleBookingMessages(batch, bindings)),
-} satisfies ExportedHandler<BookingBindings, BookingMessage>;
+  scheduled: (_controller, bindings) => withEgressCaller('cron timed-check', () => runTimedCheck(bindings)),
+} satisfies ExportedHandler<TimedCheckBindings, BookingMessage>;

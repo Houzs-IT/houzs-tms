@@ -1209,10 +1209,12 @@
         "additionalProperties": false,
         "properties": {
           "sent": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when this call reached at least one person."
           },
           "alreadySent": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when an earlier call with this dedupeKey reached at least one person. When nobody has the right to get it, both are false and the key is not used up."
           }
         },
         "required": [

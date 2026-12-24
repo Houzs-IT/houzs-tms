@@ -7,6 +7,7 @@ import { statusLabel } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcels';
 import { DoStatus } from '../db/schema';
+import { ErpCalls } from '../erp/calls';
 import { erpClientFrom, type ErpBindings } from '../erp/client';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readParcelQuery } from './parcel-query';
@@ -71,7 +72,7 @@ parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
     return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
   }
   const companyId = c.get('companyId');
-  const erp = erpClientFrom(c.env, { companyId, actingUser: String(c.get('user').uid) });
+  const erp = erpClientFrom(c.env, { companyId, actingUser: String(c.get('user').uid) }, new ErpCalls());
   const searched = await doIdsOfSearchedSo(erp, reading.query.search);
   const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query, searched.doIds));
   const soNumbers = await soNumbersByDo(
