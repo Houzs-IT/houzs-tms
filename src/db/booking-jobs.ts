@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, gte, isNull, lt, min, sql } from 'drizzle-orm';
-import { BEING_BOOKED, type BookingJobRequest, type BookingResult } from '../booking/booking-result';
+import { BEING_BOOKED, BOOKED_AGAIN, type BookingJobRequest, type BookingResult } from '../booking/booking-result';
 import type { PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
 import type { ParcelDetails } from './courier-orders';
@@ -48,8 +48,10 @@ const makesOrders = sql`${bookingJobs.request} ->> 'courier' IS NOT NULL`;
 
 const resultFor = (results: BookingResult[] | null, doId: string) => results?.find((result) => result.doId === doId);
 
+const LEFT_TO_OTHERS: ReadonlySet<string | undefined> = new Set([BEING_BOOKED, BOOKED_AGAIN]);
+
 function parcelsNotLeftToOthers({ request, results }: Pick<BookingJobRow, 'request' | 'results'>) {
-  return request.parcels.filter(({ doId }) => resultFor(results, doId)?.error?.message !== BEING_BOOKED);
+  return request.parcels.filter(({ doId }) => !LEFT_TO_OTHERS.has(resultFor(results, doId)?.error?.message));
 }
 
 /** The DOs that a job made after this one was asked to make an order for. One that it left to someone else does not count. */
@@ -109,7 +111,8 @@ export async function findLastPresses(db: CompanyDatabase, companyId: number, do
   const pressOf = (job: BookingJobRow, { doId, details }: BookingJobRequest['parcels'][number]): LastPress => {
     const { createdAt, finishedAt, results, request } = job;
     const isRead = (finishedAt?.getTime() ?? Date.now()) < answerReadUntil(job).getTime();
-    const isTold = isRead && (finishedAt === null || (resultFor(results, doId)?.note ?? null) !== null);
+    const result = resultFor(results, doId);
+    const isTold = isRead && (result === undefined || (result.note ?? null) !== null);
     const slot = request.pickupSlot;
     return { createdAt, details, isTold, pickupSlot: slot === null ? null : { start: new Date(slot.start), end: new Date(slot.end) } };
   };

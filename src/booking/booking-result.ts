@@ -25,6 +25,9 @@ export interface BookingResult {
 /** The answer for a DO that someone else is working on. The booking that gives it leaves the DO to the other one (D24). */
 export const BEING_BOOKED = 'This parcel is being booked right now. Please check again in a moment.';
 
+/** The answer for a DO that staff booked again after this booking. The booking that gives it leaves the DO to a later one (D19). */
+export const BOOKED_AGAIN = 'This parcel was booked again after this. Please check the later booking.';
+
 /** What a booking job was asked to do, as it is stored. It holds no customer data. */
 export interface BookingJobRequest {
   companyCode: string;

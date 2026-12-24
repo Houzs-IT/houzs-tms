@@ -5,7 +5,7 @@ import type { CompanyDatabase } from '../db/client';
 import { findDeliveryOrders, lockDeliveryOrders, saveProblem } from '../db/courier-orders';
 import { readBooking } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
-import { bookEach, type BookingProgress } from './book-each';
+import { bookEach, type NotBooked } from './book-each';
 import { GAVE_UP, beingBooked, bookedAgain, gaveUpOn, type BookingRequest } from './book-parcels';
 import { bookingContextFor, type BookingBindings, type BookingContext } from './context';
 
@@ -32,13 +32,15 @@ export enum WhenBusy {
 
 const findRows = async (db: CompanyDatabase, companyId: number, doIds: string[]) => new Map((await findDeliveryOrders(db, companyId, doIds)).map((row) => [row.id, row]));
 
-async function bookThese(context: BookingContext, job: BookingJobRow, doIds: Set<string>): Promise<BookingProgress> {
+async function bookThese(context: BookingContext, job: BookingJobRow, doIds: Set<string>): Promise<NotBooked> {
   const reading = readBooking(job.request, SHOWN_COURIERS);
   if ('problems' in reading) {
     console.error({ event: 'booking-job-unreadable', jobId: job.id });
-    return { results: [], busy: [], failed: [...doIds] };
+    return { busy: [], failed: [...doIds] };
   }
-  return bookEach(context, { ...reading, parcels: reading.parcels.filter(({ doId }) => doIds.has(doId)) }, answerReadUntil(job));
+  const { id, companyId } = job;
+  const parcels = reading.parcels.filter(({ doId }) => doIds.has(doId));
+  return bookEach(context, { ...reading, parcels }, { readUntil: answerReadUntil(job), save: (db, results) => saveJobResults(db, companyId, id, results) });
 }
 
 async function workOn(context: BookingContext, jobId: string, whenBusy: WhenBusy): Promise<{ job: BookingJobRow | null; failed: string[] }> {
@@ -48,14 +50,15 @@ async function workOn(context: BookingContext, jobId: string, whenBusy: WhenBusy
   const done = new Set(job.results?.map(({ doId }) => doId));
   const left = job.request.parcels.map(({ doId }) => doId).filter((doId) => !done.has(doId));
   const toBook = new Set(left.filter((doId) => !later.has(doId)));
-  const { results, busy, failed } = await bookThese(context, job, toBook);
+  const { busy, failed } = await bookThese(context, job, toBook);
   const saved = await inCompany(async (db) => {
     const rows = await findRows(db, companyId, left);
     const replaced = left.filter((doId) => later.has(doId)).map((doId) => bookedAgain(doId, rows.get(doId)));
     const said = whenBusy === WhenBusy.SAY_SO ? busy.map((doId) => beingBooked(doId, rows.get(doId))) : [];
-    return saveJobResults(db, companyId, jobId, [...results, ...replaced, ...said]);
+    return saveJobResults(db, companyId, jobId, [...replaced, ...said]);
   });
-  return { job: saved, failed };
+  const answered = new Set(saved?.results?.map(({ doId }) => doId));
+  return { job: saved, failed: failed.filter((doId) => !answered.has(doId)) };
 }
 
 /**
@@ -76,12 +79,12 @@ export async function finishOrGiveUp(context: BookingContext, jobId: string, min
   const [firstFailed] = failed;
   if (firstFailed === undefined) return;
   const rows = await inCompany((db) => findRows(db, companyId, failed));
-  const told = await erp.alertCreateFailed({
+  const isTold = await erp.alertCreateFailed({
     title: 'Parcels could not be booked',
     body: `The TMS tried for ${String(minutes)} minutes and gave up on ${failed.map((doId) => rows.get(doId)?.doNumber ?? doId).join(', ')}. The error is in the TMS log, under booking job ${jobId}.`,
     dedupeKey: `CREATE_FAILED:${String(companyId)}:${jobId}:${firstFailed}`,
   });
-  if (!told.ok) return;
+  if (!isTold) return;
   await inCompany(async (db) => {
     await lockDeliveryOrders(db, companyId, failed);
     const later = await findDosBookedAgain(db, companyId, jobId);

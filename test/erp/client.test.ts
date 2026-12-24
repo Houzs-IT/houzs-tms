@@ -183,6 +183,17 @@ describe('the ERP client for a booking', () => {
     expect(await requests[0]?.json()).toEqual({ kind: 'COURIER_PROBLEM', doId: DO_ID, title: 't', body: 'x'.repeat(spec.components.schemas.AlertRequest.properties.body.maxLength), dedupeKey: 'k' });
   });
 
+  it.each([
+    [{ sent: true, alreadySent: false }, true],
+    [{ sent: false, alreadySent: true }, true],
+    [{ sent: false, alreadySent: false }, false],
+    [{}, false],
+  ])('counts the bell as heard only when somebody has it: %j', async (answer, isHeard) => {
+    const alert = { title: 't', body: 'b', dedupeKey: 'k' };
+    const { client } = clientOf(() => Response.json(answer));
+    expect([await client.alertCreateFailed(alert), await client.alertCourierProblem(DO_ID, alert)]).toEqual([isHeard, isHeard]);
+  });
+
   it('cancels a DO with a reason, and rings IT', async () => {
     const { client, requests } = clientOf(() => Response.json({}));
     await client.cancelDo(DO_ID, 'gone');

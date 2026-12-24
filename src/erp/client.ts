@@ -184,11 +184,16 @@ function confirmationsIn(body: unknown): Map<string, string | null> | null {
 
 const anyAnswer = (body: unknown): true | null => (isRecord(body) ? true : null);
 
+function isHeardIn(body: unknown): boolean | null {
+  if (!isRecord(body) || typeof body['sent'] !== 'boolean' || typeof body['alreadySent'] !== 'boolean') return null;
+  return body['sent'] || body['alreadySent'];
+}
+
 /**
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
  * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
- * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8).
+ * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8). Both say whether somebody has it now. A bell that reached nobody is false.
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
  */
 export class ErpClient {
@@ -243,17 +248,19 @@ export class ErpClient {
     return this.#post({ path: `/delivery-orders/${doId}/delivered`, pathForLog: '/delivery-orders/{doId}/delivered', body: { deliveredAt }, headers: {}, read: anyAnswer });
   }
 
-  alertCreateFailed(alert: ErpAlert): Promise<ErpDecision<true>> {
+  alertCreateFailed(alert: ErpAlert): Promise<boolean> {
     return this.#alert({ kind: 'CREATE_FAILED' }, alert);
   }
 
-  alertCourierProblem(doId: string, alert: ErpAlert): Promise<ErpDecision<true>> {
+  alertCourierProblem(doId: string, alert: ErpAlert): Promise<boolean> {
     return this.#alert({ kind: 'COURIER_PROBLEM', doId }, alert);
   }
 
-  #alert(about: Record<string, string>, alert: ErpAlert): Promise<ErpDecision<true>> {
+  async #alert(about: { kind: string; doId?: string }, alert: ErpAlert): Promise<boolean> {
     const body = { ...about, ...alert, body: alert.body.slice(0, MAX_ALERT_LENGTH) };
-    return this.#post({ path: '/alerts', pathForLog: '/alerts', body, headers: {}, read: anyAnswer });
+    const answer = await this.#post({ path: '/alerts', pathForLog: '/alerts', body, headers: {}, read: isHeardIn });
+    if (answer.ok && !answer.value) console.error({ event: 'erp-bell-reached-nobody', kind: about.kind });
+    return answer.ok && answer.value;
   }
 
   async #post<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpDecision<T>> {

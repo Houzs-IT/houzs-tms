@@ -54,6 +54,8 @@ const CANCELLED_ALERT = {
   dedupeKey: `COURIER_PROBLEM:${DO_1}:CANCELLED`,
 };
 
+const rungForNobody = () => Response.json({ sent: false, alreadySent: false });
+
 const goodsGone = (doIds: string[]) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal: { error: 'over_remaining', message: NO_PILLOW } })) });
 
 const runTimer = (erp: Erp, settings: object = {}) =>
@@ -145,6 +147,18 @@ describe('the timed check finishes what stopped half way (D19)', () => {
     expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
   });
 
+  it('keeps the reason on a cancelled DO while the bell reaches nobody', async () => {
+    await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
+    await addCourierOrder('DO-1', 'PENDING_PICKUP');
+    const erp = erpWith({ confirm: goodsGone, alert: rungForNobody });
+    await runTimer(erp);
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_last_error_msg: NO_PILLOW });
+    erp.rules.alert = null;
+    await runTimer(erp);
+    expect(erp.alerts()).toEqual([CANCELLED_ALERT, CANCELLED_ALERT]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
   it('rings nobody about a DO that staff cancelled themselves', async () => {
     await addDraft(DO_1, { ...WITH_TRACKING, status: 'CANCELLED', ...RED });
     await addCourierOrder('DO-1', 'PENDING_PICKUP');
@@ -185,6 +199,27 @@ describe('the timed check finishes what stopped half way (D19)', () => {
       await runTimer(erp);
       expect(erp.alerts()).toEqual([EARLIER_ORDER_ALERT, EARLIER_ORDER_ALERT]);
       expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    });
+
+    it('keeps that text when the ERP does not answer at all in the next run', async () => {
+      const erp = erpWith({ alert: noAnswer });
+      await runTimer(erp);
+      erp.rules.confirm = noAnswer;
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_msg: EARLIER_ORDER_ALERT.body });
+      expect(await finishOnly(erp, [DO_1], {})).toMatchObject([{ result: 'BOOKED', note: EARLIER_ORDER_ALERT.body }]);
+    });
+
+    it('keeps that text too when the parcel is collected and the ERP does not answer', async () => {
+      const erp = erpWith({ alert: noAnswer, shipped: noAnswer });
+      await runTimer(erp);
+      await owner`UPDATE tms.fake_courier_orders SET history = history || ${owner.json([{ statusCode: 'PICKED_UP', occurredAt: '2026-12-25T02:00:00.000Z' }])}`;
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_msg: EARLIER_ORDER_ALERT.body });
+      Object.assign(erp.rules, { alert: null, shipped: null });
+      await runTimer(erp);
+      expect(erp.alerts().at(-1)).toEqual(EARLIER_ORDER_ALERT);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'IN_TRANSIT', courier_last_error_kind: null });
     });
 
     it('says it in the answer and rings nobody when staff finish it themselves', async () => {
@@ -391,7 +426,27 @@ describe('the timed check starts a lost booking again (D19)', () => {
     expect(await savedDo(DO_1)).toMatchObject({ status: 'DRAFT', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'Courier is not available yet, please contact IT.' });
   });
 
+  it('rings staff when the booking was cut off after the cancel and before its answer was saved', async () => {
+    await addDraft(DO_1, {});
+    const { jobId, message } = await pressAndLose([DO_1], 1);
+    const erp = erpWith({ confirm: goodsGone });
+    await owner`ALTER TABLE tms.booking_jobs ADD CONSTRAINT cut_off CHECK (results IS NULL)`;
+    await deliver(message, erp, {});
+    await owner`ALTER TABLE tms.booking_jobs DROP CONSTRAINT cut_off`;
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_last_error_msg: NO_PILLOW });
+    await makeOlder(jobId, 16);
+    await deliver(message, erp, {});
+    await runTimer(erp);
+    expect(erp.alerts()).toEqual([CANCELLED_ALERT]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
   describe('when the screen stops asking after 10 minutes', () => {
+    const passTwoMinutes = () => {
+      const now = Date.now() + 2 * 60_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+    };
+
     const endedAfter = async (minutes: number, confirm: (doIds: string[]) => Response) => {
       await addDraft(DO_1, {});
       const { message } = await pressAndLose([DO_1], minutes);
@@ -409,12 +464,29 @@ describe('the timed check starts a lost booking again (D19)', () => {
     });
 
     it('rings when the 10 minutes end while the booking runs', async () => {
-      const passTwoMinutes = (doIds: string[]) => {
-        const now = Date.now() + 2 * 60_000;
-        vi.spyOn(Date, 'now').mockReturnValue(now);
+      const refuseTwoMinutesLater = (doIds: string[]) => {
+        passTwoMinutes();
         return goodsGone(doIds);
       };
-      expect(await endedAfter(9, passTwoMinutes)).toEqual([CANCELLED_ALERT]);
+      expect(await endedAfter(9, refuseTwoMinutesLater)).toEqual([CANCELLED_ALERT]);
+    });
+
+    it('rings too about a parcel that was done in time, when the answer of the booking came later', async () => {
+      await addDraft(DO_1, {});
+      await addDraft(DO_2, {});
+      const { message } = await pressAndLose([DO_1, DO_2], 9);
+      const cancelled: string[] = [];
+      const erp = erpWith({
+        confirm: goodsGone,
+        cancel: () => {
+          cancelled.push('one more');
+          if (cancelled.length === 2) passTwoMinutes();
+          return null;
+        },
+      });
+      await deliver(message, erp, {});
+      expect(erp.alerts()).toMatchObject([CANCELLED_ALERT, { doId: DO_2, title: 'Parcel DO-2: cancelled' }]);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
     });
   });
 
@@ -473,6 +545,17 @@ describe('the timed check starts a lost booking again (D19)', () => {
       expect((await jobOf(jobId)).parcels).toMatchObject([{ result: 'BOOKED', note: NOT_AS_ASKED }]);
     });
 
+    it('rings staff when their answer did not say it, although the rest of that booking is still open', async () => {
+      await addUncertain(DO_1, { ...LONG_AGO, request: sentFor('25') }, { ...PICKUP, ...RED });
+      await addDraft(DO_2, {});
+      const { jobId } = await pressAndLose([DO_1, DO_2], 5);
+      await owner`UPDATE tms.booking_jobs SET results = ${owner.json([{ doId: DO_1, result: 'NOT_CONFIRMED', note: null }])} WHERE id = ${jobId}`;
+      await orderOfThe25th();
+      const erp = erpWith({});
+      await runTimer(erp);
+      expect(erp.alerts()).toMatchObject([NOT_AS_ASKED_ALERT]);
+    });
+
     it('rings nobody about the order of the last booking itself', async () => {
       await addDraft(DO_1, {});
       const { message } = await pressAndLose([DO_1], 12);
@@ -496,6 +579,19 @@ describe('the timed check starts a lost booking again (D19)', () => {
     await addAttempt(DO_1, { secondsAgo: 360, answeredSecondsAgo: null });
     await runTimer(erpWith({}));
     expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: 'DO-1', courier_last_error_msg: NOT_YET });
+    await deliver(first.message, erpWith({}), {});
+    expect((await jobOf(first.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }]);
+  });
+
+  it('books a DO itself when the later bookings left it to each other and to this one', async () => {
+    await addDraft(DO_1, {});
+    const first = await pressAndLose([DO_1], 16);
+    const second = await pressAndLose([DO_1], 5);
+    const third = await pressAndLose([DO_1], 4);
+    await deliver(second.message, erpWith({}), {});
+    expect((await jobOf(second.jobId)).parcels).toMatchObject([{ error: { message: BOOKED_AGAIN } }]);
+    await owner`UPDATE tms.booking_jobs SET results = ${owner.json([{ doId: DO_1, error: { message: BEING_BOOKED } }])}, finished_at = now() WHERE id = ${third.jobId}`;
+    expect(await finishOnly(erpWith({}), [DO_1], {})).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }]);
     await deliver(first.message, erpWith({}), {});
     expect((await jobOf(first.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }]);
   });
@@ -575,10 +671,30 @@ describe('a booking that fails each time (D19)', () => {
     return pressAndLose([DO_1, DO_2], minutesAgo);
   };
 
+  const pressTwoAnd = async (third: string) => {
+    await addDraft(DO_1, {});
+    await addDraft(DO_2, {});
+    return pressAndLose([DO_1, DO_2, third], 0);
+  };
+
   it('does not stop the other parcels of the same press', async () => {
     const { jobId, message } = await pressTwo(0);
     expect((await deliver(message, erpWith({}), {})).retryMessages).toHaveLength(1);
     expect(await jobOf(jobId)).toMatchObject({ finishedAt: null, parcels: [{ doId: DO_2, result: 'BOOKED' }] });
+  });
+
+  it('does not hold back the answers of the parcels that are done', async () => {
+    await addDraft(DO_3, {});
+    const { jobId, message } = await pressTwoAnd(DO_3);
+    const answered: unknown[] = [];
+    const confirm = async (doIds: string[]) => {
+      answered.push((await jobOf(jobId)).parcels);
+      return goodsGone(doIds);
+    };
+    const erp = erpWith({ confirm });
+    await deliver(message, erp, {});
+    expect(answered).toMatchObject([[], [{ doId: DO_2, result: 'CANCELLED', error: { message: NO_PILLOW } }]]);
+    expect(erp.alerts()).toEqual([]);
   });
 
   it('is given up after an hour: IT is told first, and then the row is red and says so', async () => {
@@ -608,9 +724,12 @@ describe('a booking that fails each time (D19)', () => {
     expect([queued.length, erp.alerts().length]).toEqual([1, 1]);
   });
 
-  it('is not given up before IT could be told', async () => {
+  it.each([
+    ['did not answer', noAnswer],
+    ['had nobody to tell', rungForNobody],
+  ])('is not given up before IT could be told, because the ERP %s', async (_why, alert) => {
     const { jobId } = await pressTwo(60);
-    const erp = erpWith({ alert: noAnswer });
+    const erp = erpWith({ alert });
     await runTimer(erp);
     expect((await jobOf(jobId)).finishedAt).toBeNull();
     expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
@@ -695,6 +814,23 @@ describe('a booking that fails each time (D19)', () => {
     expect(erp.alerts()).toMatchObject([{ body: expect.stringContaining('gave up on DO-2.') as unknown }]);
     expect((await jobOf(jobId)).parcels).toMatchObject([{ doId: DO_1, error: { message: BOOKED_AGAIN } }, { doId: DO_2, result: 'FAILED' }]);
     expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
+  it('is not given up when its answer is saved and only the bell to staff was cut off', async () => {
+    await addDraft(DO_3, {});
+    const { jobId } = await pressAndLose([DO_3], 60);
+    const losingTheTurn = async () => {
+      await owner`TRUNCATE tms.parcel_turns`;
+      return Response.json({ sent: true, alreadySent: false });
+    };
+    const erp = erpWith({ confirm: goodsGone, alert: losingTheTurn });
+    await runTimer(erp);
+    expect(erp.alerts()).toMatchObject([{ kind: 'COURIER_PROBLEM', doId: DO_3 }]);
+    expect(await jobOf(jobId)).toMatchObject({ finishedAt: expect.any(String) as unknown, parcels: [{ result: 'CANCELLED' }] });
+    erp.rules.alert = null;
+    await runTimer(erp);
+    expect(erp.alerts()).toMatchObject([{ kind: 'COURIER_PROBLEM' }, { kind: 'COURIER_PROBLEM' }]);
+    expect(await savedDo(DO_3)).toMatchObject({ courier_last_error_kind: null });
   });
 
   it('is tried once more before it is given up', async () => {

@@ -65,6 +65,7 @@ When staff are waiting (creating drafts, booking), the TMS does not repeat a cal
    - From DELIVERED: `alreadyDone`. From CANCELLED: `wrong_status`.
 7. **Cancel postage DO.** After the courier order is cancelled, or for a draft that never got a courier order. DRAFT or LOADED (Confirmed) to CANCELLED; from LOADED the stock is put back (D3). From CANCELLED: `alreadyDone`. From any other status: `wrong_status`, because the parcel has been picked up. The TMS also keeps the reason in `courier_cancel_reason`.
 8. **Bell alert.** Through the ERP's personal-notice bell. The TMS writes title and body in plain words, with no customer phone or address.
+   - A bell that reached nobody was not rung (owner, 2026-12-24). When nobody has the right to get it, `sent` and `alreadySent` are both false and the `dedupeKey` is not used up, because the TMS rings again later.
 9. **Postage DOs confirmed.** Called when the courier has accepted the orders. DRAFT to LOADED, which staff see as Confirmed, and stock is deducted, as for a lorry DO (D3).
    - The DO must have `courier_tracking_no`; the TMS saves it before it calls. Without one the DO is refused with `wrong_status` (D17).
    - No customer email here.
