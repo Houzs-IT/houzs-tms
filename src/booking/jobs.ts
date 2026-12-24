@@ -3,6 +3,7 @@ import { CourierErrorKind } from '../courier/courier';
 import { answerReadUntil, findBookingJob, findDosBookedAgain, findDosOfEarlierJobs, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
 import type { CompanyDatabase } from '../db/client';
 import { findDeliveryOrders, lockDeliveryOrders, saveProblem } from '../db/courier-orders';
+import { ErpCalls } from '../erp/calls';
 import { readBooking } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
 import { bookEach, type NotBooked } from './book-each';
@@ -146,10 +147,11 @@ export async function queueBookingJob(
 
 /** Handles a delivery of the queue. A job that stops half way, or that must wait for a DO, is delivered again and carries on where it stopped. */
 export async function handleBookingMessages(batch: MessageBatch<BookingMessage>, bindings: BookingBindings): Promise<void> {
+  const calls = new ErpCalls();
   for (const message of batch.messages) {
     const { jobId, userId, ...company } = message.body;
     try {
-      const context = bookingContextFor(bindings, { ...company, actor: userId });
+      const context = bookingContextFor(bindings, { ...company, actor: userId }, calls);
       if ('missing' in context) throw new Error(`a booking needs a connection that is not set up: ${context.missing}`);
       const job = await runBookingJob(context, jobId, WhenBusy.TRY_LATER);
       if (job?.finishedAt === null) message.retry();

@@ -75,6 +75,7 @@ async function pressAndLose(doIds: string[], minutesAgo: number, details: object
 
 beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
   await resetTables();
 });
 

@@ -1,6 +1,7 @@
 import { CompanyCouriers, type CourierBindings } from '../courier/company-couriers';
 import { companyDatabase, type DatabaseBindings, type InCompany } from '../db/client';
 import { PostgresFakeOrderStore } from '../db/fake-courier-store';
+import type { ErpCalls } from '../erp/calls';
 import { erpClientFrom, type ErpBindings, type ErpClient } from '../erp/client';
 import { ApiErrorCode } from '../routes/errors';
 
@@ -26,11 +27,11 @@ export interface BookingContext extends Booker {
   couriers: CompanyCouriers;
 }
 
-/** The context for this booker, or which connection is not set up. */
-export function bookingContextFor(bindings: BookingBindings, booker: Booker): BookingContext | { missing: ApiErrorCode } {
+/** The context for this booker, or which connection is not set up. Every context of one run shares the same `calls`. */
+export function bookingContextFor(bindings: BookingBindings, booker: Booker, calls: ErpCalls): BookingContext | { missing: ApiErrorCode } {
   const { companyId, companyCode, actor } = booker;
   if (bindings.HYPERDRIVE === undefined) return { missing: ApiErrorCode.DATABASE_NOT_CONFIGURED };
-  const erp = erpClientFrom(bindings, { companyId, actingUser: String(actor) });
+  const erp = erpClientFrom(bindings, { companyId, actingUser: String(actor) }, calls);
   if (erp === null) return { missing: ApiErrorCode.ERP_NOT_CONFIGURED };
   const inCompany = companyDatabase(bindings.HYPERDRIVE.connectionString, companyId);
   const couriers = new CompanyCouriers({ bindings, companyCode, fakeOrders: new PostgresFakeOrderStore(inCompany, companyId) });

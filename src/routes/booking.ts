@@ -12,6 +12,7 @@ import { weightAndSizeProblems } from '../courier/parcel-problems';
 import { findBookingJob, type BookingJobRow } from '../db/booking-jobs';
 import { lockDeliveryOrders, saveParcelDetails } from '../db/courier-orders';
 import { findCourierSettings } from '../db/courier-settings';
+import { ErpCalls } from '../erp/calls';
 import { ErpFailure, isUuid, type ErpDraft } from '../erp/client';
 import { parcelProblem, readBooking, readNewParcels, type NewParcel } from './booking-body';
 import { erpFailureJson, type ConnectedEnv } from './connections';
@@ -25,7 +26,7 @@ function contextOf(c: Context<BookingEnv>): BookingContext | { missing: ApiError
   const companyId = c.get('companyId');
   const { uid: userId, companies } = c.get('user');
   const companyCode = companies.find(({ id }) => id === companyId)?.code ?? '';
-  return bookingContextFor(c.env, { companyId, companyCode, actor: userId });
+  return bookingContextFor(c.env, { companyId, companyCode, actor: userId }, new ErpCalls());
 }
 
 function contextForNewOrders(c: Context<BookingEnv>): BookingContext | { missing: ApiErrorCode } {
