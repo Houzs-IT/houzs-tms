@@ -69,7 +69,7 @@ When staff are waiting (creating drafts, booking), the TMS does not repeat a cal
    - The DO must have `courier_tracking_no`; the TMS saves it before it calls. Without one the DO is refused with `wrong_status` (D17).
    - No customer email here.
    - Goods can be gone since the draft was made, for example taken by another DO. Then that DO is refused and the TMS cancels its courier order and the DO. Two calls at the same time for the same goods: one is refused.
-   - `cannotShip` of endpoint 1 gives the same answer without changing anything. The TMS reads it just before it asks the courier, so a refusal here is rare.
+   - `cannotShip` of endpoint 1 gives the same answer without changing anything, but leaves out the check for a courier tracking number, because a draft has none yet. The TMS reads it just before it asks the courier, so a refusal here is rare.
 
 The ERP refuses staff edits and cancels on a postage DO while `courier_order_ref` is set (D17). Endpoints 5, 6, 7 and 9 still work on it.
 

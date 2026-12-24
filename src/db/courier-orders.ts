@@ -122,6 +122,7 @@ export interface ClaimedOrder {
 
 /**
  * Takes the drafts that no other request is booking, and saves the exact order of each as an attempt, before the courier is asked (D24).
+ * The DO shows `notConfirmedYet` until the courier answers, so a run that is cut off here leaves a red row.
  * `orderFor` builds the order from the locked row, or names what is wrong with it. A DO in neither list was taken by someone else.
  */
 export async function claimDrafts(
@@ -132,10 +133,11 @@ export async function claimDrafts(
     courier: CourierCode;
     pickupSlot: PickupSlot;
     attemptedBy: number;
+    notConfirmedYet: string;
     orderFor: (row: DeliveryOrderRow) => { order: CourierOrder } | { problem: string };
   },
 ): Promise<{ claimed: ClaimedOrder[]; refused: { doId: string; problem: string }[] }> {
-  const { companyId, doIds, courier, pickupSlot, attemptedBy, orderFor } = claim;
+  const { companyId, doIds, courier, pickupSlot, attemptedBy, notConfirmedYet, orderFor } = claim;
   const rows = await db
     .select()
     .from(deliveryOrders)
@@ -159,7 +161,7 @@ export async function claimDrafts(
   const saveClaim = async ({ doId, attemptId, order, request }: ClaimedOrder) => {
     await db
       .update(deliveryOrders)
-      .set({ courier, courierOrderRef: order.orderRef, pickupSlotStart: pickupSlot.start, pickupSlotEnd: pickupSlot.end, ...NO_ERROR })
+      .set({ courier, courierOrderRef: order.orderRef, pickupSlotStart: pickupSlot.start, pickupSlotEnd: pickupSlot.end, ...errorColumns(CourierErrorKind.SYSTEM, notConfirmedYet) })
       .where(oneOf(companyId, doId))
       .prepare('claim_draft')
       .execute();
@@ -183,25 +185,23 @@ export interface ExistingOrder {
   feeEstimateSen: number | null;
 }
 
-function sentDetails({ weightG, lengthMm, widthMm, heightMm, declaredValueSen, pickupSlot, returnWarehouseId }: SentOrder) {
-  const slot = { pickupSlotStart: new Date(pickupSlot.start), pickupSlotEnd: new Date(pickupSlot.end) };
-  return { weightG, lengthMm, widthMm, heightMm, declaredValueSen, returnWarehouseId, ...slot };
-}
+/** What the DO keeps of the order the courier really has. An empty slot means nobody knows when it picks up. */
+export type SavedOrderDetails = Partial<Pick<DeliveryOrderRow, 'weightG' | 'lengthMm' | 'widthMm' | 'heightMm' | 'declaredValueSen' | 'returnWarehouseId' | 'pickupSlotStart' | 'pickupSlotEnd'>>;
 
 /**
  * Saves that the courier has the order. An answer that was saved before is kept.
  * The DO shows `erpNotUpdated` until `clearErrors`, so a run that is cut off here leaves a red row.
- * `sent` is the order the courier really has, when it is not the last one the DO was saved with.
+ * `details` is what to change on the DO because the courier's order was not made just now.
  */
 export async function saveBooked(
   db: CompanyDatabase,
   companyId: number,
-  saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown; erpNotUpdated: string; sent: SentOrder | null },
+  saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown; erpNotUpdated: string; details: SavedOrderDetails },
 ): Promise<void> {
   const { trackingNo, status, statusCode, statusAt, bookedAt, feeEstimateSen } = saved.order;
   await db
     .update(deliveryOrders)
-    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...errorColumns(CourierErrorKind.SYSTEM, saved.erpNotUpdated), ...(saved.sent === null ? {} : sentDetails(saved.sent)) })
+    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...errorColumns(CourierErrorKind.SYSTEM, saved.erpNotUpdated), ...saved.details })
     .where(and(oneOf(companyId, saved.doId), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo)))
     .prepare('save_booked')
     .execute();

@@ -12,6 +12,17 @@ const contactOf = (settings: CourierSettingsRow) => ({
   postcode: settings.senderPostcode,
 });
 
+const SHORTEST_ADDRESS_LINE = 5;
+
+function addressProblems({ address1, state }: DeliveryOrderRow): string[] {
+  const line = address1?.trim() ?? '';
+  const problems: string[] = [];
+  if (line === '') problems.push('Customer address line 1 is missing.');
+  else if (line.length < SHORTEST_ADDRESS_LINE || !/\p{L}/u.test(line)) problems.push('Customer address line 1 is not an address.');
+  if ((state?.trim() ?? '') === '') problems.push('Customer state is missing.');
+  return problems;
+}
+
 const filled = (parts: (string | null)[]) => parts.map((part) => part?.trim() ?? '').filter((part) => part !== '');
 
 /** The courier order for a DO, or everything wrong with it in words for staff. The order ref is the DO number (D24). */
@@ -43,6 +54,6 @@ export function orderFrom(
     items,
     pickupSlot,
   };
-  const problems = parcelProblems(order, limits);
+  const problems = [...addressProblems(row), ...parcelProblems(order, limits)];
   return problems.length === 0 ? { order } : { problem: problems.join(' ') };
 }

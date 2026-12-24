@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
 import { bookingContextFor, type BookingContext } from '../booking/context';
-import { queueBookingJob, runBookingJob, type BookingQueueBindings } from '../booking/jobs';
+import { queueBookingJob, runBookingJob, WhenBusy, type BookingQueueBindings } from '../booking/jobs';
 import { tellIt } from '../booking/tell-it';
 import { COURIER_NAMES, SHOWN_COURIERS, type CourierBindings, type ShownCourier } from '../courier/company-couriers';
 import { CourierErrorKind, Outcome, type Courier } from '../courier/courier';
@@ -116,7 +116,7 @@ bookingRoutes.post('/parcels/book', requireCourierAccess(CourierNeed.MANAGE), as
   if ('problems' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problems.join(' ') }, 400);
   const { jobId, isQueued } = await queueBookingJob(context, c.env.BOOKING_QUEUE, reading);
   if (isQueued) return c.json(jobJson({ id: jobId, finishedAt: null, results: null }), 202);
-  const running = runBookingJob(context, jobId);
+  const running = runBookingJob(context, jobId, WhenBusy.SAY_SO);
   waitUntil(running.catch(() => null));
   return c.json(jobJson((await running) ?? { id: jobId, finishedAt: null, results: null }));
 });

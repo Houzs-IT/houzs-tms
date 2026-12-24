@@ -112,10 +112,21 @@ export interface StatusUpdate {
   raw: unknown;
 }
 
+/** What the courier says an order was made with. Each is null when it does not say. `pickupDate` is the day in Malaysia, as `2026-12-24`. */
+export interface BookedDetails {
+  pickupDate: string | null;
+  weightG: number | null;
+  lengthMm: number | null;
+  widthMm: number | null;
+  heightMm: number | null;
+  declaredValueSen: number | null;
+}
+
 /** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. */
 export interface FoundParcel {
   orderRef: string;
   trackingNo: string;
+  booked: BookedDetails;
   history: StatusUpdate[];
 }
 

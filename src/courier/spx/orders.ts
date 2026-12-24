@@ -1,5 +1,6 @@
-import type { ActualFee, FoundParcel, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
-import { numberOf, recordsIn, textOf, type JsonRecord } from '../json';
+import type { ActualFee, BookedDetails, FoundParcel, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
+import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
+import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
 import { SPX_MAX_ITEM_NAME_LENGTH } from './limits';
 import { SPX_STATUSES } from './statuses';
@@ -16,6 +17,7 @@ const NO_COD = 0;
 const COLLECT_BY_PICKUP = 1;
 
 const MALAYSIA_OFFSET_MS = 8 * 3_600_000;
+const LATEST_UNIX_SECONDS = 9_999_999_999;
 const SLOT_DATE = /^(\d{2})-(\d{2})-(\d{4})$/;
 const SLOT_RANGE = /^(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})$/;
 
@@ -125,24 +127,43 @@ export function statusFrom(entry: JsonRecord): StatusUpdate | null {
   return { status: SPX_STATUSES.get(statusCode)?.status ?? null, statusCode, occurredAt: new Date(seconds * 1_000), raw: entry };
 }
 
+function bookedDetails(order: JsonRecord): BookedDetails {
+  const fulfillment = isRecord(order['fulfillment_info']) ? order['fulfillment_info'] : {};
+  const parcel = isRecord(order['parcel_info']) ? order['parcel_info'] : {};
+  const above0 = (value: unknown, times: number) => {
+    const number = numberOf(value) ?? 0;
+    return number > 0 ? Math.round(number * times) : null;
+  };
+  const pickupSeconds = above0(fulfillment['pickup_time'], 1);
+  return {
+    pickupDate: pickupSeconds === null || pickupSeconds > LATEST_UNIX_SECONDS ? null : malaysiaDate(new Date(pickupSeconds * 1_000)),
+    weightG: above0(parcel['parcel_weight'], 1_000),
+    lengthMm: above0(parcel['parcel_length'], 10),
+    widthMm: above0(parcel['parcel_width'], 10),
+    heightMm: above0(parcel['parcel_height'], 10),
+    declaredValueSen: above0(parcel['parcel_value'], 100),
+  };
+}
+
 /** A parcel from a track reply, or null when it cannot be read. Its current status is always last in the history. */
 export function foundParcelFrom(order: JsonRecord, askedAt: Date): FoundParcel | null {
   const orderRef = textOf(order['order_id']);
   const trackingNo = textOf(order['tracking_no']);
   const currentCode = textOf(order['status_code']);
   if (orderRef === null || trackingNo === null || currentCode === null) return null;
+  const booked = bookedDetails(order);
   const isCurrent = (update: StatusUpdate) => Number(update.statusCode === currentCode);
   const routes = recordsIn(order['routes'])
     .map((route) => statusFrom(route))
     .filter((update) => update !== null)
     .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b));
   const last = routes.at(-1);
-  if (last?.statusCode === currentCode) return { orderRef, trackingNo, history: routes };
+  if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, history: routes };
   const current: StatusUpdate = {
     status: SPX_STATUSES.get(currentCode)?.status ?? null,
     statusCode: currentCode,
     occurredAt: last?.occurredAt ?? askedAt,
     raw: { status: order['status'], status_code: order['status_code'] },
   };
-  return { orderRef, trackingNo, history: [...routes, current] };
+  return { orderRef, trackingNo, booked, history: [...routes, current] };
 }

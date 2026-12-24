@@ -61,6 +61,13 @@ function readSlot(value: unknown): PickupSlot | null {
 
 const readCourier = (fields: JsonRecord, active: ShownCourier[]) => active.find((code) => code === fields['courier']);
 
+function readNewOrder(fields: JsonRecord, active: ShownCourier[]): { courier: ShownCourier; pickupSlot: PickupSlot } | { problems: string[] } {
+  const courier = readCourier(fields, active);
+  if (courier === undefined) return { problems: [NO_COURIER] };
+  const pickupSlot = readSlot(fields['pickupSlot']);
+  return pickupSlot === null ? { problems: ['Pick a pickup slot.'] } : { courier, pickupSlot };
+}
+
 function parcelListIn(fields: JsonRecord): unknown[] | null {
   const list = fields['parcels'];
   return Array.isArray(list) && list.length > 0 && list.length <= MAX_PARCELS ? list : null;
@@ -85,16 +92,14 @@ export function readNewParcels(body: unknown, active: ShownCourier[]): { courier
   return { courier, parcels: readings.flatMap((reading) => ('parcel' in reading ? [reading.parcel] : [])) };
 }
 
-/** Reads the body that books drafts. */
+/** Reads the body that books drafts. Without a courier and a slot it only finishes the orders a courier already has. */
 export function readBooking(
   body: unknown,
   active: ShownCourier[],
-): { courier: ShownCourier; pickupSlot: PickupSlot; parcels: { doId: string; details: ParcelDetails | null }[] } | { problems: string[] } {
+): { newOrder: { courier: ShownCourier; pickupSlot: PickupSlot } | null; parcels: { doId: string; details: ParcelDetails | null }[] } | { problems: string[] } {
   const fields = isRecord(body) ? body : {};
-  const courier = readCourier(fields, active);
-  if (courier === undefined) return { problems: [NO_COURIER] };
-  const pickupSlot = readSlot(fields['pickupSlot']);
-  if (pickupSlot === null) return { problems: ['Pick a pickup slot.'] };
+  const newOrder = fields['courier'] === null && fields['pickupSlot'] === null ? null : readNewOrder(fields, active);
+  if (newOrder !== null && 'problems' in newOrder) return newOrder;
   const list = parcelListIn(fields);
   if (list === null) return { problems: [WRONG_COUNT] };
   const problems: string[] = [];
@@ -108,5 +113,5 @@ export function readBooking(
     else if ('problems' in reading) problems.push(parcelProblem(index, reading.problems));
     else parcels.push({ doId, details: reading.details });
   }
-  return problems.length > 0 ? { problems } : { courier, pickupSlot, parcels };
+  return problems.length > 0 ? { problems } : { newOrder, parcels };
 }

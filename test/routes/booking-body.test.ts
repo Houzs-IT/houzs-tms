@@ -34,10 +34,16 @@ describe('the body that makes drafts', () => {
 describe('the body that books', () => {
   it('reads the contract example', () => {
     const pickupSlot = { start: new Date(BOOKING.pickupSlot.start), end: new Date(BOOKING.pickupSlot.end) };
-    expect(readBooking(BOOKING, ACTIVE)).toEqual({ ...BOOKING, pickupSlot });
+    expect(readBooking(BOOKING, ACTIVE)).toEqual({ newOrder: { courier: BOOKING.courier, pickupSlot }, parcels: BOOKING.parcels });
+  });
+
+  it('needs no courier and no slot to finish an order the courier already has', () => {
+    expect(readBooking({ ...BOOKING, courier: null, pickupSlot: null }, ACTIVE)).toEqual({ newOrder: null, parcels: BOOKING.parcels });
   });
 
   it.each<[string, unknown, string]>([
+    ['a courier without a slot', { ...BOOKING, pickupSlot: null }, 'Pick a pickup slot.'],
+    ['a slot without a courier', { ...BOOKING, courier: null }, 'Pick a courier.'],
     ['a slot that is no time', { ...BOOKING, pickupSlot: { start: 'soon', end: 'later' } }, 'Pick a pickup slot.'],
     ['a slot that ends before it starts', { ...BOOKING, pickupSlot: { start: BOOKING.pickupSlot.end, end: BOOKING.pickupSlot.start } }, 'Pick a pickup slot.'],
     ['the same DO twice', { ...BOOKING, parcels: [BOOKED, BOOKED] }, 'Parcel 2: This delivery order is in the list twice.'],

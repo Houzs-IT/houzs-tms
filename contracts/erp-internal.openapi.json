@@ -886,7 +886,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "Why this DO may not be sent to a courier now, or null when it may. The same checks as endpoint 9, without changing anything."
+                  "description": "Why this DO may not be sent to a courier now, or null when it may. The same checks as endpoint 9, without changing anything, but not the check for a courier tracking number: the TMS asks before the courier gives one."
                 }
               },
               "required": [

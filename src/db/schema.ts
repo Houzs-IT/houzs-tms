@@ -1,4 +1,4 @@
-import { bigint, integer, jsonb, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, date, integer, jsonb, pgSchema, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { BookingJobRequest, BookingResult } from '../booking/booking-result';
 import { CourierCode, CourierErrorKind, CourierStatus, type ParcelToShip } from '../courier/courier';
 import type { FakeOrder } from '../courier/fake/store';
@@ -115,8 +115,9 @@ export const createAttempts = tms.table('courier_create_attempts', {
   answeredAt: instant('answered_at'),
 });
 
-/** Every status the courier gave a parcel (D5). `processedAt` stays empty until the ERP has it. */
+/** Every status the courier gave a parcel (D5). `processedAt` stays empty until the ERP has it, and `notifiedAt` until its alerts and messages are sent. */
 export const statusEvents = tms.table('courier_status_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
   deliveryOrderId: uuid('delivery_order_id').notNull(),
   courier: courierCode('courier_code').notNull(),
@@ -128,9 +129,18 @@ export const statusEvents = tms.table('courier_status_events', {
   source: eventSource('source').notNull(),
   raw: jsonb('raw').notNull(),
   processedAt: instant('processed_at'),
+  notifiedAt: instant('notified_at'),
 });
 
-/** One press of the booking button (D24). It is finished once it has results. */
+/** Who is working on a DO now, and until when (D24). One at a time works on a DO. */
+export const parcelTurns = tms.table('parcel_turns', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  holder: uuid('holder').notNull(),
+  expiresAt: instant('expires_at').notNull(),
+});
+
+/** One press of the booking button (D24). `results` holds the DOs that are done, and it is finished once all are. */
 export const bookingJobs = tms.table('booking_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
@@ -148,6 +158,7 @@ export const fakeCourierOrders = tms.table('fake_courier_orders', {
   recipientPostcode: text('recipient_postcode').notNull(),
   weightG: integer('weight_g').notNull(),
   billedWeightG: integer('billed_weight_g').notNull(),
+  pickupDate: date('pickup_date', { mode: 'string' }),
   history: jsonb('history').$type<{ statusCode: FakeOrder['history'][number]['statusCode']; occurredAt: string }[]>().notNull(),
 });
 

@@ -25,7 +25,7 @@ export interface BookingResult {
 /** What a booking job was asked to do, as it is stored. It holds no customer data. */
 export interface BookingJobRequest {
   companyCode: string;
-  courier: ShownCourier;
-  pickupSlot: { start: string; end: string };
+  courier: ShownCourier | null;
+  pickupSlot: { start: string; end: string } | null;
   parcels: { doId: string; details: ParcelDetails | null }[];
 }

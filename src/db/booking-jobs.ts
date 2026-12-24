@@ -25,14 +25,19 @@ export async function findBookingJob(db: CompanyDatabase, companyId: number, job
   return job ?? null;
 }
 
-/** Saves how each DO of the job ended. */
-export async function finishBookingJob(db: CompanyDatabase, companyId: number, jobId: string, results: BookingResult[]): Promise<BookingJobRow | null> {
+/** Adds how these DOs of the job ended. The job is finished once every DO it was asked for has a result. */
+export async function saveJobResults(db: CompanyDatabase, companyId: number, jobId: string, results: BookingResult[]): Promise<BookingJobRow | null> {
+  const [saved] = await db.select().from(bookingJobs).where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId))).for('update').prepare('lock_booking_job').execute();
+  if (saved === undefined) return null;
+  const resultOf = new Map([...results, ...(saved.results ?? [])].map((result) => [result.doId, result]));
+  const inOrder = saved.request.parcels.flatMap(({ doId }) => resultOf.get(doId) ?? []);
+  const isFinished = inOrder.length === saved.request.parcels.length;
   const [job] = await db
     .update(bookingJobs)
-    .set({ results, finishedAt: sql`now()` })
+    .set({ results: inOrder, finishedAt: saved.finishedAt ?? (isFinished ? sql`now()` : null) })
     .where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId)))
     .returning()
-    .prepare('finish_booking_job')
+    .prepare('save_job_results')
     .execute();
   return job ?? null;
 }

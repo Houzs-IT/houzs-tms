@@ -60,9 +60,10 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 
 | Table | Holds |
 | --- | --- |
-| `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time. Unique on courier, tracking number and raw code. |
+| `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time (the ERP has it), notified time (its alerts and messages are sent). Unique on courier, tracking number and raw code. |
 | `tms.courier_create_attempts` | every create attempt: order ref, who, when, outcome, error, the request sent (D16), the courier's reply, when it answered, when IT was told |
 | `tms.booking_jobs` | one row per press of the booking button: who, what was asked, the result of each DO, when it finished (D24). No customer data |
+| `tms.parcel_turns` | who is working on a DO now, and until when (D24). Deleted when done |
 | `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id and result |
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
@@ -71,7 +72,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -93,6 +94,10 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | unknown | unchanged | stored, IT alerted once |
 
 Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
+
+- An older status, by the courier's time, is kept as a record and never replaces a newer one on the DO (owner, 2026-12-24).
+- Whether the courier has collected a parcel is read from all its statuses, because the last code can be one we do not know (owner, 2026-12-24).
+- "The ERP has it" and "its alerts and messages are sent" are recorded apart. The ERP step closes only the statuses it was told of; one that arrives meanwhile stays open (owner, 2026-12-24).
 
 The parcel list is `GET /api/tms/parcels` (owner, 2026-12-23):
 
@@ -332,19 +337,27 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - One button, two calls: `POST /api/tms/parcels` makes the drafts, `POST /api/tms/parcels/book` asks the courier. `GET /api/tms/couriers` gives the couriers and pickup slots. `contracts/tms.openapi.json` holds the fields.
   - The order ref is the DO number, which is unique across companies. Booking again is always safe: the TMS first asks the courier for that ref.
   - Before the courier is asked, the TMS saves the attempt with the exact order as NOT_SURE. An attempt without an answer after 5 minutes was cut off, and the DO can be booked again.
-  - When the courier did not say, staff see "SPX has not confirmed this order yet. Please try again." This is the one time staff see "not sure", which changes the review of PR 6 below.
+  - When the courier did not say, staff see "SPX has not confirmed this order yet. The TMS will check again by itself." The row shows this from the moment the courier is asked, so a booking that is cut off shows red. This is the one time staff see "not sure", which changes the review of PR 6 below.
   - "No such order" within a minute of a "not sure" stays "not sure", because SPX can be slow to show a new order. The minute starts when staff get the answer, not when SPX was asked.
-  - When the courier has the order but the ERP does not answer, the tracking number is kept and the row is red. The row is red from the moment the tracking number is saved until the ERP confirms, so a cut-off in between shows too. Booking again repeats only the ERP step.
-  - When the ERP then says the goods are gone, the TMS cancels the courier order and the DO.
+  - When the courier has the order but the ERP does not answer, the tracking number is kept and the row is red. The row is red from the moment the tracking number is saved until the ERP confirms, so a cut-off in between shows too. Finishing it later asks the courier first and calls the ERP only when the courier says the order is alive, so stock is never deducted for a cancelled order. Without an answer the row stays red (owner, 2026-12-24).
+  - When the ERP then says the goods are gone, the TMS cancels the courier order and the DO. When the reply to the cancel is lost, the TMS looks the order up.
   - When the goods are gone but the courier has already collected the parcel, it counts as sent: the ERP moves the DO to IN_TRANSIT and deducts the stock, even below zero.
   - A SYSTEM failure rings IT once, until a create works again. So does a "not sure" that the look-up cannot settle, the first time. DATA failures ring no one.
   - A locked DO is always looked up at the courier first, whatever its ERP status. If the courier has the order: a cancelled DO gets its courier order cancelled, any other DO keeps the tracking number. If not, the DO is unlocked.
-  - When the courier turns out to have an order from an earlier attempt, that order is used. The DO gets the pickup slot, weight, size, value and return warehouse of that attempt back, and staff are told.
+  - When the courier turns out to have an order from an earlier attempt, that order is used. Its pickup day, weight, size and value come from the courier's own answer. What the courier does not say comes from the TMS's attempts, only when they all agree. The TMS never guesses: without a pickup time the slot is emptied and staff are asked to check it. Staff are told the real pickup time, and that their new slot or details were not used (owner, 2026-12-24). A button to change an order at the courier comes later.
   - When an order found this way was already collected or delivered, the TMS saves its statuses and brings the ERP up to date (endpoints 5 and 6).
+  - Finishing an order needs no pickup slot and works while the courier is switched off. Staff get a "Try again now" button, and the check of D19 does the same by itself. A slot is asked only when the courier turns out to have no order (owner, 2026-12-24).
+  - Red has two kinds (owner, 2026-12-24). The TMS fixes it by itself: a booking cut off, a lost reply, the ERP not updated; the message says so. A person must act: the courier refused, or a problem status.
+  - Address line 1, postcode and state must be filled. A line 1 under 5 characters or without any letter is refused too (owner, 2026-12-24). The ERP gets its own check, as its own task.
+- One at a time (owner, 2026-12-24). Everything that touches the same courier order takes turns: staff's button, the webhook and the check of D19. Different DOs run at the same time.
+  - `tms.parcel_turns` holds who is working on a DO. The turn ends after 5 minutes, is extended at every step and is deleted when the work is done. Every save first checks that the turn is still its own.
+  - A DO that is taken is tried again later, and nothing is lost. No order of arrival is promised.
+  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It and the check of D19 come in their own PRs.
+  - Several DOs are always locked in the order of their ids, so two people never block each other.
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
   - When the queue does not take the job, the request books by itself and answers with the results.
-  - A job that stops half way is delivered again up to 3 times, 30 seconds apart. After that the check of D19 finds it. Pressing the button again is safe at any time.
+  - A job that stops half way, or meets a DO that is taken or was cut off, is delivered again up to 12 times, 30 seconds apart, and does only the DOs that are left. That is longer than the 5 minutes a turn lasts. After that the check of D19 finds it. Pressing the button again is safe at any time.
   - The log of a stopped booking names the DOs and never the customer.
 - `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake and SPX.
 - The SPX adapter is built before the API key arrives, from SPX's public API pages (owner, 2026-12-23), so the key only has to be put in, tested and switched on. Until then it is tested against a stand-in for SPX that checks our signatures.
@@ -413,6 +426,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |
+| The messages say the TMS tries again by itself. That is the check of D19, which is the next PR. It must be live before a courier is switched on. | next PR after spx-10 |
+| SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |
 

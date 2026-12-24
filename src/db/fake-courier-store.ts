@@ -41,9 +41,9 @@ export class PostgresFakeOrderStore implements FakeOrderStore {
         .prepare(`find_fake_order_by_${by}`)
         .execute();
       if (found === undefined) return null;
-      const { orderRef, trackingNo, recipientPostcode, weightG, billedWeightG, history } = found;
+      const { orderRef, trackingNo, recipientPostcode, weightG, billedWeightG, pickupDate, history } = found;
       const entries = history.map(({ statusCode, occurredAt }) => ({ statusCode, occurredAt: new Date(occurredAt) }));
-      return { orderRef, trackingNo, recipientPostcode, weightG, billedWeightG, history: entries };
+      return { orderRef, trackingNo, recipientPostcode, weightG, billedWeightG, pickupDate, history: entries };
     });
   }
 

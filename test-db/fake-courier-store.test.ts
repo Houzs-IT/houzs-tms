@@ -13,7 +13,7 @@ const owner = postgres(TEST_OWNER_DATABASE, { max: 1, prepare: false, fetch_type
 
 const storeOf = (companyId: number) => new PostgresFakeOrderStore(companyDatabase(HYPERDRIVE.connectionString, companyId), companyId);
 const goingTo = (postcode: string) => ({ recipient: { name: 'Test Customer', phone: '0123456789', address: '2 Jalan Contoh', postcode } });
-const order = { orderRef: 'REF-1', trackingNo: 'T1', recipientPostcode: '50000', weightG: 1, billedWeightG: 1, history: [{ statusCode: 'A', occurredAt: new Date('2026-12-22T01:00:00Z') }] };
+const order = { orderRef: 'REF-1', trackingNo: 'T1', recipientPostcode: '50000', weightG: 1, billedWeightG: 1, pickupDate: '2026-12-24', history: [{ statusCode: 'A', occurredAt: new Date('2026-12-22T01:00:00Z') }] };
 
 beforeEach(async () => {
   await owner`TRUNCATE tms.fake_courier_orders`;

@@ -8,6 +8,7 @@ const parcel = (orderRef: string, trackingNo: string) => ({
   recipientPostcode: '50000',
   weightG: 1_500,
   billedWeightG: 1_500,
+  pickupDate: null,
   history: [],
 });
 
