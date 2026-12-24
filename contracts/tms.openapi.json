@@ -40,7 +40,7 @@
         "tags": [
           "Parcels"
         ],
-        "description": "Every postage DO of the company, grouped by SO: 50 SOs a page, highest SO number first. Drafts whose courier order failed are included. SOs with no postage DO yet are not here; they come from the ERP. Needs Courier view.",
+        "description": "Every postage DO of the company, grouped by the SO on the DO: 50 SOs a page, highest SO number first. A parcel with goods of several SOs is listed once, in that one group, and names them all in soNumbers. Drafts whose courier order failed are included. SOs with no postage DO yet are not here; they come from the ERP. Needs Courier view.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -55,7 +55,7 @@
             "name": "search",
             "in": "query",
             "required": false,
-            "description": "Part of an SO number, DO number, tracking number or customer name, in any case.",
+            "description": "Part of an SO number, DO number, tracking number or customer name, in any case. Another SO of a parcel with goods of several SOs is found by its whole number only.",
             "schema": {
               "type": "string",
               "maxLength": 100
@@ -122,6 +122,10 @@
                           "doId": "6f1c2a3e-0000-4000-8000-000000000001",
                           "doNumber": "HC-DO-2612-042",
                           "doStatus": "DRAFT",
+                          "soNumbers": [
+                            "HC-SO-2612-107",
+                            "HC-SO-2612-111"
+                          ],
                           "parcelNo": 1,
                           "parcelCount": 2,
                           "customerName": "Tan Mei Ling",
@@ -149,7 +153,8 @@
                   ],
                   "page": 1,
                   "pageSize": 50,
-                  "totalSalesOrders": 1
+                  "totalSalesOrders": 1,
+                  "soNumbersComplete": true
                 }
               }
             }
@@ -595,6 +600,7 @@
           "doId",
           "doNumber",
           "doStatus",
+          "soNumbers",
           "parcelNo",
           "parcelCount",
           "customerName",
@@ -634,6 +640,14 @@
               "INVOICED",
               "CANCELLED"
             ]
+          },
+          "soNumbers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Every SO this parcel has goods of, from the ERP. Only the SO on its DO when the ERP gave no answer for it; see soNumbersComplete."
           },
           "parcelNo": {
             "type": [
@@ -784,7 +798,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The SO on the DOs of this group. Null for a DO without one, which is a group of its own."
           },
           "parcels": {
             "type": "array",
@@ -800,7 +815,8 @@
           "salesOrders",
           "page",
           "pageSize",
-          "totalSalesOrders"
+          "totalSalesOrders",
+          "soNumbersComplete"
         ],
         "properties": {
           "salesOrders": {
@@ -820,6 +836,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "SOs matching the search and filter, on all pages."
+          },
+          "soNumbersComplete": {
+            "type": "boolean",
+            "description": "False when the ERP did not give the SOs of every parcel. A parcel's soNumbers may then hold only the SO on its DO, and a search by an SO's whole number may miss parcels. The rest of the list is right. Asking again is the retry."
           }
         }
       },

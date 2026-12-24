@@ -44,20 +44,29 @@ function hasStatus(parcels: CompanyParcels, filter: StatusFilter): SQL | undefin
   return eq(parcels.courierStatus, filter);
 }
 
-function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery): SQL | undefined {
+function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery, searchedSoDoIds: string[]): SQL | undefined {
   const pattern = containing(search);
   return and(
     search === ''
       ? undefined
-      : or(ilike(parcels.soNumber, pattern), ilike(parcels.doNumber, pattern), ilike(parcels.trackingNo, pattern), ilike(parcels.customerName, pattern)),
+      : or(
+          ilike(parcels.soNumber, pattern),
+          ilike(parcels.doNumber, pattern),
+          ilike(parcels.trackingNo, pattern),
+          ilike(parcels.customerName, pattern),
+          searchedSoDoIds.length === 0 ? undefined : inArray(parcels.id, searchedSoDoIds),
+        ),
     or(...statuses.map((status) => hasStatus(parcels, status))),
   );
 }
 
-/** One page of a company's parcels: 50 SOs, newest SO number first, each SO's parcels in DO number order. */
-export async function findParcels(db: CompanyDatabase, companyId: number, query: ParcelQuery): Promise<{ rows: ParcelRow[]; totalSalesOrders: number }> {
+/**
+ * One page of a company's parcels: 50 SOs, newest SO number first, each SO's parcels in DO number order.
+ * `searchedSoDoIds` are the DOs of the SO typed in the search box; the search finds them too.
+ */
+export async function findParcels(db: CompanyDatabase, companyId: number, query: ParcelQuery, searchedSoDoIds: string[]): Promise<{ rows: ParcelRow[]; totalSalesOrders: number }> {
   const parcels = companyParcels(db, companyId);
-  const filter = filterFor(parcels, query);
+  const filter = filterFor(parcels, query, searchedSoDoIds);
   const [total] = await db.select({ salesOrders: countDistinct(parcels.groupNumber) }).from(parcels).where(filter).prepare('count_sales_orders').execute();
   const page = db
     .select({ groupNumber: parcels.groupNumber })

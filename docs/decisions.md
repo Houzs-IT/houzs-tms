@@ -95,6 +95,9 @@ The parcel list is `GET /api/tms/parcels` (owner, 2026-12-23):
 
 - `contracts/tms.openapi.json` holds the path, the filters and the answer's fields. The ERP frontend builds against it.
 - Parcels are grouped by SO, 50 SOs a page, highest SO number first. That stands in for "newest first", because `tms_app` cannot read the date a DO was created (D13).
+- A parcel with goods of several SOs is listed once, in the group of the SO on its DO, and names all its SOs in `soNumbers` (D15). The parcel count, the SO count and the pages do not change.
+- The whole number of any of its SOs finds such a parcel. Part of a number finds only the SO on the DO. `src/erp/so-number.ts` holds the shapes of an SO number; other text is not sent to the ERP.
+- The list opens without the ERP. It waits 3 seconds for each ERP call and does not try again. Without an answer it shows the SO on the DO and searches as before, and `soNumbersComplete` is false.
 
 When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 
@@ -232,7 +235,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 | # | Endpoint | Kind | The ERP |
 | --- | --- | --- | --- |
-| 1 | postage DO lines | read | item code, name, quantity, unit price, SO number |
+| 1 | postage DO lines | read | item code, name, quantity, unit price, every SO of the DO |
 | 2 | an SO's postage DOs | read | customer name and the SO's postage DOs, for the tracking page |
 | 3 | warehouses | read | the company's warehouses, for settings |
 | 4 | create draft postage DOs | change | one DRAFT DO per parcel, no stock movement |
@@ -242,6 +245,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | 8 | bell alert | change | PROBLEM, unknown code, create failure |
 
 - Request and response shapes: `docs/erp-contract.md`.
+- One postage DO can carry goods of several SOs of one customer (owner, 2026-12-23):
+  - A DO belongs to every SO that one of its lines comes from. The SO on the DO's header (`so_doc_no`) counts only when no line comes from an SO, or the DO has no lines.
+  - The ERP works this out, because the TMS cannot read DO lines (D13). Endpoint 1 gives a DO's SOs in `soNumbers`; endpoint 2 gives an SO's DOs by the same rule.
 - Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
 
 ### D16. Snapshot of what was sent to the courier
@@ -258,7 +264,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 ### D18. WhatsApp goes straight to Houzs Connect
 
-- The TMS sends the tracking link to the customer at pickup and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
+- The TMS sends the tracking link to the customer at pickup, once per SO (D21), and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
 - TMS Cloudflare secrets for the Connect URL and key. Unset means no send, which is the off switch. Every send is logged in `tms`.
 - Connect needs one change: accept the TMS key and the two message types.
 - Fact checked: the ERP's own "Delivery Completed" WhatsApp fires only with real proof of delivery (signature, photo or GPS), so endpoint 6 does not trigger it.
@@ -289,6 +295,12 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - `tms.tracking_links`: `id`, `company_id`, `so_doc_no` (the ERP's SO key), `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
 - Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
+- A parcel with goods of several SOs (owner, 2026-12-23):
+  - Its SOs come from `soNumbers` of endpoint 1 (D15), never from `so_doc_no` on the DO, which names one SO at most.
+  - Each of its SOs has its own link and gets its own WhatsApp, so such a parcel can send several.
+  - Each SO is sent its link once only, however many parcels it has. Only a message that Connect accepted counts. After a failed one, the TMS sends again when the SO's next parcel is picked up.
+  - When a link is revoked and gets a new code, the TMS does not send the new link by itself. Staff decide.
+  - Each SO's page shows every item in the parcel. An item of another SO is marked with that SO's number. An item that comes from no SO is shown without a mark.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
 ### D24. One interface for every courier, and a fake courier (owner, 2026-12-22)
