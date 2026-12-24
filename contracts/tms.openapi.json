@@ -999,6 +999,49 @@
           }
         }
       }
+    },
+    "/parcels/cancel": {
+      "post": {
+        "operationId": "cancelParcel",
+        "summary": "Cancel a parcel the courier has not collected",
+        "tags": ["Parcels"],
+        "description": "One parcel at a time. The courier order is cancelled first, then the DO, and the ERP puts the stock back. It cannot be undone and the DO cannot be used again, so ask staff to confirm; a new parcel is needed. A draft that was never sent to the courier is cancelled in the ERP. Safe to repeat. Needs Courier manage.",
+        "parameters": [
+          { "name": "X-Company-Id", "in": "header", "required": false, "description": "Company ID or code (D9).", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CancelParcelRequest" }, "example": { "doId": "6f1c2a3e-0000-4000-8000-000000000001", "reason": "The customer changed the address." } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The courier was asked. Read the result.",
+            "content": { "application/json": {
+              "schema": { "$ref": "#/components/schemas/CancelParcelResult" },
+              "example": { "doId": "6f1c2a3e-0000-4000-8000-000000000001", "doNumber": "DO-2612-0042", "result": "CANCELLED", "message": null }
+            } }
+          },
+          "400": {
+            "description": "The id is not valid, the reason is missing or too long, or no company is picked.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "invalid_body", "message": "Say why the parcel is cancelled." } } }
+          },
+          "401": { "$ref": "#/components/responses/SessionExpired" },
+          "403": { "$ref": "#/components/responses/NoCourierAccess" },
+          "404": {
+            "description": "The company has no such postage DO.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "parcel_not_found", "message": "This delivery order was not found." } } }
+          },
+          "409": {
+            "description": "Nothing was cancelled. no_courier_order: cancel the draft in the ERP. parcel_busy: someone is working on it, or the courier has not confirmed the order; try again later.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "parcel_busy", "message": "Someone else is working on this parcel. Please try again in a moment." } } }
+          },
+          "500": { "$ref": "#/components/responses/ServerError" },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "erp_not_configured", "message": "Courier is not available yet, please contact IT." } } }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1889,6 +1932,28 @@
             ],
             "description": "Something to show staff although nothing is wrong, for example that the courier already had an order, so the new pickup slot was not used."
           }
+        }
+      },
+      "CancelParcelRequest": {
+        "type": "object",
+        "required": ["doId", "reason"],
+        "properties": {
+          "doId": { "type": "string", "format": "uuid" },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Why. Spaces alone do not count." }
+        }
+      },
+      "CancelParcelResult": {
+        "type": "object",
+        "required": ["doId", "doNumber", "result", "message"],
+        "properties": {
+          "doId": { "type": "string", "format": "uuid" },
+          "doNumber": { "type": "string" },
+          "result": {
+            "type": "string",
+            "enum": ["CANCELLED", "NOT_CANCELLED", "PENDING"],
+            "description": "CANCELLED: the courier order and the DO are cancelled. NOT_CANCELLED: the courier refused or already collected it; the DO goes on. PENDING: the courier or the ERP has not answered; the row is red and the TMS goes on by itself (D19)."
+          },
+          "message": { "type": ["string", "null"], "description": "Words for staff. Null when cancelled." }
         }
       },
       "BookingJob": {

@@ -311,6 +311,12 @@ All under `/internal/tms/*`, reachable only through the service binding with the
     - A DO that the TMS cancelled is not red while the bell cannot ring. D5 stays as it is (owner, 2026-12-24).
   - A cancelled DO whose parcel the courier has already collected says "Please contact the courier" once, and is then left out, because only a person can solve that.
 - The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is added to `COMPANIES` with the webhook. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
+- Staff cancel a parcel with `POST /api/tms/parcels/cancel` and a reason of at most 500 characters (owner, 2026-12-24).
+  - One DO at a time, answered at once, without the queue. It cannot be undone: the courier has no way back and refuses a used order ref, so staff make a new parcel. The screen asks staff to confirm.
+  - A packed parcel that the courier has not collected can be cancelled. A draft that was never sent to the courier is cancelled in the ERP. While the courier has not said whether it has the order, or someone else is working on the DO, staff try again later.
+  - The courier is asked first. When it says no, the DO goes on as before and staff read why.
+  - When the courier does not answer, the DO is red and the TMS goes on by itself: every run asks the courier first, and cancels again when the order is still alive. If the courier has collected the parcel by then, or says no, it is not cancelled and the ERP's bell tells staff.
+  - The request is on the DO before the courier hears it: `courier_cancelled_by` and `courier_cancel_reason` are filled, and `courier_cancelled_at` is empty until the courier has cancelled. They are emptied when it is not cancelled.
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 
 ### D20. The TMS repo migrates the `courier_*` columns

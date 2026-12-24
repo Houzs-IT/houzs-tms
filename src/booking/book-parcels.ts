@@ -19,6 +19,7 @@ import {
   clearErrors,
   findDeliveryOrders,
   findLastAttempts,
+  forgetCancel,
   lockDeliveryOrders,
   releaseDraft,
   saveBooked,
@@ -41,6 +42,7 @@ import { ErpFailure, type ErpAlert, type ErpDecision } from '../erp/client';
 import { NOT_AVAILABLE, errorForLog } from '../routes/errors';
 import { adoptOrder, latestStatus, saveFoundStatus, wasCollected } from './adopt';
 import { BEING_BOOKED, BOOKED_AGAIN, BookingOutcome, type BookingResult } from './booking-result';
+import { CANCEL_NOT_IN_ERP, cancelNotSure, isCancelAsked, isCancelOpen, isNotCancelled, notCancelled } from './cancel-words';
 import type { BookingContext } from './context';
 import { isNote, noteFor } from './note';
 import { orderFrom } from './order-from';
@@ -82,6 +84,11 @@ interface Wish {
 interface Verdict {
   result: BookingOutcome;
   error: BookingResult['error'];
+}
+
+interface CancelProblem {
+  text: string;
+  isRefused: boolean;
 }
 
 interface SystemFailure {
@@ -284,7 +291,8 @@ class Booking {
         continue;
       }
       const found = answer.value;
-      if (found === null && mayBeHidden(row)) await this.#waitForErp(row, code);
+      if (found === null && mayBeHidden(row) && isCancelAsked(row)) await this.#leaveUnfinished(row, cancelNotSure(nameOf(code)));
+      else if (found === null && mayBeHidden(row)) await this.#waitForErp(row, code);
       else if (found === null) await this.#leaveUnfinished(row, hasNoOrder(code));
       else await inCompany((db) => saveFoundStatus(db, companyId, { doId: row.id, courier: code, found, source: this.#source }));
     }
@@ -467,8 +475,10 @@ class Booking {
     const toConfirm: DeliveryOrderRow[] = [];
     const toShip: DeliveryOrderRow[] = [];
     const done: DeliveryOrderRow[] = [];
-    const events = await this.#eventsOf(rows);
-    for (const row of rows) {
+    const alive = await this.#cancelAsAsked(rows.filter(isCancelOpen));
+    const toFinish = [...rows.filter((row) => !isCancelOpen(row)), ...alive];
+    const events = await this.#eventsOf(toFinish);
+    for (const row of toFinish) {
       if (row.courierStatus === CourierStatus.CANCELLED) toCancel.push({ row, reason: row.cancelReason ?? ORDER_WAS_CANCELLED });
       else if (row.doStatus === DoStatus.CANCELLED) toCancel.push({ row, reason: DO_IS_CANCELLED });
       else if (!isUnfinished(row, events)) done.push(row);
@@ -496,13 +506,17 @@ class Booking {
     const { inCompany, companyId } = this.#context;
     const wishes = await this.#wishesOf(rows.filter(({ lastErrorKind }) => this.#request.newOrder !== null || lastErrorKind !== null));
     for (const row of rows) {
+      this.#verdicts.set(row.id, BOOKED);
+      if (isNotCancelled(row.lastErrorMessage)) {
+        this.#addNews(row, { about: `NOT_CANCELLED:${String(row.courierStatusAt?.getTime() ?? 0)}`, title: 'not cancelled', body: row.lastErrorMessage });
+        continue;
+      }
       const wish = wishes.get(row.id);
       const note = wish === undefined || wish.isTold ? null : this.#noteOn(row, wish);
       if (note !== null) {
         await inCompany((db) => saveUnfinished(db, companyId, [row.id], note));
         this.#addNews(row, { about: 'NOT_AS_ASKED', title: 'check the courier order', body: note });
       }
-      this.#verdicts.set(row.id, BOOKED);
     }
     const closed = rows.filter(({ id, lastErrorKind }) => lastErrorKind !== null && !this.#news.has(id)).map(({ id }) => id);
     if (closed.length > 0) await inCompany((db) => clearErrors(db, companyId, closed));
@@ -575,7 +589,7 @@ class Booking {
   }
 
   async #waitForErp(row: DeliveryOrderRow, courier: CourierCode): Promise<void> {
-    if (isNote(nameOf(courier), row.lastErrorMessage)) this.#verdicts.set(row.id, erpPending(erpNotUpdated(courier)));
+    if (isNote(nameOf(courier), row.lastErrorMessage) || isNotCancelled(row.lastErrorMessage)) this.#verdicts.set(row.id, erpPending(erpNotUpdated(courier)));
     else await this.#leaveUnfinished(row, erpNotUpdated(courier));
   }
 
@@ -585,7 +599,7 @@ class Booking {
     this.#verdicts.set(row.id, erpPending(message));
   }
 
-  async #cancelAtCourier(code: CourierCode, rows: DeliveryOrderRow[]): Promise<Map<string, string>> {
+  async #cancelAtCourier(code: CourierCode, rows: DeliveryOrderRow[]): Promise<Map<string, CancelProblem>> {
     const { inCompany, companyId, couriers } = this.#context;
     const courier = couriers.withCode(code);
     const numbers = rows.map(({ trackingNo }) => trackingNo ?? '');
@@ -594,24 +608,79 @@ class Booking {
     if (notDone.length === 0) return new Map();
     const lookups = (await courier?.findOrders(FindBy.TRACKING_NO, notDone.map(({ trackingNo }) => trackingNo ?? ''))) ?? [];
     const foundOf = new Map(lookups.map(({ id, result }) => [id, result.outcome === Outcome.OK ? result.value : null]));
-    const problems = new Map<string, string>();
+    const problems = new Map<string, CancelProblem>();
     for (const row of notDone) {
       const answer = answers.get(row.trackingNo ?? '');
       const found = foundOf.get(row.trackingNo ?? '') ?? null;
       if (found !== null && latestStatus(found).status === CourierStatus.CANCELLED) continue;
-      problems.set(row.id, answer?.outcome === Outcome.FAILED ? `${nameOf(code)} could not cancel its order. ${answer.failure.message}` : `${nameOf(code)} could not cancel its order yet. The TMS will try again by itself.`);
+      problems.set(
+        row.id,
+        answer?.outcome === Outcome.FAILED
+          ? { text: `${nameOf(code)} could not cancel its order. ${answer.failure.message}`, isRefused: answer.failure.kind === CourierErrorKind.DATA }
+          : { text: `${nameOf(code)} could not cancel its order yet. The TMS will try again by itself.`, isRefused: false },
+      );
       if (found === null || !wasCollected(code, found)) continue;
       await inCompany((db) => saveFoundStatus(db, companyId, { doId: row.id, courier: code, found, source: this.#source }));
     }
     return problems;
   }
 
+  async #cancelAtCouriers(rows: DeliveryOrderRow[]): Promise<Map<string, CancelProblem>> {
+    const groups = await Promise.all([...groupByCourier(rows)].map(([code, ofCourier]) => this.#cancelAtCourier(code, ofCourier)));
+    return new Map(groups.flatMap((group) => [...group]));
+  }
+
+  async #cancelAsAsked(rows: DeliveryOrderRow[]): Promise<DeliveryOrderRow[]> {
+    if (rows.length === 0) return [];
+    const { inCompany, companyId } = this.#context;
+    const before = await this.#eventsOf(rows);
+    const live = rows.filter((row) => row.courierStatus !== CourierStatus.CANCELLED && !hasCollected(row, before));
+    const problemOf = await this.#cancelAtCouriers(live);
+    const current = new Map((await this.#openRows()).map((row) => [row.id, row]));
+    const events = await this.#eventsOf(rows);
+    const alive = new Set<string>();
+    for (const row of rows) {
+      const problem = problemOf.get(row.id);
+      const isDone = row.courierStatus === CourierStatus.CANCELLED || (live.includes(row) && problem === undefined);
+      const isGone = hasCollected(current.get(row.id) ?? row, events);
+      const name = row.courier === null ? 'The courier' : nameOf(row.courier);
+      if (isDone) {
+        await this.#finishAskedCancel(row);
+      } else if (isGone || problem?.isRefused === true) {
+        const why = isGone ? `${name} has already collected it.` : (problem?.text ?? '');
+        await inCompany((db) => forgetCancel(db, companyId, row.id, notCancelled(why)));
+        alive.add(row.id);
+      } else {
+        await this.#leaveUnfinished(row, cancelNotSure(name));
+      }
+    }
+    return (await this.#openRows()).filter(({ id }) => alive.has(id));
+  }
+
+  async #finishAskedCancel(row: DeliveryOrderRow): Promise<void> {
+    const { inCompany, companyId, erp } = this.#context;
+    const reason = row.cancelReason ?? ORDER_WAS_CANCELLED;
+    if (isCancelAsked(row)) {
+      await inCompany(async (db) => {
+        await saveCancelled(db, companyId, { doId: row.id, by: row.cancelledBy, reason });
+        await saveUnfinished(db, companyId, [row.id], CANCEL_NOT_IN_ERP);
+      });
+    }
+    if (!erp.hasRoomFor(CALLS_TO_CANCEL)) {
+      this.#noCallsLeft.add(row.id);
+    } else if ((await erp.cancelDo(row.id, reason)).ok) {
+      await inCompany((db) => clearErrors(db, companyId, [row.id]));
+      this.#verdicts.set(row.id, cancelled(reason));
+    } else {
+      this.#verdicts.set(row.id, erpPending(CANCEL_NOT_IN_ERP));
+    }
+  }
+
   async #cancel(toCancel: { row: DeliveryOrderRow; reason: string }[]): Promise<void> {
     if (toCancel.length === 0) return;
     const { inCompany, companyId, actor, erp } = this.#context;
     const live = toCancel.filter(({ row }) => row.courierStatus !== CourierStatus.CANCELLED).map(({ row }) => row);
-    const groups = await Promise.all([...groupByCourier(live)].map(([code, rows]) => this.#cancelAtCourier(code, rows)));
-    const problemOf = new Map(groups.flatMap((group) => [...group]));
+    const problemOf = await this.#cancelAtCouriers(live);
     const rows = await this.#openRows();
     const events = await this.#eventsOf(rows);
     const current = new Map(rows.map((row) => [row.id, row]));
@@ -623,7 +692,7 @@ class Booking {
         const isGone = hasCollected(now, events);
         if (isGone && row.doStatus !== DoStatus.CANCELLED) collected.push(now);
         else if (isGone) await this.#leaveUnfinished(row, COLLECTED_AFTER_CANCEL);
-        else await this.#leaveUnfinished(row, `${reason} ${problem}`);
+        else await this.#leaveUnfinished(row, `${reason} ${problem.text}`);
         continue;
       }
       const isNews = reason !== DO_IS_CANCELLED && (row.doStatus !== DoStatus.CANCELLED || row.lastErrorKind !== null);
@@ -664,7 +733,8 @@ class Booking {
         const row = rows.get(doId);
         const verdict = this.#verdicts.get(doId) ?? failed(NOT_FOUND);
         const hasOrder = verdict.result === BookingOutcome.BOOKED || verdict.result === BookingOutcome.ERP_PENDING;
-        return resultOf(doId, row, verdict, hasOrder && row !== undefined ? this.#noteOn(row, wishes.get(doId)) : null);
+        if (!hasOrder || row === undefined) return resultOf(doId, row, verdict, null);
+        return resultOf(doId, row, verdict, isNotCancelled(row.lastErrorMessage) ? row.lastErrorMessage : this.#noteOn(row, wishes.get(doId)));
       });
   }
 }
