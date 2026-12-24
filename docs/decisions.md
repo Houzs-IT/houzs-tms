@@ -379,7 +379,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
   - When the queue does not take the job, the request books by itself and answers with the results.
-    - For a DO that is taken it answers "This parcel is being booked right now" only while an earlier booking of that DO is still open, or when staff only pressed "Try again now". Otherwise nobody would book the DO, so the job stays open for it and the check of D19 does it (owner, 2026-12-24).
+    - For a DO that is taken it answers "This parcel is being booked right now" only while the last booking of that DO before it is still open, or when staff only pressed "Try again now". A booking that left the DO to another one does not count. Otherwise nobody would book the DO, so the job stays open for it and the check of D19 does it (owner, 2026-12-24).
   - When a parcel was booked again after a job was made, the job answers "This parcel was booked again after this. Please check the later booking." for it (D19).
   - A job that stops half way, or meets a DO that is taken or was cut off, is delivered again up to 12 times, 30 seconds apart, and does only the DOs that are left. That is longer than the 5 minutes a turn lasts. After that the check of D19 finds it. Pressing the button again is safe at any time.
   - The log of a stopped booking names the DOs and never the customer.

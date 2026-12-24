@@ -60,15 +60,27 @@ const madeAtOf = (db: CompanyDatabase, companyId: number, jobId: string) =>
     .from(bookingJobs)
     .where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId)));
 
-/** The DOs that an open job made before this one will still make an order for. */
+const oldestOpenOf = (db: CompanyDatabase, companyId: number) =>
+  db
+    .select({ createdAt: min(bookingJobs.createdAt) })
+    .from(bookingJobs)
+    .where(and(eq(bookingJobs.companyId, companyId), makesOrders, isNull(bookingJobs.finishedAt)));
+
+function dosNotDoneIn(jobsOldestFirst: Pick<BookingJobRow, 'request' | 'results'>[]): Set<string> {
+  const isDone = new Map(jobsOldestFirst.flatMap((job) => parcelsNotLeftToOthers(job).map(({ doId }) => [doId, resultFor(job.results, doId) !== undefined] as const)));
+  return new Set([...isDone.keys()].filter((doId) => isDone.get(doId) === false));
+}
+
+/** The DOs whose last job before this one is not done yet, so that job will still make an order for them. */
 export async function findDosOfEarlierJobs(db: CompanyDatabase, companyId: number, jobId: string): Promise<Set<string>> {
   const earlier = await db
     .select({ request: bookingJobs.request, results: bookingJobs.results })
     .from(bookingJobs)
-    .where(and(eq(bookingJobs.companyId, companyId), lt(bookingJobs.createdAt, madeAtOf(db, companyId, jobId)), makesOrders, isNull(bookingJobs.finishedAt)))
-    .prepare('earlier_open_jobs')
+    .where(and(eq(bookingJobs.companyId, companyId), makesOrders, gte(bookingJobs.createdAt, oldestOpenOf(db, companyId)), lt(bookingJobs.createdAt, madeAtOf(db, companyId, jobId))))
+    .orderBy(asc(bookingJobs.createdAt))
+    .prepare('earlier_jobs')
     .execute();
-  return new Set(earlier.flatMap(({ request, results }) => request.parcels.map(({ doId }) => doId).filter((doId) => resultFor(results, doId) === undefined)));
+  return dosNotDoneIn(earlier);
 }
 
 /** The DOs that a job made after this one was asked to make an order for. One that it left to someone else does not count. */
@@ -84,19 +96,15 @@ export async function findDosBookedAgain(db: CompanyDatabase, companyId: number,
 
 /** Which of these DOs the TMS will still make an order for by itself, because the last booking of that DO is not done yet (D19). */
 export async function findDosWaiting(db: CompanyDatabase, companyId: number, doIds: string[]): Promise<Set<string>> {
-  const oldestOpen = db
-    .select({ createdAt: min(bookingJobs.createdAt) })
-    .from(bookingJobs)
-    .where(and(eq(bookingJobs.companyId, companyId), makesOrders, isNull(bookingJobs.finishedAt)));
   const jobs = await db
     .select({ request: bookingJobs.request, results: bookingJobs.results })
     .from(bookingJobs)
-    .where(and(eq(bookingJobs.companyId, companyId), makesOrders, gte(bookingJobs.createdAt, oldestOpen)))
+    .where(and(eq(bookingJobs.companyId, companyId), makesOrders, gte(bookingJobs.createdAt, oldestOpenOf(db, companyId))))
     .orderBy(asc(bookingJobs.createdAt))
     .prepare('jobs_since_oldest_open')
     .execute();
-  const isWaiting = new Map(jobs.flatMap((job) => parcelsNotLeftToOthers(job).map(({ doId }) => [doId, resultFor(job.results, doId) === undefined] as const)));
-  return new Set(doIds.filter((doId) => isWaiting.get(doId) === true));
+  const notDone = dosNotDoneIn(jobs);
+  return new Set(doIds.filter((doId) => notDone.has(doId)));
 }
 
 /** What staff asked for the last time they booked a DO. `isTold` when they read in the answer that it was not used, or still wait for that answer. */

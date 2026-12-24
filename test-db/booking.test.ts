@@ -738,6 +738,12 @@ describe('POST /api/tms/parcels/book', () => {
         expect(await turns()).toMatchObject([{ holder: KEY }]);
       });
 
+      it('says so too when a booking in between left the DO to that earlier one', async () => {
+        await pressBook(erpWith({}), [DO_1], { details: null, settings: {} });
+        expect(await pressAtOnce({})).toMatchObject(SAID);
+        expect(await pressAtOnce({})).toMatchObject(SAID);
+      });
+
       it('says so too when staff only pressed "Try again now", because that makes no order', async () => {
         expect(await pressAtOnce({ newOrder: FINISH_ONLY })).toMatchObject(SAID);
       });

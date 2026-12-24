@@ -641,6 +641,24 @@ describe('the timed check starts a lost booking again (D19)', () => {
       expect((await jobOf(job.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }, { result: 'BOOKED' }]);
     });
 
+    it('stays open too when only an older booking is open that will leave it to one that has ended, and books it later with the new details', async () => {
+      await addDraft(DO_1, {});
+      const first = await pressAndLose([DO_1], 40);
+      const second = await pressAndLose([DO_1], 30, { ...DETAILS, weightG: 99_000 });
+      await deliver(second.message, erpWith({}), {});
+      expect((await jobOf(second.jobId)).parcels).toMatchObject([{ result: 'FAILED' }]);
+      await takeTurn(DO_1);
+      const { job } = await pressBook(erpWith({}), [DO_1], { details: { ...DETAILS, weightG: 2_000 }, settings: { BOOKING_QUEUE: fullQueue } });
+      expect(job).toMatchObject({ finishedAt: null, parcels: [] });
+      await owner`TRUNCATE tms.parcel_turns`;
+      await makeOlder(job.jobId, 16);
+      await runTimer(erpWith({}));
+      for (const message of queued) await deliver(message, erpWith({}), {});
+      expect((await jobOf(first.jobId)).parcels).toMatchObject([{ error: { message: BOOKED_AGAIN } }]);
+      expect((await jobOf(job.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_weight_g: 2_000, courier_last_error_kind: null });
+    });
+
     it('stays open too when the earlier booking is leaving it to this one at that very moment', async () => {
       await addDraft(DO_1, {});
       await addDraft(DO_2, {});
