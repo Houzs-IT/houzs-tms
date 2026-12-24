@@ -77,12 +77,10 @@ export class SpxCourier implements Courier {
   readonly statuses = SPX_STATUSES;
   readonly #account: SpxAccount;
   readonly #client: SpxClient;
-  readonly #now: () => Date;
 
   constructor(options: { account: SpxAccount; fetch: typeof fetch; now: () => Date }) {
     this.#account = options.account;
     this.#client = new SpxClient(options);
-    this.#now = options.now;
   }
 
   async pickupSlots(): Promise<Answer<PickupSlot[]>> {
@@ -132,7 +130,7 @@ export class SpxCourier implements Courier {
         const { failure } = answer.refusal;
         return { id, result: failure.rawCode === SpxErrorCode.NOT_FOUND ? ok(null) : failed(failure) };
       }
-      const parcel = foundParcelFrom(answer.entry, this.#now());
+      const parcel = foundParcelFrom(answer.entry);
       return { id, result: parcel === null ? failed(unreadable({ status_code: answer.entry['status_code'] })) : ok(parcel) };
     });
   }

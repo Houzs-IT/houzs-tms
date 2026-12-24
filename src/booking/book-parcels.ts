@@ -28,10 +28,11 @@ import {
   saveUnfinished,
   type ClaimedOrder,
   type DeliveryOrderRow,
+  type LastAttempt,
   type ParcelDetails,
 } from '../db/courier-orders';
 import { findCourierSettings } from '../db/courier-settings';
-import { DoStatus } from '../db/schema';
+import { AttemptOutcome, DoStatus, type SentOrder } from '../db/schema';
 import { keepTurns, releaseTurns, takeTurns } from '../db/parcel-turns';
 import { findStatusEvents, markEventsProcessed, type StatusEventRow } from '../db/status-events';
 import { ErpFailure, type ErpDecision } from '../erp/client';
@@ -62,6 +63,8 @@ interface SystemFailure {
 
 const CUT_OFF_AFTER_SECONDS = 5 * 60;
 const NEW_ORDER_MAY_BE_HIDDEN_SECONDS = 60;
+
+const mayBeHidden = ({ bookedAt }: DeliveryOrderRow) => bookedAt !== null && Date.now() - bookedAt.getTime() < NEW_ORDER_MAY_BE_HIDDEN_SECONDS * 1_000;
 
 const BEING_BOOKED = 'This parcel is being booked right now. Please check again in a moment.';
 const ORDER_WAS_CANCELLED = 'The courier order was cancelled. Make a new parcel.';
@@ -100,6 +103,12 @@ const isUnfinished = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
   row.doStatus === DoStatus.DRAFT || row.lastErrorKind !== null || events.some((event) => isOfParcel(row, event) && event.processedAt === null);
 
 const isCancelled = (row: DeliveryOrderRow) => row.courierStatus === CourierStatus.CANCELLED || row.doStatus === DoStatus.CANCELLED;
+
+function notUsed(last: LastAttempt | undefined): { pickupSlot: PickupSlot; details: SentOrder } | null {
+  if (last === undefined || last.request === null || last.outcome === AttemptOutcome.OK) return null;
+  const { start, end } = last.request.pickupSlot;
+  return { pickupSlot: { start: new Date(start), end: new Date(end) }, details: last.request };
+}
 
 const resultOf = (doId: string, row: DeliveryOrderRow | undefined, verdict: Verdict, note: string | null): BookingResult => ({
   doId,
@@ -194,7 +203,7 @@ class Booking {
         continue;
       }
       const found = answer.value;
-      if (found === null) await this.#leaveUnfinished(row, hasNoOrder(code));
+      if (found === null) await this.#leaveUnfinished(row, mayBeHidden(row) ? erpNotUpdated(code) : hasNoOrder(code));
       else await inCompany((db) => saveFoundStatus(db, companyId, row.id, code, found));
     }
   }
@@ -385,7 +394,7 @@ class Booking {
       const ofParcel = events.filter((event) => isOfParcel(row, event));
       const now = row.courierStatusAt ?? new Date();
       const pickedUpAt = ofParcel.find(({ courier, status, statusCode }) => isCollected(courier, status, statusCode))?.occurredAt ?? now;
-      const deliveredAt = ofParcel.find(({ status }) => status === CourierStatus.DELIVERED)?.occurredAt ?? null;
+      const deliveredAt = ofParcel.find(({ status }) => status === CourierStatus.DELIVERED)?.occurredAt ?? (row.courierStatus === CourierStatus.DELIVERED ? now : null);
       const answer = await this.#tellErpOfShipping(row.id, pickedUpAt, deliveredAt);
       if (answer.ok) {
         await inCompany(async (db) => {
@@ -478,7 +487,8 @@ class Booking {
 
   async #results(): Promise<BookingResult[]> {
     const { inCompany, companyId } = this.#context;
-    const rows = new Map((await inCompany((db) => findDeliveryOrders(db, companyId, this.#doIds))).map((row) => [row.id, row]));
+    const [found, attempts] = await inCompany(async (db) => [await findDeliveryOrders(db, companyId, this.#doIds), await findLastAttempts(db, companyId, this.#doIds)] as const);
+    const rows = new Map(found.map((row) => [row.id, row]));
     const pickupSlot = this.#request.newOrder?.pickupSlot ?? null;
     return this.#request.parcels
       .filter(({ doId }) => !this.#busy.has(doId))
@@ -486,7 +496,9 @@ class Booking {
         const row = rows.get(doId);
         const verdict = this.#verdicts.get(doId) ?? failed('This delivery order was not found.');
         const hasOrder = verdict.result === BookingOutcome.BOOKED || verdict.result === BookingOutcome.ERP_PENDING;
-        const note = hasOrder && row?.courier ? noteFor(nameOf(row.courier), row, { pickupSlot, details }) : null;
+        const unused = notUsed(attempts.get(doId));
+        const asked = { pickupSlot: pickupSlot ?? unused?.pickupSlot ?? null, details: details ?? unused?.details ?? null };
+        const note = hasOrder && row?.courier ? noteFor(nameOf(row.courier), row, asked) : null;
         return resultOf(doId, row, verdict, note);
       });
   }

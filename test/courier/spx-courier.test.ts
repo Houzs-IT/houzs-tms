@@ -209,11 +209,11 @@ describe('SPX history, fees and labels', () => {
   async function historyOf(fields: Record<string, unknown>) {
     const { spx, courier } = setUp();
     spx.replies.set('batch_search_order', tracked(fields));
-    return valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))?.history.map(({ statusCode, occurredAt }) => [statusCode, occurredAt.getTime()]);
+    return valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))?.history.map(({ statusCode, occurredAt }) => [statusCode, occurredAt?.getTime() ?? null]);
   }
 
-  it('gives the current status the time we asked when SPX has no route yet, as it may just after a create', async () => {
-    expect(await historyOf({ status_code: '1001', routes: [] })).toEqual([['1001', NOW.getTime()]]);
+  it('gives the current status no time when SPX has no route yet, as it may just after a create', async () => {
+    expect(await historyOf({ status_code: '1001', routes: [] })).toEqual([['1001', null]]);
   });
 
   it('says what an order was made with, in our units, and null for what SPX leaves out', async () => {

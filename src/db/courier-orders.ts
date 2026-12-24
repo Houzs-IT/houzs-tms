@@ -21,6 +21,8 @@ export interface LastAttempt {
   isRunning: boolean;
   ageSeconds: number;
   secondsSinceAnswer: number;
+  outcome: AttemptOutcome;
+  request: SentOrder | null;
 }
 
 const errorColumns = (kind: CourierErrorKind, message: string) => ({ lastErrorKind: kind, lastErrorMessage: message });
@@ -50,6 +52,8 @@ export async function findLastAttempts(db: CompanyDatabase, companyId: number, d
       isRunning: sql<boolean>`(${createAttempts.outcome} = ${AttemptOutcome.NOT_SURE} AND ${createAttempts.errorMessage} IS NULL)`,
       ageSeconds: sql<number>`extract(epoch FROM now() - ${createAttempts.createdAt})::int`,
       secondsSinceAnswer: sql<number>`extract(epoch FROM now() - coalesce(${createAttempts.answeredAt}, ${createAttempts.createdAt}))::int`,
+      outcome: createAttempts.outcome,
+      request: createAttempts.request,
     })
     .from(createAttempts)
     .where(and(eq(createAttempts.companyId, companyId), inArray(createAttempts.deliveryOrderId, doIds)))
@@ -180,7 +184,7 @@ export interface ExistingOrder {
   trackingNo: string;
   status: CourierStatus;
   statusCode: string | null;
-  statusAt: Date;
+  statusAt: Date | null;
   bookedAt: Date;
   feeEstimateSen: number | null;
 }

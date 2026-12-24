@@ -7,10 +7,10 @@ import type { SentOrder } from '../db/schema';
 import { saveLatestStatus, saveStatusEvents } from '../db/status-events';
 
 /** The latest status we know the meaning of, under the courier's latest code (D5). */
-export function latestStatus({ history }: FoundParcel): { status: CourierStatus; statusCode: string | null; statusAt: Date } {
+export function latestStatus({ history }: FoundParcel): { status: CourierStatus; statusCode: string | null; statusAt: Date | null } {
   const last = history.at(-1);
   const known = history.findLast(({ status }) => status !== null);
-  return { status: known?.status ?? CourierStatus.BOOKED, statusCode: last?.statusCode ?? null, statusAt: last?.occurredAt ?? new Date() };
+  return { status: known?.status ?? CourierStatus.BOOKED, statusCode: last?.statusCode ?? null, statusAt: last?.occurredAt ?? null };
 }
 
 /** Whether the courier has collected a parcel it knows. The whole history counts, because the last code can be one we do not know. */

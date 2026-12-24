@@ -1305,7 +1305,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the courier gave this status. Null without a status, or when the courier did not say when."
           },
           "needsAttention": {
             "type": "boolean",
