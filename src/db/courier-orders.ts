@@ -18,6 +18,7 @@ export interface ParcelDetails {
 /** The last attempt for a DO. One without an error message has no answer yet. */
 export interface LastAttempt {
   id: string;
+  createdAt: Date;
   isRunning: boolean;
   ageSeconds: number;
   secondsSinceAnswer: number;
@@ -73,6 +74,7 @@ export async function findLastAttempts(db: CompanyDatabase, companyId: number, d
     .selectDistinctOn([createAttempts.deliveryOrderId], {
       doId: createAttempts.deliveryOrderId,
       id: createAttempts.id,
+      createdAt: createAttempts.createdAt,
       isRunning: sql<boolean>`(${createAttempts.outcome} = ${AttemptOutcome.NOT_SURE} AND ${createAttempts.errorMessage} IS NULL)`,
       ageSeconds: sql<number>`extract(epoch FROM now() - ${createAttempts.createdAt})::int`,
       secondsSinceAnswer: sql<number>`extract(epoch FROM now() - coalesce(${createAttempts.answeredAt}, ${createAttempts.createdAt}))::int`,

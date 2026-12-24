@@ -45,6 +45,7 @@ const WITH_TRACKING = { courier_code: 'FAKE', courier_order_ref: 'DO-1', courier
 const RED = { courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' };
 const NO_PILLOW = 'SO-1 has no Pillow left to deliver.';
 const CONTACT_COURIER = 'This delivery order is cancelled, but the courier has already collected the parcel. Please contact the courier.';
+const BOOKED_AGAIN = 'This parcel was booked again after this. Please check the later booking.';
 const CANCELLED_ALERT = {
   kind: 'COURIER_PROBLEM',
   doId: DO_1,
@@ -284,6 +285,21 @@ describe('the timed check finishes what stopped half way (D19)', () => {
     expect(await owner`SELECT 1 FROM tms.parcel_turns`).toHaveLength(0);
   });
 
+  it('tells IT the first time it cannot finish a DO, with one key for each DO', async () => {
+    await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
+    await addDraft(DO_2, { ...WITH_TRACKING, courier_order_ref: 'DO-2', courier_tracking_no: 'TEST000000000002', ...RED });
+    vi.spyOn(FakeCourier.prototype, 'findOrders').mockRejectedValue(new Error('cannot be read'));
+    const erp = erpWith({});
+    await runTimer(erp);
+    const alertOf = (doNumber: string, doId: string) => ({
+      kind: 'CREATE_FAILED',
+      title: `Parcel ${doNumber} cannot be finished`,
+      body: `The courier may have an order for ${doNumber}, but the TMS fails each time it tries to finish it. It tries again every 15 minutes. The error is in the TMS log.`,
+      dedupeKey: `CREATE_FAILED:1:FINISH:${doId}`,
+    });
+    expect(erp.alerts()).toEqual([alertOf('DO-1', DO_1), alertOf('DO-2', DO_2)]);
+  });
+
   it('says so when a connection is not set up', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await runTimer(erpWith({}), { HYPERDRIVE: undefined });
@@ -331,7 +347,7 @@ describe('the timed check starts a lost booking again (D19)', () => {
     expect(queued).toEqual([lost.message]);
     await deliver(lost.message, erpWith({}), {});
     expect((await jobOf(lost.jobId)).parcels).toMatchObject([
-      { doId: DO_1, result: 'NOT_CONFIRMED', error: { message: 'This parcel was booked again after this. Please check the later booking.' } },
+      { doId: DO_1, result: 'NOT_CONFIRMED', error: { message: BOOKED_AGAIN } },
       { doId: DO_2, result: 'BOOKED' },
     ]);
     expect((await courierOrders()).map((order) => order['order_ref'] as string)).toEqual(['DO-2']);
@@ -355,7 +371,7 @@ describe('the timed check starts a lost booking again (D19)', () => {
     const later = await pressAndLose([DO_1], 1, { ...DETAILS, weightG: 99_000 });
     await deliver(later.message, erpWith({}), {});
     await deliver(lost.message, erpWith({}), {});
-    expect((await jobOf(lost.jobId)).parcels).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: 'This parcel was booked again after this. Please check the later booking.' } }]);
+    expect((await jobOf(lost.jobId)).parcels).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BOOKED_AGAIN } }]);
     expect(await courierOrders()).toEqual([]);
   });
 
@@ -366,6 +382,122 @@ describe('the timed check starts a lost booking again (D19)', () => {
     await deliver(message, erp, {});
     expect(await jobOf(jobId)).toMatchObject({ parcels: [{ result: 'CANCELLED', error: { message: NO_PILLOW } }] });
     expect(erp.alerts()).toEqual([CANCELLED_ALERT]);
+  });
+
+  it('puts the reason on the DO when the courier was switched off in the meantime', async () => {
+    await addDraft(DO_1, {});
+    const { message } = await pressAndLose([DO_1], 16);
+    await deliver(message, erpWith({}), { ACTIVE_COURIERS: {} });
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'DRAFT', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'Courier is not available yet, please contact IT.' });
+  });
+
+  describe('when the screen stops asking after 10 minutes', () => {
+    const endedAfter = async (minutes: number, confirm: (doIds: string[]) => Response) => {
+      await addDraft(DO_1, {});
+      const { message } = await pressAndLose([DO_1], minutes);
+      const erp = erpWith({ confirm });
+      await deliver(message, erp, {});
+      return erp.alerts();
+    };
+
+    it('rings staff about what happens after that', async () => {
+      expect(await endedAfter(10, goodsGone)).toEqual([CANCELLED_ALERT]);
+    });
+
+    it('rings nobody before that, because staff read it in the answer', async () => {
+      expect(await endedAfter(9, goodsGone)).toEqual([]);
+    });
+
+    it('rings when the 10 minutes end while the booking runs', async () => {
+      const passTwoMinutes = (doIds: string[]) => {
+        const now = Date.now() + 2 * 60_000;
+        vi.spyOn(Date, 'now').mockReturnValue(now);
+        return goodsGone(doIds);
+      };
+      expect(await endedAfter(9, passTwoMinutes)).toEqual([CANCELLED_ALERT]);
+    });
+  });
+
+  describe('for a DO that has an order with an earlier pickup day', () => {
+    const NOT_AS_ASKED = expect.stringMatching(/^SPX already has an order for this parcel\. The pickup is on 25 Dec 2026, 09:00 to 18:00\. Your choice of .+ was not used\.$/) as unknown;
+    const NOT_AS_ASKED_ALERT = { kind: 'COURIER_PROBLEM', dedupeKey: `COURIER_PROBLEM:${DO_1}:NOT_AS_ASKED`, body: NOT_AS_ASKED };
+    const orderOfThe25th = async () => {
+      await addCourierOrder('DO-1', 'PENDING_PICKUP');
+      await owner`UPDATE tms.fake_courier_orders SET pickup_date = '2026-12-25'`;
+    };
+
+    it('rings staff too when the DO was finished before the lost booking ran', async () => {
+      await addDraft(DO_1, { ...WITH_TRACKING, status: 'LOADED' });
+      const { message } = await pressAndLose([DO_1], 16);
+      const erp = erpWith({});
+      await deliver(message, erp, {});
+      expect(erp.alerts()).toMatchObject([NOT_AS_ASKED_ALERT]);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    });
+
+    it('keeps the text until the bell has rung, also when only the lost booking knows the other day', async () => {
+      await addUncertain(DO_1, { ...LONG_AGO, request: sentFor('25') }, { ...PICKUP, ...RED });
+      await orderOfThe25th();
+      const { message } = await pressAndLose([DO_1], 12);
+      const erp = erpWith({ alert: noAnswer });
+      await deliver(message, erp, {});
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_msg: NOT_AS_ASKED });
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_msg: NOT_AS_ASKED });
+      erp.rules.alert = null;
+      await runTimer(erp);
+      expect(erp.alerts()).toMatchObject([NOT_AS_ASKED_ALERT, NOT_AS_ASKED_ALERT, NOT_AS_ASKED_ALERT]);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    });
+
+    it('rings nobody again about what staff read in the answer', async () => {
+      await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
+      await orderOfThe25th();
+      const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: {} });
+      await deliver(messageOf(job), erpWith({ confirm: noAnswer }), {});
+      expect((await jobOf(job.jobId)).parcels).toMatchObject([{ result: 'ERP_PENDING', note: NOT_AS_ASKED }]);
+      const erp = erpWith({});
+      await runTimer(erp);
+      expect(erp.alerts()).toEqual([]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_kind: null });
+    });
+
+    it('leaves it to a booking that staff still wait for', async () => {
+      await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
+      await orderOfThe25th();
+      const { message, jobId } = await pressAndLose([DO_1], 5);
+      const erp = erpWith({});
+      await runTimer(erp);
+      await deliver(message, erp, {});
+      expect(erp.alerts()).toEqual([]);
+      expect((await jobOf(jobId)).parcels).toMatchObject([{ result: 'BOOKED', note: NOT_AS_ASKED }]);
+    });
+
+    it('rings nobody about the order of the last booking itself', async () => {
+      await addDraft(DO_1, {});
+      const { message } = await pressAndLose([DO_1], 12);
+      const down = erpWith({ confirm: noAnswer });
+      await deliver(message, down, {});
+      const erp = erpWith({});
+      await runTimer(erp);
+      expect([down.alerts(), erp.alerts()]).toEqual([[], []]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_kind: null });
+    });
+  });
+
+  it('books a DO itself when the later booking only said that someone else is booking it', async () => {
+    await addDraft(DO_1, {});
+    const first = await pressAndLose([DO_1], 6);
+    await owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${DO_1}, gen_random_uuid(), now() + interval '1 minute')`;
+    const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: { BOOKING_QUEUE: fullQueue } });
+    expect(job.parcels).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }]);
+    await owner`DELETE FROM tms.parcel_turns`;
+    await owner`UPDATE scm.delivery_orders SET courier_code = 'FAKE', courier_order_ref = 'DO-1', courier_last_error_kind = 'SYSTEM', courier_last_error_msg = ${NOT_YET}`;
+    await addAttempt(DO_1, { secondsAgo: 360, answeredSecondsAgo: null });
+    await runTimer(erpWith({}));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: 'DO-1', courier_last_error_msg: NOT_YET });
+    await deliver(first.message, erpWith({}), {});
+    expect((await jobOf(first.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }]);
   });
 
   describe('a DO whose lost booking will still be done', () => {
@@ -512,6 +644,31 @@ describe('a booking that fails each time (D19)', () => {
     expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
   });
 
+  it('leaves the reason of a booking that staff made while IT was being told', async () => {
+    const { jobId } = await pressTwo(60);
+    const reason = 'Customer phone number is not a valid Malaysian number.';
+    const refusedMeanwhile = async () => {
+      await owner`INSERT INTO tms.booking_jobs (company_id, requested_by, request) SELECT company_id, requested_by, request FROM tms.booking_jobs`;
+      await owner`UPDATE scm.delivery_orders SET courier_last_error_kind = 'DATA', courier_last_error_msg = ${reason} WHERE id = ${DO_1}`;
+      return Response.json({ sent: true, alreadySent: false });
+    };
+    await runTimer(erpWith({ alert: refusedMeanwhile }));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_msg: reason });
+    expect((await jobOf(jobId)).parcels[0]).toMatchObject({ doId: DO_1, result: 'NOT_CONFIRMED', error: { message: BOOKED_AGAIN } });
+  });
+
+  it('is given up as well when two parcels break after the courier was asked', async () => {
+    await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT always_fails`;
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT always_fails CHECK (courier_last_error_kind IS DISTINCT FROM 'DATA')`;
+    await addDraft(DO_1, { postcode: '00001' });
+    await addDraft(DO_2, { postcode: '00001' });
+    const { jobId } = await pressAndLose([DO_1, DO_2], 60);
+    const erp = erpWith({});
+    await runTimer(erp);
+    expect(erp.alerts()).toMatchObject([{ kind: 'CREATE_FAILED', body: expect.stringContaining('gave up on DO-1, DO-2.') as unknown }]);
+    expect(await jobOf(jobId)).toMatchObject({ finishedAt: expect.any(String) as unknown, parcels: [{ result: 'NOT_CONFIRMED' }, { result: 'NOT_CONFIRMED' }] });
+  });
+
   it('is given up after the time the company chose, and only for that company', async () => {
     await owner`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${COMPANY_2990.id}, 30)`;
     const { jobId } = await pressTwo(30);
@@ -527,6 +684,17 @@ describe('a booking that fails each time (D19)', () => {
     await owner`UPDATE tms.booking_jobs SET request = request || '{"courier": "GONE"}'`;
     await runTimer(erpWith({}));
     expect((await jobOf(jobId)).parcels).toMatchObject([{ result: 'FAILED' }, { result: 'FAILED' }]);
+  });
+
+  it('names only the parcels that staff did not book again when the booking can no longer be read', async () => {
+    const { jobId } = await pressTwo(60);
+    await owner`UPDATE tms.booking_jobs SET request = request || '{"courier": "GONE"}'`;
+    await pressAndLose([DO_1], 5);
+    const erp = erpWith({});
+    await runTimer(erp);
+    expect(erp.alerts()).toMatchObject([{ body: expect.stringContaining('gave up on DO-2.') as unknown }]);
+    expect((await jobOf(jobId)).parcels).toMatchObject([{ doId: DO_1, error: { message: BOOKED_AGAIN } }, { doId: DO_2, result: 'FAILED' }]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
   });
 
   it('is tried once more before it is given up', async () => {

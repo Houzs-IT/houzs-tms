@@ -12,7 +12,7 @@ import {
 } from '../courier/courier';
 import { isCollected } from '../courier/status-label';
 import type { InCompany } from '../db/client';
-import { findDosWaiting } from '../db/booking-jobs';
+import { findDosWaiting, findLastPresses, type LastPress } from '../db/booking-jobs';
 import {
   COLLECTED_AFTER_CANCEL,
   claimDrafts,
@@ -40,7 +40,7 @@ import { findStatusEvents, markEventsProcessed, type StatusEventRow } from '../d
 import { ErpFailure, type ErpDecision } from '../erp/client';
 import { NOT_AVAILABLE, errorForLog } from '../routes/errors';
 import { adoptOrder, latestStatus, saveFoundStatus, wasCollected } from './adopt';
-import { BookingOutcome, type BookingResult } from './booking-result';
+import { BEING_BOOKED, BookingOutcome, type BookingResult } from './booking-result';
 import type { BookingContext } from './context';
 import { noteFor } from './note';
 import { orderFrom } from './order-from';
@@ -52,10 +52,24 @@ export interface BookingRequest {
   parcels: { doId: string; details: ParcelDetails | null }[];
 }
 
-/** How staff hear what they must know about a parcel that is done: in the answer to their press, or by the ERP's bell when nobody waits for an answer (D19). */
-export enum TellBy {
-  ANSWER = 'answer',
-  BELL = 'bell',
+/** Until when staff read the answer to their press, or null when nobody waits for one. After that they hear by the ERP's bell what they would have read (D19). */
+export type AnswerReadUntil = Date | null;
+
+/** Says that a booking broke. `unanswered` names the DOs whose orders went to the courier in this run without an answer being saved. */
+export class BookingStopped extends Error {
+  readonly unanswered: string[];
+
+  constructor(cause: Error, unanswered: string[]) {
+    super('the booking stopped', { cause });
+    this.name = 'BookingStopped';
+    this.unanswered = unanswered;
+  }
+}
+
+interface Wish {
+  pickupSlot: PickupSlot | null;
+  details: ParcelDetails | SentOrder | null;
+  isTold: boolean;
 }
 
 interface Verdict {
@@ -74,7 +88,6 @@ const NEW_ORDER_MAY_BE_HIDDEN_SECONDS = 60;
 
 const mayBeHidden = ({ bookedAt }: DeliveryOrderRow) => bookedAt !== null && Date.now() - bookedAt.getTime() < NEW_ORDER_MAY_BE_HIDDEN_SECONDS * 1_000;
 
-const BEING_BOOKED = 'This parcel is being booked right now. Please check again in a moment.';
 const BOOKED_AGAIN = 'This parcel was booked again after this. Please check the later booking.';
 const ORDER_WAS_CANCELLED = 'The courier order was cancelled. Make a new parcel.';
 
@@ -122,6 +135,9 @@ function notUsed(last: LastAttempt | undefined): { pickupSlot: PickupSlot; detai
   return { pickupSlot: { start: new Date(start), end: new Date(end) }, details: last.request };
 }
 
+const notUsedPress = (press: LastPress | undefined, last: LastAttempt | undefined): LastPress | undefined =>
+  press !== undefined && last?.outcome === AttemptOutcome.OK && last.createdAt >= press.createdAt ? undefined : press;
+
 const resultOf = (doId: string, row: DeliveryOrderRow | undefined, verdict: Verdict, note: string | null): BookingResult => ({
   doId,
   doNumber: row?.doNumber ?? null,
@@ -135,18 +151,19 @@ class Booking {
   readonly #context: BookingContext;
   readonly #request: BookingRequest;
   readonly #doIds: string[];
-  readonly #tellBy: TellBy;
+  readonly #answerReadUntil: AnswerReadUntil;
   readonly #source: EventSource;
   readonly #verdicts = new Map<string, Verdict>();
   readonly #busy = new Set<string>();
+  readonly #unanswered = new Set<string>();
   readonly #knownAlive = new Set<string>();
   readonly #doNumbers = new Map<string, string>();
   readonly #systemFailures: SystemFailure[] = [];
 
-  constructor(context: BookingContext, request: BookingRequest, tellBy: TellBy) {
+  constructor(context: BookingContext, request: BookingRequest, answerReadUntil: AnswerReadUntil) {
     this.#context = context;
     this.#request = request;
-    this.#tellBy = tellBy;
+    this.#answerReadUntil = answerReadUntil;
     this.#doIds = request.parcels.map(({ doId }) => doId);
     this.#source = typeof context.actor === 'number' ? EventSource.MANUAL : EventSource.HOURLY_CHECK;
   }
@@ -157,9 +174,14 @@ class Booking {
       return { results, busy: [...this.#busy] };
     } catch (error) {
       const deliveryOrders = this.#doIds.map((doId) => this.#doNumbers.get(doId) ?? doId);
-      console.error({ event: 'booking-stopped', deliveryOrders, ...(error instanceof Error ? errorForLog(error) : { reason: 'unknown' }) });
-      throw error;
+      const cause = error instanceof Error ? error : new Error('unknown');
+      console.error({ event: 'booking-stopped', deliveryOrders, ...errorForLog(cause) });
+      throw new BookingStopped(cause, [...this.#unanswered]);
     }
+  }
+
+  #isAnswerRead(): boolean {
+    return this.#answerReadUntil !== null && Date.now() < this.#answerReadUntil.getTime();
   }
 
   async #book(): Promise<BookingResult[]> {
@@ -279,6 +301,14 @@ class Booking {
     }
   }
 
+  async #failBySystem(drafts: DeliveryOrderRow[], message: string): Promise<void> {
+    const { inCompany, companyId } = this.#context;
+    for (const { id } of drafts) {
+      await inCompany((db) => saveProblem(db, companyId, id, { kind: CourierErrorKind.SYSTEM, message }));
+      this.#verdicts.set(id, failedBySystem(message));
+    }
+  }
+
   async #send(drafts: DeliveryOrderRow[]): Promise<void> {
     const { inCompany, companyId, erp, actor, couriers } = this.#context;
     const { newOrder, parcels } = this.#request;
@@ -289,16 +319,12 @@ class Booking {
     const { pickupSlot } = newOrder;
     const courier = couriers.forNewOrders(newOrder.courier);
     if (courier === null) {
-      for (const { id } of drafts) this.#verdicts.set(id, failedBySystem(NOT_AVAILABLE));
+      await this.#failBySystem(drafts, NOT_AVAILABLE);
       return;
     }
     const contents = await erp.parcelContents(drafts.map(({ id }) => id));
     if (!contents.ok) {
-      const message = contents.failure === ErpFailure.REFUSED ? NOT_AVAILABLE : NOTHING_SENT;
-      for (const { id } of drafts) {
-        await inCompany((db) => saveProblem(db, companyId, id, { kind: CourierErrorKind.SYSTEM, message }));
-        this.#verdicts.set(id, failedBySystem(message));
-      }
+      await this.#failBySystem(drafts, contents.failure === ErpFailure.REFUSED ? NOT_AVAILABLE : NOTHING_SENT);
       return;
     }
     const detailsOf = new Map(parcels.map(({ doId, details }) => [doId, details]));
@@ -337,6 +363,7 @@ class Booking {
       return { claimed: claim.claimed, refused: allProblems };
     });
 
+    for (const { doId } of claimed) this.#unanswered.add(doId);
     for (const { doId, problem } of refused) this.#verdicts.set(doId, failed(problem));
     const taken = new Set([...claimed, ...refused].map(({ doId }) => doId));
     for (const { id } of drafts) if (!taken.has(id)) this.#busy.add(id);
@@ -386,6 +413,7 @@ class Booking {
       await Promise.all(claimed.map(save));
     });
     for (const { claim, found } of foundLater) await this.#adopt(claim.doId, code, found);
+    for (const { doId } of claimed) this.#unanswered.delete(doId);
   }
 
   async #finish(rows: DeliveryOrderRow[]): Promise<void> {
@@ -393,14 +421,16 @@ class Booking {
     const toCancel: { row: DeliveryOrderRow; reason: string }[] = [];
     const toConfirm: DeliveryOrderRow[] = [];
     const toShip: DeliveryOrderRow[] = [];
+    const done: DeliveryOrderRow[] = [];
     const events = await this.#eventsOf(rows);
     for (const row of rows) {
       if (row.courierStatus === CourierStatus.CANCELLED) toCancel.push({ row, reason: row.cancelReason ?? ORDER_WAS_CANCELLED });
       else if (row.doStatus === DoStatus.CANCELLED) toCancel.push({ row, reason: DO_IS_CANCELLED });
-      else if (!isUnfinished(row, events)) this.#verdicts.set(row.id, BOOKED);
+      else if (!isUnfinished(row, events)) done.push(row);
       else if (hasCollected(row, events)) toShip.push(row);
       else toConfirm.push(row);
     }
+    await this.#close(done);
     await this.#ship(toShip);
     if (toConfirm.length > 0) {
       const answer = await erp.confirmDos(toConfirm.map(({ id }) => id));
@@ -420,35 +450,47 @@ class Booking {
     const { inCompany, companyId } = this.#context;
     const untold = await this.#ringNotes(rows);
     for (const [doId, note] of untold) await inCompany((db) => saveUnfinished(db, companyId, [doId], note));
-    const closed = rows.map(({ id }) => id).filter((id) => !untold.has(id));
+    const closed = rows.filter(({ id, lastErrorKind }) => lastErrorKind !== null && !untold.has(id)).map(({ id }) => id);
     if (closed.length > 0) await inCompany((db) => clearErrors(db, companyId, closed));
     for (const { id } of rows) this.#verdicts.set(id, BOOKED);
   }
 
   async #ringNotes(rows: DeliveryOrderRow[]): Promise<Map<string, string>> {
-    const { inCompany, companyId } = this.#context;
     const untold = new Map<string, string>();
-    const toTell = this.#tellBy === TellBy.BELL ? rows.filter(({ lastErrorKind }) => lastErrorKind !== null) : [];
-    if (toTell.length === 0) return untold;
-    const attempts = await inCompany((db) =>
-      findLastAttempts(
-        db,
-        companyId,
-        toTell.map(({ id }) => id),
-      ),
-    );
+    const toTell = this.#isAnswerRead() ? [] : rows.filter(({ lastErrorKind }) => this.#request.newOrder !== null || lastErrorKind !== null);
+    const wishes = await this.#wishesOf(toTell);
     for (const row of toTell) {
-      const note = this.#noteOn(row, attempts.get(row.id));
+      const wish = wishes.get(row.id);
+      const note = wish === undefined || wish.isTold ? null : this.#noteOn(row, wish);
       if (note !== null && !(await this.#ring(row, { about: 'NOT_AS_ASKED', title: 'check the courier order', body: note }))) untold.set(row.id, note);
     }
     return untold;
   }
 
-  #noteOn(row: DeliveryOrderRow, last: LastAttempt | undefined): string | null {
-    if (row.courier === null) return null;
-    const unused = notUsed(last);
-    const details = this.#request.parcels.find(({ doId }) => doId === row.id)?.details;
-    return noteFor(nameOf(row.courier), row, { pickupSlot: this.#request.newOrder?.pickupSlot ?? unused?.pickupSlot ?? null, details: details ?? unused?.details ?? null });
+  async #wishesOf(rows: DeliveryOrderRow[]): Promise<Map<string, Wish>> {
+    if (rows.length === 0) return new Map();
+    const { inCompany, companyId } = this.#context;
+    const { newOrder, parcels } = this.#request;
+    const ids = rows.map(({ id }) => id);
+    const [attempts, presses] = await inCompany(
+      async (db) => [await findLastAttempts(db, companyId, ids), newOrder === null ? await findLastPresses(db, companyId, ids) : new Map<string, LastPress>()] as const,
+    );
+    const detailsOf = new Map(parcels.map(({ doId, details }) => [doId, details]));
+    const wishOf = (doId: string): Wish => {
+      const attempt = attempts.get(doId);
+      const unused = notUsed(attempt);
+      const press = notUsedPress(presses.get(doId), attempt);
+      return {
+        pickupSlot: newOrder?.pickupSlot ?? press?.pickupSlot ?? unused?.pickupSlot ?? null,
+        details: detailsOf.get(doId) ?? press?.details ?? unused?.details ?? null,
+        isTold: press?.isTold ?? false,
+      };
+    };
+    return new Map(ids.map((doId) => [doId, wishOf(doId)]));
+  }
+
+  #noteOn(row: DeliveryOrderRow, wish: Wish | undefined): string | null {
+    return row.courier === null || wish === undefined ? null : noteFor(nameOf(row.courier), row, wish);
   }
 
   async #ring({ id, doNumber }: DeliveryOrderRow, { about, title, body }: { about: string; title: string; body: string }): Promise<boolean> {
@@ -541,7 +583,7 @@ class Booking {
         continue;
       }
       const isNews = reason !== DO_IS_CANCELLED && (row.doStatus !== DoStatus.CANCELLED || row.lastErrorKind !== null);
-      const isTold = this.#tellBy === TellBy.ANSWER || !isNews || (await this.#ring(row, { about: 'CANCELLED', title: 'cancelled', body: `${reason} The TMS cancelled this parcel by itself.` }));
+      const isTold = this.#isAnswerRead() || !isNews || (await this.#ring(row, { about: 'CANCELLED', title: 'cancelled', body: `${reason} The TMS cancelled this parcel by itself.` }));
       await inCompany((db) => (isTold ? clearErrors(db, companyId, [row.id]) : saveUnfinished(db, companyId, [row.id], reason)));
       this.#verdicts.set(row.id, cancelled(reason));
     }
@@ -557,7 +599,8 @@ class Booking {
 
   async #results(): Promise<BookingResult[]> {
     const { inCompany, companyId } = this.#context;
-    const [found, attempts] = await inCompany(async (db) => [await findDeliveryOrders(db, companyId, this.#doIds), await findLastAttempts(db, companyId, this.#doIds)] as const);
+    const found = await inCompany((db) => findDeliveryOrders(db, companyId, this.#doIds));
+    const wishes = await this.#wishesOf(found);
     const rows = new Map(found.map((row) => [row.id, row]));
     return this.#request.parcels
       .filter(({ doId }) => !this.#busy.has(doId))
@@ -565,22 +608,16 @@ class Booking {
         const row = rows.get(doId);
         const verdict = this.#verdicts.get(doId) ?? failed(NOT_FOUND);
         const hasOrder = verdict.result === BookingOutcome.BOOKED || verdict.result === BookingOutcome.ERP_PENDING;
-        return resultOf(doId, row, verdict, hasOrder && row !== undefined ? this.#noteOn(row, attempts.get(doId)) : null);
+        return resultOf(doId, row, verdict, hasOrder && row !== undefined ? this.#noteOn(row, wishes.get(doId)) : null);
       });
   }
 }
 
-async function notDoneHere({ inCompany, companyId }: BookingContext, doIds: string[], message: string): Promise<BookingResult[]> {
-  if (doIds.length === 0) return [];
-  const rows = new Map((await inCompany((db) => findDeliveryOrders(db, companyId, doIds))).map((row) => [row.id, row]));
-  return doIds.map((doId) => resultOf(doId, rows.get(doId), notConfirmed(message), null));
-}
+/** The answer for a DO that someone else is working on, or whose booking was cut off a moment ago. */
+export const beingBooked = (doId: string, row: DeliveryOrderRow | undefined): BookingResult => resultOf(doId, row, notConfirmed(BEING_BOOKED), null);
 
-/** The answer for DOs that someone else is working on, or whose booking was cut off a moment ago. */
-export const beingBooked = (context: BookingContext, doIds: string[]): Promise<BookingResult[]> => notDoneHere(context, doIds, BEING_BOOKED);
-
-/** The answer for DOs that staff booked again after the booking that is asked about. */
-export const bookedAgain = (context: BookingContext, doIds: string[]): Promise<BookingResult[]> => notDoneHere(context, doIds, BOOKED_AGAIN);
+/** The answer for a DO that staff booked again after the booking that is asked about. */
+export const bookedAgain = (doId: string, row: DeliveryOrderRow | undefined): BookingResult => resultOf(doId, row, notConfirmed(BOOKED_AGAIN), null);
 
 function standingOf(row: DeliveryOrderRow | undefined): Verdict {
   if (row === undefined) return failed(NOT_FOUND);
@@ -596,7 +633,7 @@ export const gaveUpOn = (doId: string, row: DeliveryOrderRow | undefined): Booki
  * Books the DOs that nobody else is working on, one result for each (D24). A step that was done before is not done again, so it is safe to repeat.
  * `busy` names the DOs without a result, which must be tried again later.
  */
-export async function bookParcels(context: BookingContext, request: BookingRequest, tellBy: TellBy): Promise<{ results: BookingResult[]; busy: string[] }> {
+export async function bookParcels(context: BookingContext, request: BookingRequest, answerReadUntil: AnswerReadUntil): Promise<{ results: BookingResult[]; busy: string[] }> {
   const { inCompany, companyId } = context;
   const holder = crypto.randomUUID();
   const asked = request.parcels.map(({ doId }) => doId);
@@ -610,7 +647,7 @@ export async function bookParcels(context: BookingContext, request: BookingReque
     });
   try {
     const mine = { ...request, parcels: request.parcels.filter(({ doId }) => taken.includes(doId)) };
-    const { results, busy } = await new Booking({ ...context, inCompany: whileHolding }, mine, tellBy).run();
+    const { results, busy } = await new Booking({ ...context, inCompany: whileHolding }, mine, answerReadUntil).run();
     return { results, busy: [...busy, ...others] };
   } finally {
     await inCompany((db) => releaseTurns(db, companyId, taken, holder)).catch((error: unknown) => {

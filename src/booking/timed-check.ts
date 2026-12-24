@@ -1,10 +1,9 @@
 import { findLostJobs, type BookingJobRow } from '../db/booking-jobs';
 import { findCompanySettings } from '../db/company-settings';
-import { findUnfinishedDoIds } from '../db/courier-orders';
+import { findDeliveryOrders, findUnfinishedDoIds } from '../db/courier-orders';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
 import { bookEach } from './book-each';
-import { TellBy } from './book-parcels';
 import { SystemActor, bookingContextFor, type BookingBindings, type BookingContext } from './context';
 import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
 
@@ -21,11 +20,25 @@ async function logFailure(companyCode: string, work: () => Promise<void>): Promi
   }
 }
 
+async function tellItOf({ inCompany, companyId, erp }: BookingContext, failed: string[]): Promise<void> {
+  if (failed.length === 0) return;
+  for (const { id, doNumber } of await inCompany((db) => findDeliveryOrders(db, companyId, failed))) {
+    await erp.alertCreateFailed({
+      title: `Parcel ${doNumber} cannot be finished`,
+      body: `The courier may have an order for ${doNumber}, but the TMS fails each time it tries to finish it. It tries again every 15 minutes. The error is in the TMS log.`,
+      dedupeKey: `CREATE_FAILED:${String(companyId)}:FINISH:${id}`,
+    });
+  }
+}
+
 async function finishParcels(context: BookingContext): Promise<void> {
   const { inCompany, companyId } = context;
   const doIds = await inCompany((db) => findUnfinishedDoIds(db, companyId));
   const parcels = doIds.map((doId) => ({ doId, details: null }));
-  for (let start = 0; start < parcels.length; start += MAX_PARCELS) await bookEach(context, { newOrder: null, parcels: parcels.slice(start, start + MAX_PARCELS) }, TellBy.BELL);
+  for (let start = 0; start < parcels.length; start += MAX_PARCELS) {
+    const { failed } = await bookEach(context, { newOrder: null, parcels: parcels.slice(start, start + MAX_PARCELS) }, null);
+    await tellItOf(context, failed);
+  }
 }
 
 async function startAgain({ companyId, companyCode }: BookingContext, bindings: TimedCheckBindings, { id: jobId, requestedBy, createdAt }: BookingJobRow, retryMinutes: number): Promise<void> {

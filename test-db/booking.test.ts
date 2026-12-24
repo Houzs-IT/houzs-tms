@@ -386,6 +386,7 @@ describe('POST /api/tms/parcels/book', () => {
     expect(results.map(({ result }) => result)).toEqual(['FAILED', 'BOOKED', 'BOOKED']);
     expect(results[0]?.error).toEqual({ kind: 'SYSTEM', message: 'Courier is not available yet, please contact IT.' });
     expect(await courierOrders()).toHaveLength(2);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: null, courier_last_error_kind: 'SYSTEM', courier_last_error_msg: results[0]?.error?.message });
   });
 
   it('leaves the row red when it is cut off between the courier and the ERP', async () => {
