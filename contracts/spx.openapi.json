@@ -1,0 +1,2950 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "SPX Express Open API, Malaysia",
+    "version": "2026-12-24",
+    "summary": "What SPX documents for its Open API, so nobody has to open its website.",
+    "description": "Written by us from the public SPX pages as they were on 2026-12-24. SPX does not publish this file, and nothing in it was tried with a real key. Where SPX contradicts itself, the field says so. When SPX and this file differ, SPX is right: correct the file.\n\nEvery call is a POST with a JSON body. Codes and statuses are in the schemas RetCode and StatusCode.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Proprietary"
+    }
+  },
+  "externalDocs": {
+    "url": "https://spx.com.my/integration/en/guide/e6e003bee16442ae9eba530b8fb206c0",
+    "description": "SPX guide"
+  },
+  "servers": [
+    {
+      "url": "https://test-stable.spx.com.my",
+      "description": "Test"
+    },
+    {
+      "url": "https://spx.com.my",
+      "description": "Live"
+    }
+  ],
+  "security": [
+    {
+      "appId": [],
+      "checkSign": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Orders",
+      "description": "Create, find, change, cancel and label orders."
+    },
+    {
+      "name": "Fees",
+      "description": "Estimated and charged fees."
+    },
+    {
+      "name": "Account",
+      "description": "SPX users."
+    },
+    {
+      "name": "Address",
+      "description": "Places SPX knows."
+    },
+    {
+      "name": "Webhooks",
+      "description": "Messages SPX sends to us. SPX sets our address when it gives us the app id."
+    }
+  ],
+  "paths": {
+    "/open/api/v1/order/get_pickup_time": {
+      "post": {
+        "operationId": "getPickupTimeslots",
+        "summary": "1.1 Get Pickup Timeslot",
+        "tags": [
+          "Orders"
+        ],
+        "description": "The pickup days and slots we can book now.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/21db79b2b40f4f54958c99fe04a4754d",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "service_type"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "service_type": {
+                    "type": "integer",
+                    "description": "1: standard service.",
+                    "enum": [
+                      1
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "array",
+                      "description": "The page calls it an object, its example is a list.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string",
+                            "description": "The day, as DD-MM-YYYY.",
+                            "examples": [
+                              "05-08-2022"
+                            ]
+                          },
+                          "pickup_time": {
+                            "type": "integer",
+                            "description": "The day in Unix seconds. Send it back as pickup_time. The page calls it a string, its example is a number."
+                          },
+                          "slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "pickup_time_range_id": {
+                                  "type": "integer",
+                                  "description": "Send it back as pickup_time_range_id."
+                                },
+                                "pickup_time_range": {
+                                  "type": "string",
+                                  "description": "The slot in words.",
+                                  "examples": [
+                                    "10:00 - 19:00"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_create_order": {
+      "post": {
+        "operationId": "createOrders",
+        "summary": "1.2 Create Order",
+        "tags": [
+          "Orders"
+        ],
+        "description": "Creates up to 100 orders and gives each a tracking number. One order can fail while the others succeed: look in fail_list.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/a7968567680e4afeb379b65c9764be47",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "orders"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "orders": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "base_info",
+                        "sender_info",
+                        "fulfillment_info",
+                        "deliver_info",
+                        "parcel_info"
+                      ],
+                      "properties": {
+                        "order_id": {
+                          "type": "string",
+                          "description": "Our order reference. It cannot be used twice (13103).",
+                          "maxLength": 31
+                        },
+                        "base_info": {
+                          "type": "object",
+                          "required": [
+                            "service_type"
+                          ],
+                          "properties": {
+                            "service_type": {
+                              "type": "integer",
+                              "description": "1: standard service. 2: self collection, Taiwan only.",
+                              "enum": [
+                                1,
+                                2
+                              ]
+                            }
+                          }
+                        },
+                        "sender_info": {
+                          "type": "object",
+                          "required": [
+                            "sender_post_code",
+                            "sender_name",
+                            "sender_phone",
+                            "sender_detail_address"
+                          ],
+                          "properties": {
+                            "sender_state": {
+                              "type": "string",
+                              "description": "Sender state. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "sender_city": {
+                              "type": "string",
+                              "description": "Sender city. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "sender_post_code": {
+                              "type": "string",
+                              "description": "Sender postcode.",
+                              "maxLength": 6
+                            },
+                            "sender_longitude": {
+                              "type": "string",
+                              "description": "Sender longitude.",
+                              "maxLength": 16
+                            },
+                            "sender_latitude": {
+                              "type": "string",
+                              "description": "Sender latitude.",
+                              "maxLength": 16
+                            },
+                            "sender_name": {
+                              "type": "string",
+                              "description": "Sender name.",
+                              "maxLength": 64
+                            },
+                            "sender_phone": {
+                              "type": "string",
+                              "description": "Sender phone. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                              "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                            },
+                            "sender_detail_address": {
+                              "type": "string",
+                              "description": "Sender street address.",
+                              "maxLength": 256
+                            }
+                          }
+                        },
+                        "fulfillment_info": {
+                          "type": "object",
+                          "required": [
+                            "payment_role",
+                            "cod_collection",
+                            "collect_type"
+                          ],
+                          "properties": {
+                            "payment_role": {
+                              "type": "integer",
+                              "description": "1: sender pays. 2: receiver pays. Malaysia allows only 1.",
+                              "enum": [
+                                1,
+                                2
+                              ]
+                            },
+                            "cod_collection": {
+                              "type": "integer",
+                              "description": "0: no COD. 1: COD, for selected postcodes in Malaysia.",
+                              "enum": [
+                                0,
+                                1
+                              ]
+                            },
+                            "cod_amount": {
+                              "type": "number",
+                              "description": "COD amount with 2 decimals. Mandatory when cod_collection is 1. The limit shown is for Malaysia.",
+                              "maximum": 500
+                            },
+                            "collect_type": {
+                              "type": "integer",
+                              "description": "1: SPX picks up. 2: we drop off.",
+                              "enum": [
+                                1,
+                                2
+                              ]
+                            },
+                            "pickup_time": {
+                              "type": "integer",
+                              "description": "pickup_time of the day, from Get Pickup Timeslot, in Unix seconds. Mandatory for a pickup."
+                            },
+                            "pickup_time_range_id": {
+                              "type": "integer",
+                              "description": "pickup_time_range_id of the slot, from Get Pickup Timeslot. Mandatory for a pickup."
+                            },
+                            "pickup_time_range": {
+                              "type": "string",
+                              "description": "Text of the slot, from Get Pickup Timeslot."
+                            },
+                            "voucher_code": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "deliver_info": {
+                          "type": "object",
+                          "required": [
+                            "deliver_post_code",
+                            "deliver_name",
+                            "deliver_phone",
+                            "deliver_detail_address"
+                          ],
+                          "properties": {
+                            "deliver_state": {
+                              "type": "string",
+                              "description": "Customer state. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "deliver_city": {
+                              "type": "string",
+                              "description": "Customer city. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "deliver_post_code": {
+                              "type": "string",
+                              "description": "Customer postcode.",
+                              "maxLength": 6
+                            },
+                            "deliver_longitude": {
+                              "type": "string",
+                              "description": "Customer longitude.",
+                              "maxLength": 16
+                            },
+                            "deliver_latitude": {
+                              "type": "string",
+                              "description": "Customer latitude.",
+                              "maxLength": 16
+                            },
+                            "deliver_name": {
+                              "type": "string",
+                              "description": "Customer name.",
+                              "maxLength": 64
+                            },
+                            "deliver_phone": {
+                              "type": "string",
+                              "description": "Customer phone. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                              "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                            },
+                            "deliver_detail_address": {
+                              "type": "string",
+                              "description": "Customer street address.",
+                              "maxLength": 256
+                            },
+                            "deliver_instruction": {
+                              "type": "string",
+                              "description": "Note for the delivery.",
+                              "maxLength": 256
+                            }
+                          }
+                        },
+                        "parcel_info": {
+                          "type": "object",
+                          "required": [
+                            "parcel_weight",
+                            "parcel_item_name",
+                            "parcel_value"
+                          ],
+                          "properties": {
+                            "parcel_weight": {
+                              "type": "number",
+                              "description": "Weight in kg. The limits shown are for Malaysia.",
+                              "exclusiveMinimum": 0.1,
+                              "maximum": 30
+                            },
+                            "parcel_length": {
+                              "type": "number",
+                              "description": "Length in cm. The limit shown is for Malaysia.",
+                              "maximum": 125
+                            },
+                            "parcel_width": {
+                              "type": "number",
+                              "description": "Width in cm. The limit shown is for Malaysia.",
+                              "maximum": 125
+                            },
+                            "parcel_height": {
+                              "type": "number",
+                              "description": "Height in cm. The limit shown is for Malaysia.",
+                              "maximum": 125
+                            },
+                            "parcel_item_name": {
+                              "type": "string",
+                              "description": "What is in the parcel.",
+                              "maxLength": 256
+                            },
+                            "parcel_item_quantity": {
+                              "type": "integer",
+                              "description": "Number of items."
+                            },
+                            "parcel_value": {
+                              "type": "number",
+                              "description": "Value of the parcel, in ringgit."
+                            },
+                            "item_list": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "item_name"
+                                ],
+                                "properties": {
+                                  "item_id": {
+                                    "type": "integer",
+                                    "description": "An item SPX already knows. It fills in the other fields."
+                                  },
+                                  "item_name": {
+                                    "type": "string",
+                                    "description": "Item name."
+                                  },
+                                  "item_weight": {
+                                    "type": "string",
+                                    "description": "Item weight. Mandatory only with partial delivery."
+                                  },
+                                  "item_price": {
+                                    "type": "string",
+                                    "description": "Item price. Mandatory only with partial delivery."
+                                  },
+                                  "item_picture": {
+                                    "type": "string",
+                                    "description": "Link to a picture."
+                                  },
+                                  "item_quantity": {
+                                    "type": "integer",
+                                    "description": "Item quantity.",
+                                    "default": 1
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "return_info": {
+                          "type": "object",
+                          "description": "Where SPX brings a parcel back to. Optional as a whole.",
+                          "properties": {
+                            "return_state": {
+                              "type": "string",
+                              "description": "Return state. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "return_city": {
+                              "type": "string",
+                              "description": "Return city. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "return_post_code": {
+                              "type": "string",
+                              "description": "Return postcode.",
+                              "maxLength": 6
+                            },
+                            "return_longitude": {
+                              "type": "string",
+                              "description": "Return longitude.",
+                              "maxLength": 16
+                            },
+                            "return_latitude": {
+                              "type": "string",
+                              "description": "Return latitude.",
+                              "maxLength": 16
+                            },
+                            "return_name": {
+                              "type": "string",
+                              "description": "Return name.",
+                              "maxLength": 64
+                            },
+                            "return_phone": {
+                              "type": "string",
+                              "description": "Return phone. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                              "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                            },
+                            "return_detail_address": {
+                              "type": "string",
+                              "description": "Return street address.",
+                              "maxLength": 256
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "orders": {
+                          "type": "array",
+                          "description": "Orders that were created.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              },
+                              "order_id_link": {
+                                "type": "string",
+                                "description": "Public tracking link by our reference."
+                              },
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              },
+                              "tracking_link": {
+                                "type": "string",
+                                "description": "Public tracking link."
+                              },
+                              "r_first_sort_code": {
+                                "type": "string",
+                                "description": "Delivery sort code. Only when SPX switched it on for us."
+                              },
+                              "r_third_sort_code": {
+                                "type": "string",
+                                "description": "Delivery zone. Only when SPX switched it on for us."
+                              },
+                              "return_first_sort_code": {
+                                "type": "string",
+                                "description": "Return sort code. Only when SPX switched it on for us."
+                              },
+                              "estimated_shipping_fee": {
+                                "type": "number",
+                                "description": "Estimated fee in ringgit."
+                              },
+                              "basic_shipping_fee": {
+                                "type": "number"
+                              },
+                              "cod_service_fee": {
+                                "type": "number"
+                              },
+                              "insurance_service_fee": {
+                                "type": "number"
+                              },
+                              "vat_fee": {
+                                "type": "number"
+                              },
+                              "voucher_shipping_fee": {
+                                "type": "number"
+                              },
+                              "try_on_service_fee": {
+                                "type": "number"
+                              },
+                              "mutual_check_service_fee": {
+                                "type": "number"
+                              },
+                              "partial_delivery_service_fee": {
+                                "type": "number"
+                              }
+                            }
+                          }
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Orders that were not created.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              },
+                              "debug_msg": {
+                                "type": "string",
+                                "description": "The exact reason."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_search_order": {
+      "post": {
+        "operationId": "trackOrders",
+        "summary": "1.3 Track Order",
+        "tags": [
+          "Orders"
+        ],
+        "description": "Details and status history of up to 100 orders, without fees. Right after Create Order, and mostly in the first second, an order can be incomplete or missing (13251). SPX says to ask again after 1 to 3 seconds, a bit later each time, and not to use this call as proof that a new order does not exist.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/7e8c8f311828489180d126a7b4c4c8a9",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "tracking_no_list": {
+                    "type": "array",
+                    "description": "Tracking numbers.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  },
+                  "order_id_list": {
+                    "type": "array",
+                    "description": "Our order references.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  },
+                  "batch_no": {
+                    "type": "integer",
+                    "description": "A batch of Create Order V2. The two lists are optional with it."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "description": "The page calls it a list, its example is an object.",
+                      "properties": {
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              },
+                              "tracking_link": {
+                                "type": "string",
+                                "description": "Public tracking link."
+                              },
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              },
+                              "order_id_link": {
+                                "type": "string",
+                                "description": "Public tracking link by our reference."
+                              },
+                              "status": {
+                                "type": "string",
+                                "description": "Name of the current status."
+                              },
+                              "status_code": {
+                                "$ref": "#/components/schemas/StatusCode"
+                              },
+                              "base_info": {
+                                "type": "object",
+                                "properties": {
+                                  "service_type": {
+                                    "type": "integer",
+                                    "description": "1: standard service.",
+                                    "enum": [
+                                      1
+                                    ]
+                                  }
+                                }
+                              },
+                              "sender_info": {
+                                "type": "object",
+                                "properties": {
+                                  "sender_state": {
+                                    "type": "string"
+                                  },
+                                  "sender_city": {
+                                    "type": "string"
+                                  },
+                                  "sender_post_code": {
+                                    "type": "string"
+                                  },
+                                  "sender_longitude": {
+                                    "type": "string"
+                                  },
+                                  "sender_latitude": {
+                                    "type": "string"
+                                  },
+                                  "sender_name": {
+                                    "type": "string"
+                                  },
+                                  "sender_phone": {
+                                    "type": "string"
+                                  },
+                                  "sender_detail_address": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "fulfillment_info": {
+                                "type": "object",
+                                "properties": {
+                                  "payment_role": {
+                                    "type": "integer",
+                                    "description": "1: sender pays. 2: receiver pays."
+                                  },
+                                  "collect_type": {
+                                    "type": "integer",
+                                    "description": "1: SPX picks up. 2: we drop off."
+                                  },
+                                  "pickup_time": {
+                                    "type": "integer",
+                                    "description": "Booked pickup time in Unix seconds."
+                                  },
+                                  "pickup_time_range_id": {
+                                    "type": "integer",
+                                    "description": "Booked pickup slot."
+                                  },
+                                  "voucher_code": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "deliver_info": {
+                                "type": "object",
+                                "properties": {
+                                  "deliver_state": {
+                                    "type": "string"
+                                  },
+                                  "deliver_city": {
+                                    "type": "string"
+                                  },
+                                  "deliver_post_code": {
+                                    "type": "string"
+                                  },
+                                  "deliver_longitude": {
+                                    "type": "string"
+                                  },
+                                  "deliver_latitude": {
+                                    "type": "string"
+                                  },
+                                  "deliver_name": {
+                                    "type": "string"
+                                  },
+                                  "deliver_phone": {
+                                    "type": "string"
+                                  },
+                                  "deliver_detail_address": {
+                                    "type": "string"
+                                  },
+                                  "deliver_instruction": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "parcel_info": {
+                                "type": "object",
+                                "properties": {
+                                  "parcel_weight": {
+                                    "type": "number",
+                                    "description": "Weight in kg."
+                                  },
+                                  "parcel_length": {
+                                    "type": "number",
+                                    "description": "Length in cm."
+                                  },
+                                  "parcel_width": {
+                                    "type": "number",
+                                    "description": "Width in cm."
+                                  },
+                                  "parcel_height": {
+                                    "type": "number",
+                                    "description": "Height in cm."
+                                  },
+                                  "parcel_item_name": {
+                                    "type": "string"
+                                  },
+                                  "parcel_item_quantity": {
+                                    "type": "integer"
+                                  },
+                                  "parcel_value": {
+                                    "type": "number"
+                                  }
+                                }
+                              },
+                              "routes": {
+                                "type": "array",
+                                "description": "The status history.",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "status": {
+                                      "type": "string"
+                                    },
+                                    "status_code": {
+                                      "$ref": "#/components/schemas/StatusCode"
+                                    },
+                                    "message": {
+                                      "type": "string"
+                                    },
+                                    "timestamp": {
+                                      "type": "integer",
+                                      "description": "When it happened, in Unix seconds."
+                                    }
+                                  }
+                                }
+                              },
+                              "edd_info": {
+                                "type": "object",
+                                "properties": {
+                                  "edd_max": {
+                                    "type": "integer",
+                                    "description": "Latest expected delivery date."
+                                  },
+                                  "edd_min": {
+                                    "type": "integer",
+                                    "description": "Earliest expected delivery date."
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Orders that were not found.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              },
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_cancel_order": {
+      "post": {
+        "operationId": "cancelOrders",
+        "summary": "1.4 Cancel Order",
+        "tags": [
+          "Orders"
+        ],
+        "description": "Cancels up to 100 orders. Only an order still waiting for pickup or drop off can be cancelled (13002).",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/7d430583229c4c2da45ffcca7523f1ee",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "tracking_no_list"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "tracking_no_list": {
+                    "type": "array",
+                    "description": "Tracking numbers.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "tracking_no_list": {
+                          "type": "array",
+                          "description": "Tracking numbers that were cancelled.",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Orders that were not cancelled.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_get_shipping_label": {
+      "post": {
+        "operationId": "getShippingLabels",
+        "summary": "1.5 Get AWB",
+        "tags": [
+          "Orders"
+        ],
+        "description": "One link to the labels of several orders. A cancelled order has no label. The link works for 30 minutes and opens at most 10 times. SPX contradicts itself on the limit: this page says 100 orders, its API list says 30.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/66d33fd868a04ff18a6e725a2210ae3e",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "tracking_no_list"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "tracking_no_list": {
+                    "type": "array",
+                    "description": "Tracking numbers.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "awb_link": {
+                          "type": "string",
+                          "description": "Link to the labels."
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Orders without a label.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v2/order/update_order": {
+      "post": {
+        "operationId": "updateOrder",
+        "summary": "1.11 Update Order V2",
+        "tags": [
+          "Orders"
+        ],
+        "description": "Changes one order. Send every field: one that is left out is overwritten with an empty value. Print the label again afterwards. Each group of fields can fail on its own, so read update_order_result_list and send the failed ones again. The older flowchart for Update Order (1.9) allows at most 3 changes to one order; this page does not say whether that still holds.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/f84ceea216044a788b67798ac6e710c9",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "order"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "order": {
+                    "type": "object",
+                    "required": [
+                      "tracking_no",
+                      "base_info",
+                      "sender_info",
+                      "fulfillment_info",
+                      "deliver_info",
+                      "parcel_info"
+                    ],
+                    "properties": {
+                      "tracking_no": {
+                        "type": "string",
+                        "description": "The SPX tracking number."
+                      },
+                      "order_id": {
+                        "type": "string",
+                        "description": "Our order reference.",
+                        "maxLength": 32
+                      },
+                      "base_info": {
+                        "type": "object",
+                        "required": [
+                          "service_type"
+                        ],
+                        "properties": {
+                          "service_type": {
+                            "type": "integer",
+                            "description": "1: standard service. Cannot change: send the original value.",
+                            "enum": [
+                              1
+                            ]
+                          }
+                        }
+                      },
+                      "sender_info": {
+                        "type": "object",
+                        "required": [
+                          "sender_state",
+                          "sender_city",
+                          "sender_post_code",
+                          "sender_name",
+                          "sender_phone",
+                          "sender_detail_address"
+                        ],
+                        "properties": {
+                          "sender_state": {
+                            "type": "string",
+                            "description": "Sender state. Must be sent, although Create Order says to leave it out. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "sender_city": {
+                            "type": "string",
+                            "description": "Sender city. Must be sent, although Create Order says to leave it out. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "sender_post_code": {
+                            "type": "string",
+                            "description": "Sender postcode.",
+                            "maxLength": 32
+                          },
+                          "sender_longitude": {
+                            "type": "string",
+                            "description": "Sender longitude. Can change until pickup.",
+                            "maxLength": 16
+                          },
+                          "sender_latitude": {
+                            "type": "string",
+                            "description": "Sender latitude. Can change until pickup.",
+                            "maxLength": 16
+                          },
+                          "sender_name": {
+                            "type": "string",
+                            "description": "Sender name. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "sender_phone": {
+                            "type": "string",
+                            "description": "Sender phone. Can change until pickup. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                            "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                          },
+                          "sender_detail_address": {
+                            "type": "string",
+                            "description": "Sender street address. Can change until pickup.",
+                            "maxLength": 256
+                          }
+                        }
+                      },
+                      "fulfillment_info": {
+                        "type": "object",
+                        "required": [
+                          "payment_role",
+                          "collect_type"
+                        ],
+                        "properties": {
+                          "payment_role": {
+                            "type": "integer",
+                            "description": "1: sender pays. 2: receiver pays. Cannot change: send the original value.",
+                            "enum": [
+                              1,
+                              2
+                            ]
+                          },
+                          "collect_type": {
+                            "type": "integer",
+                            "description": "1: SPX picks up. 2: we drop off. Cannot change: send the original value.",
+                            "enum": [
+                              1,
+                              2
+                            ]
+                          },
+                          "pickup_time": {
+                            "type": "integer",
+                            "description": "pickup_time of the day, from Get Pickup Timeslot, in Unix seconds. Mandatory for a pickup. Can change until pickup."
+                          },
+                          "pickup_time_range_id": {
+                            "type": "integer",
+                            "description": "pickup_time_range_id of the slot, from Get Pickup Timeslot. Mandatory for a pickup. Can change until pickup."
+                          }
+                        }
+                      },
+                      "deliver_info": {
+                        "type": "object",
+                        "required": [
+                          "deliver_state",
+                          "deliver_city",
+                          "deliver_post_code",
+                          "deliver_name",
+                          "deliver_phone",
+                          "deliver_detail_address"
+                        ],
+                        "properties": {
+                          "deliver_state": {
+                            "type": "string",
+                            "description": "Customer state. Must be sent, although Create Order says to leave it out. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "deliver_city": {
+                            "type": "string",
+                            "description": "Customer city. Must be sent, although Create Order says to leave it out. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "deliver_post_code": {
+                            "type": "string",
+                            "description": "Customer postcode.",
+                            "maxLength": 32
+                          },
+                          "deliver_longitude": {
+                            "type": "string",
+                            "description": "Customer longitude. Can change until pickup.",
+                            "maxLength": 16
+                          },
+                          "deliver_latitude": {
+                            "type": "string",
+                            "description": "Customer latitude. Can change until pickup.",
+                            "maxLength": 16
+                          },
+                          "deliver_name": {
+                            "type": "string",
+                            "description": "Customer name. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "deliver_phone": {
+                            "type": "string",
+                            "description": "Customer phone. Can change until delivery. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                            "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                          },
+                          "deliver_detail_address": {
+                            "type": "string",
+                            "description": "Customer street address. Can change until pickup.",
+                            "maxLength": 256
+                          },
+                          "deliver_instruction": {
+                            "type": "string",
+                            "description": "Note for the delivery. Can change until pickup.",
+                            "maxLength": 256
+                          }
+                        }
+                      },
+                      "parcel_info": {
+                        "type": "object",
+                        "required": [
+                          "parcel_weight",
+                          "parcel_item_name",
+                          "parcel_item_quantity",
+                          "parcel_value"
+                        ],
+                        "properties": {
+                          "parcel_weight": {
+                            "type": "number",
+                            "description": "Weight in kg. This page gives no limit for Malaysia; see Create Order. Can change until pickup."
+                          },
+                          "parcel_length": {
+                            "type": "number",
+                            "description": "Length in cm. Can change until pickup."
+                          },
+                          "parcel_width": {
+                            "type": "number",
+                            "description": "Width in cm. Can change until pickup."
+                          },
+                          "parcel_height": {
+                            "type": "number",
+                            "description": "Height in cm. Can change until pickup."
+                          },
+                          "parcel_item_name": {
+                            "type": "string",
+                            "description": "What is in the parcel. Shorter than the 256 of Create Order. Can change until pickup.",
+                            "maxLength": 64
+                          },
+                          "parcel_item_quantity": {
+                            "type": "integer",
+                            "description": "Number of items. Can change until pickup."
+                          },
+                          "parcel_value": {
+                            "type": "number",
+                            "description": "Value of the parcel, in ringgit."
+                          },
+                          "item_list": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "item_name"
+                              ],
+                              "properties": {
+                                "item_id": {
+                                  "type": "integer",
+                                  "description": "An item SPX already knows. It fills in the other fields."
+                                },
+                                "item_name": {
+                                  "type": "string",
+                                  "description": "Item name. Can change until pickup."
+                                },
+                                "item_weight": {
+                                  "type": "string",
+                                  "description": "Item weight. Mandatory only with partial delivery. Can change until delivery."
+                                },
+                                "item_price": {
+                                  "type": "string",
+                                  "description": "Item price. Mandatory only with partial delivery and COD. Can change until delivery."
+                                },
+                                "item_picture": {
+                                  "type": "string",
+                                  "description": "Link to a picture. Can change until pickup."
+                                },
+                                "item_quantity": {
+                                  "type": "integer",
+                                  "description": "Item quantity. Can change until delivery.",
+                                  "default": 1
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "order_id": {
+                          "type": "string",
+                          "description": "Our order reference."
+                        },
+                        "order_id_link": {
+                          "type": "string",
+                          "description": "Public tracking link by our reference."
+                        },
+                        "tracking_no": {
+                          "type": "string",
+                          "description": "The SPX tracking number."
+                        },
+                        "tracking_no_link": {
+                          "type": "string",
+                          "description": "Public tracking link."
+                        },
+                        "r_first_sort_code": {
+                          "type": "string",
+                          "description": "Delivery sort code. Only when SPX switched it on for us."
+                        },
+                        "r_third_sort_code": {
+                          "type": "string",
+                          "description": "Delivery zone. Only when SPX switched it on for us."
+                        },
+                        "return_first_sort_code": {
+                          "type": "string",
+                          "description": "Return sort code. Only when SPX switched it on for us."
+                        },
+                        "edt_max": {
+                          "type": "integer",
+                          "description": "Latest expected delivery time."
+                        },
+                        "edt_min": {
+                          "type": "integer",
+                          "description": "Earliest expected delivery time."
+                        },
+                        "update_order_result_list": {
+                          "type": "array",
+                          "description": "One entry per group of fields.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "update_info_type": {
+                                "type": "string",
+                                "description": "1: sender. 2: delivery. 3: parcel. 4: fulfilment. 5: shipping method."
+                              },
+                              "result_msg": {
+                                "type": "string",
+                                "description": "The result in words."
+                              },
+                              "result_code": {
+                                "type": "integer",
+                                "description": "Only in the example of the page: 0 is success."
+                              },
+                              "message": {
+                                "description": "The exact reason. The page calls it an integer."
+                              },
+                              "diff_field_list": {
+                                "type": "array",
+                                "description": "Fields that changed.",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "ret_code": {
+                          "$ref": "#/components/schemas/RetCode"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_check_order": {
+      "post": {
+        "operationId": "checkShippingFees",
+        "summary": "2.1 Check Shipping Fee",
+        "tags": [
+          "Fees"
+        ],
+        "description": "The estimated fee of up to 100 parcels before they are booked.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/71a4a288a4044849a9d33ccfb8274506",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "orders"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "orders": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "base_info",
+                        "sender_info",
+                        "deliver_info",
+                        "parcel_info"
+                      ],
+                      "properties": {
+                        "base_info": {
+                          "type": "object",
+                          "required": [
+                            "service_type"
+                          ],
+                          "properties": {
+                            "service_type": {
+                              "type": "integer",
+                              "description": "1: standard service.",
+                              "enum": [
+                                1
+                              ]
+                            }
+                          }
+                        },
+                        "sender_info": {
+                          "type": "object",
+                          "required": [
+                            "sender_state",
+                            "sender_city",
+                            "sender_post_code"
+                          ],
+                          "properties": {
+                            "sender_state": {
+                              "type": "string",
+                              "description": "Sender state. Must be sent, although Create Order says to leave it out.",
+                              "maxLength": 64
+                            },
+                            "sender_city": {
+                              "type": "string",
+                              "description": "Sender city. Must be sent, although Create Order says to leave it out.",
+                              "maxLength": 64
+                            },
+                            "sender_post_code": {
+                              "type": "string",
+                              "description": "Sender postcode."
+                            },
+                            "sender_longitude": {
+                              "type": "string",
+                              "description": "Sender longitude.",
+                              "maxLength": 16
+                            },
+                            "sender_latitude": {
+                              "type": "string",
+                              "description": "Sender latitude.",
+                              "maxLength": 16
+                            },
+                            "sender_detail_address": {
+                              "type": "string",
+                              "description": "Sender street address.",
+                              "maxLength": 256
+                            }
+                          }
+                        },
+                        "fulfillment_info": {
+                          "type": "object",
+                          "properties": {
+                            "collect_type": {
+                              "type": "integer",
+                              "description": "1: SPX picks up. 2: we drop off.",
+                              "enum": [
+                                1,
+                                2
+                              ]
+                            },
+                            "voucher_code": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "deliver_info": {
+                          "type": "object",
+                          "required": [
+                            "deliver_state",
+                            "deliver_city",
+                            "deliver_post_code"
+                          ],
+                          "properties": {
+                            "deliver_state": {
+                              "type": "string",
+                              "description": "Customer state. Must be sent, although Create Order says to leave it out.",
+                              "maxLength": 64
+                            },
+                            "deliver_city": {
+                              "type": "string",
+                              "description": "Customer city. Must be sent, although Create Order says to leave it out.",
+                              "maxLength": 64
+                            },
+                            "deliver_post_code": {
+                              "type": "string",
+                              "description": "Customer postcode."
+                            },
+                            "deliver_longitude": {
+                              "type": "string",
+                              "description": "Customer longitude.",
+                              "maxLength": 16
+                            },
+                            "deliver_latitude": {
+                              "type": "string",
+                              "description": "Customer latitude.",
+                              "maxLength": 16
+                            },
+                            "deliver_detail_address": {
+                              "type": "string",
+                              "description": "Customer street address.",
+                              "maxLength": 256
+                            }
+                          }
+                        },
+                        "parcel_info": {
+                          "type": "object",
+                          "required": [
+                            "parcel_weight"
+                          ],
+                          "properties": {
+                            "parcel_weight": {
+                              "type": "number",
+                              "description": "Weight in kg. This page gives no limit for Malaysia; see Create Order."
+                            },
+                            "parcel_length": {
+                              "type": "number",
+                              "description": "Length in cm."
+                            },
+                            "parcel_width": {
+                              "type": "number",
+                              "description": "Width in cm."
+                            },
+                            "parcel_height": {
+                              "type": "number",
+                              "description": "Height in cm."
+                            },
+                            "parcel_item_name": {
+                              "type": "string",
+                              "description": "What is in the parcel.",
+                              "maxLength": 256
+                            },
+                            "parcel_item_quantity": {
+                              "type": "integer",
+                              "description": "Number of items."
+                            },
+                            "parcel_value": {
+                              "type": "number",
+                              "description": "Value of the parcel, in ringgit."
+                            }
+                          }
+                        },
+                        "return_info": {
+                          "type": "object",
+                          "description": "Where SPX brings a parcel back to. Optional as a whole.",
+                          "properties": {
+                            "return_state": {
+                              "type": "string",
+                              "description": "Return state. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "return_city": {
+                              "type": "string",
+                              "description": "Return city. SPX works it out from the postcode and asks to leave it out."
+                            },
+                            "return_post_code": {
+                              "type": "string",
+                              "description": "Return postcode.",
+                              "maxLength": 6
+                            },
+                            "return_longitude": {
+                              "type": "string",
+                              "description": "Return longitude.",
+                              "maxLength": 16
+                            },
+                            "return_latitude": {
+                              "type": "string",
+                              "description": "Return latitude.",
+                              "maxLength": 16
+                            },
+                            "return_name": {
+                              "type": "string",
+                              "description": "Return name.",
+                              "maxLength": 64
+                            },
+                            "return_phone": {
+                              "type": "string",
+                              "description": "Return phone. Malaysia: 9 to 11 digits starting with 0, or 10 to 12 digits starting with 60.",
+                              "pattern": "^(0\\d{8,10}|60\\d{8,10})$"
+                            },
+                            "return_detail_address": {
+                              "type": "string",
+                              "description": "Return street address.",
+                              "maxLength": 256
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              },
+                              "estimated_shipping_fee": {
+                                "type": "number",
+                                "description": "Estimated fee in ringgit."
+                              },
+                              "basic_shipping_fee": {
+                                "type": "number"
+                              },
+                              "cod_service_fee": {
+                                "type": "number"
+                              },
+                              "insurance_service_fee": {
+                                "type": "number"
+                              },
+                              "vat_fee": {
+                                "type": "number"
+                              },
+                              "voucher_shipping_fee": {
+                                "type": "number"
+                              },
+                              "estimated_distance": {
+                                "type": "number"
+                              },
+                              "edt_max": {
+                                "type": "integer",
+                                "description": "Latest expected delivery time."
+                              },
+                              "edt_min": {
+                                "type": "integer",
+                                "description": "Earliest expected delivery time."
+                              }
+                            }
+                          }
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Parcels without an estimate.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "debug_msg": {
+                                "type": "string",
+                                "description": "The exact reason."
+                              },
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/order/batch_get_asf": {
+      "post": {
+        "operationId": "getActualShippingFees",
+        "summary": "2.2 Get Order Fee",
+        "tags": [
+          "Fees"
+        ],
+        "description": "The fee SPX really charged for up to 100 orders.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/b715a8843c3b43a7b9119fc3452316ae",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret",
+                  "tracking_no_list"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  },
+                  "tracking_no_list": {
+                    "type": "array",
+                    "description": "Tracking numbers.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "orders": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              },
+                              "order_id": {
+                                "type": "string",
+                                "description": "Our order reference."
+                              },
+                              "parcel_info": {
+                                "type": "object",
+                                "properties": {
+                                  "actual_weight": {
+                                    "type": "number",
+                                    "description": "Weight in kg."
+                                  },
+                                  "actual_length": {
+                                    "type": "number",
+                                    "description": "Length in cm."
+                                  },
+                                  "actual_width": {
+                                    "type": "number",
+                                    "description": "Width in cm."
+                                  },
+                                  "actual_height": {
+                                    "type": "number",
+                                    "description": "Height in cm."
+                                  },
+                                  "chargeable_weight": {
+                                    "type": "number",
+                                    "description": "Billed weight in kg."
+                                  },
+                                  "insurance_collection": {
+                                    "type": "integer",
+                                    "description": "0: no. 1: yes."
+                                  },
+                                  "express_insured_value": {
+                                    "type": "number"
+                                  },
+                                  "cod_collection": {
+                                    "type": "integer",
+                                    "description": "0: no. 1: yes."
+                                  },
+                                  "cod_amount": {
+                                    "type": "number"
+                                  }
+                                }
+                              },
+                              "fee_info": {
+                                "type": "object",
+                                "properties": {
+                                  "payment_status": {
+                                    "type": "integer",
+                                    "description": "1: created. 2: collected. 3: cancelled. 4: failed. 5: settled."
+                                  },
+                                  "payment_role": {
+                                    "type": "integer",
+                                    "description": "1: sender pays. 2: receiver pays."
+                                  },
+                                  "actual_shipping_fee": {
+                                    "type": "number",
+                                    "description": "Charged fee in ringgit. The example on the page shows 0 for a parcel that is not charged yet."
+                                  },
+                                  "return_shipping_fee": {
+                                    "type": "number"
+                                  },
+                                  "basic_shipping_fee": {
+                                    "type": "number"
+                                  },
+                                  "insurance_service_fee": {
+                                    "type": "number"
+                                  },
+                                  "cod_service_fee": {
+                                    "type": "number"
+                                  }
+                                }
+                              },
+                              "deliver_info": {
+                                "type": "object",
+                                "properties": {
+                                  "actual_distance": {
+                                    "type": "number"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "fail_list": {
+                          "type": "array",
+                          "description": "Orders without a fee.",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "ret_code": {
+                                "$ref": "#/components/schemas/RetCode"
+                              },
+                              "message": {
+                                "type": "string",
+                                "description": "What went wrong."
+                              },
+                              "tracking_no": {
+                                "type": "string",
+                                "description": "The SPX tracking number."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/account/create": {
+      "post": {
+        "operationId": "createAccount",
+        "summary": "3.1 Create Account",
+        "tags": [
+          "Account"
+        ],
+        "description": "Creates an SPX user. The TMS does not use it.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/1b8f0b9386304020ada040376083b12a",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "phone"
+                ],
+                "properties": {
+                  "phone": {
+                    "type": "string",
+                    "description": "Phone of the new user.",
+                    "maxLength": 32
+                  },
+                  "email": {
+                    "type": "string",
+                    "description": "Email of the new user.",
+                    "maxLength": 64
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "user_id": {
+                          "type": "integer"
+                        },
+                        "user_secret": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/v1/account/verify": {
+      "post": {
+        "operationId": "checkAccount",
+        "summary": "3.2 Check Account Credentials",
+        "tags": [
+          "Account"
+        ],
+        "description": "Whether a user and its secret belong together.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/5513f66b832440d6bff038adcc235fe8",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "user_id",
+                  "user_secret"
+                ],
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "description": "The SPX user."
+                  },
+                  "user_secret": {
+                    "type": "string",
+                    "description": "The secret of that user. Never write it down here."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "match_result": {
+                          "type": "boolean",
+                          "description": "true when they match."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/api/address/get_address_download_url": {
+      "post": {
+        "operationId": "getAddressFile",
+        "summary": "5.1 Get Address file download link",
+        "tags": [
+          "Address"
+        ],
+        "description": "A link to an Excel file with every state, city and postcode SPX knows. The body is an empty object.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/67ff83e9432f49ec8da175304a3fa9ea",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Read ret_code first: SPX does not say whether an error has another HTTP status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ret_code",
+                    "message"
+                  ],
+                  "properties": {
+                    "ret_code": {
+                      "$ref": "#/components/schemas/RetCode"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "SPX says success, or what went wrong."
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "address_download_url": {
+                          "type": "string",
+                          "description": "Link to the file."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "tracking": {
+      "post": {
+        "operationId": "receiveTracking",
+        "summary": "4.1 Tracking Web Hook",
+        "tags": [
+          "Webhooks"
+        ],
+        "description": "Sent when the status of an order changes. After repeated refusals or timeouts SPX stops sending, and statuses can be lost.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/8164af8a11634861a655d2c2d29fba8e",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "description": "Name of the status."
+                  },
+                  "status_code": {
+                    "$ref": "#/components/schemas/StatusCode"
+                  },
+                  "message": {
+                    "type": "string",
+                    "description": "What happened, in words."
+                  },
+                  "tracking_no": {
+                    "type": "string",
+                    "description": "The SPX tracking number."
+                  },
+                  "tracking_link": {
+                    "type": "string",
+                    "description": "Public tracking link."
+                  },
+                  "order_id": {
+                    "type": "string",
+                    "description": "Our order reference."
+                  },
+                  "order_id_link": {
+                    "type": "string",
+                    "description": "Public tracking link by our reference."
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Unique number of this message."
+                  },
+                  "timestamp": {
+                    "type": "integer",
+                    "description": "When it happened, in Unix seconds."
+                  },
+                  "latest_shipping_fee": {
+                    "type": "number",
+                    "description": "Charged fee in ringgit. Not sent with 1001, 6003 and 7001: keep the last one."
+                  },
+                  "latest_chargeable_weight": {
+                    "type": "number",
+                    "description": "Billed weight."
+                  },
+                  "actual_return_shipping_fee": {
+                    "type": "number",
+                    "description": "Fee for the way back. Only sent with 6003."
+                  },
+                  "latest_actual_weight": {
+                    "type": "number"
+                  },
+                  "latest_chargeable_parcel_length": {
+                    "type": "number",
+                    "description": "Billed length."
+                  },
+                  "latest_chargeable_parcel_width": {
+                    "type": "number",
+                    "description": "Billed width."
+                  },
+                  "latest_chargeable_parcel_height": {
+                    "type": "number",
+                    "description": "Billed height."
+                  },
+                  "driver_phone_number": {
+                    "type": "string",
+                    "description": "Vietnam only."
+                  },
+                  "proof_of_delivery_list": {
+                    "type": "array",
+                    "description": "Proof of delivery.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "edd_max": {
+                    "type": "integer",
+                    "description": "Latest expected delivery date."
+                  },
+                  "edd_min": {
+                    "type": "integer",
+                    "description": "Earliest expected delivery date."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Received. Answer within 3 seconds, before doing the work."
+          }
+        }
+      }
+    },
+    "orderCreateProgress": {
+      "post": {
+        "operationId": "receiveOrderCreateProgress",
+        "summary": "4.2 Order Create Web Hook",
+        "tags": [
+          "Webhooks"
+        ],
+        "description": "Progress of a Create Order V2 batch. That call is not in the current documents and the TMS does not use it.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/c8073784a79f42a0abcc13afba109b22",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "batch_no": {
+                    "type": "integer",
+                    "description": "The batch of Create Order V2."
+                  },
+                  "task_status": {
+                    "type": "integer",
+                    "description": "1: new. 2: waiting. 3: running. 4: done. 5: failed."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "The task status in words."
+                  },
+                  "total_count": {
+                    "type": "integer"
+                  },
+                  "success_count": {
+                    "type": "integer"
+                  },
+                  "fail_count": {
+                    "type": "integer"
+                  },
+                  "progress": {
+                    "type": "string",
+                    "description": "How far it is, as a percentage."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Received. Answer within 3 seconds, before doing the work."
+          }
+        }
+      }
+    },
+    "shippingFee": {
+      "post": {
+        "operationId": "receiveShippingFee",
+        "summary": "4.6 Shipping Fee Webhook",
+        "tags": [
+          "Webhooks"
+        ],
+        "description": "Sent when the fee of an order changes. It has no status. After repeated refusals or timeouts SPX stops sending, and statuses can be lost.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/df7b06c6ca814e629f90e8092fa2baf0",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tracking_no": {
+                    "type": "string",
+                    "description": "The SPX tracking number."
+                  },
+                  "tracking_link": {
+                    "type": "string"
+                  },
+                  "order_id": {
+                    "type": "string",
+                    "description": "Our order reference."
+                  },
+                  "order_id_link": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Unique number of this message."
+                  },
+                  "timestamp": {
+                    "type": "integer",
+                    "description": "When it happened, in Unix seconds."
+                  },
+                  "latest_chargeable_weight": {
+                    "type": "number",
+                    "description": "Billed weight."
+                  },
+                  "latest_actual_weight": {
+                    "type": "number"
+                  },
+                  "latest_size_id": {
+                    "type": "integer"
+                  },
+                  "latest_chargeable_parcel_length": {
+                    "type": "number",
+                    "description": "Billed length."
+                  },
+                  "latest_chargeable_parcel_width": {
+                    "type": "number",
+                    "description": "Billed width."
+                  },
+                  "latest_chargeable_parcel_height": {
+                    "type": "number",
+                    "description": "Billed height."
+                  },
+                  "cod_amount": {
+                    "type": "number",
+                    "description": "Only for a COD parcel."
+                  },
+                  "latest_shipping_fee": {
+                    "type": "number",
+                    "description": "Charged fee in ringgit."
+                  },
+                  "latest_actual_basic_shipping_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_cod_service_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_insurance_service_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_high_value_processing_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_remote_area_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_try_on_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_partial_delivery_fee": {
+                    "type": "number"
+                  },
+                  "latest_actual_collect_fee_service_fee": {
+                    "type": "number",
+                    "description": "Fee when the customer refuses the parcel."
+                  },
+                  "actual_return_shipping_fee": {
+                    "type": "number",
+                    "description": "Fee for the way back."
+                  },
+                  "collect_fee_status": {
+                    "type": "integer",
+                    "description": "1: not collected. 2: collected."
+                  },
+                  "collect_fee_amount": {
+                    "type": "number",
+                    "description": "Amount collected when the customer refuses the parcel."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Received. Answer within 3 seconds, before doing the work."
+          }
+        }
+      }
+    },
+    "evidenceProofs": {
+      "post": {
+        "operationId": "receiveEvidenceProofs",
+        "summary": "4.7 Evidence Proofs Webhook",
+        "tags": [
+          "Webhooks"
+        ],
+        "description": "Sent when there is new proof of pickup, delivery, return or other handling. After repeated refusals or timeouts SPX stops sending, and statuses can be lost.",
+        "externalDocs": {
+          "url": "https://spx.com.my/integration/en/api/d8e44c75a90444e49d3bf46385ce206a",
+          "description": "SPX page"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Timestamp"
+          },
+          {
+            "$ref": "#/components/parameters/RandomNum"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tracking_no": {
+                    "type": "string",
+                    "description": "The SPX tracking number."
+                  },
+                  "customer_order_id": {
+                    "type": "string",
+                    "description": "Our order reference. The other messages call it order_id."
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "Unique number of this message."
+                  },
+                  "epod_list": {
+                    "type": "array",
+                    "description": "Links to proof of delivery.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "epop_list": {
+                    "type": "array",
+                    "description": "Links to proof of pickup.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "epor_list": {
+                    "type": "array",
+                    "description": "Links to proof of return.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "epooh_list": {
+                    "type": "array",
+                    "description": "Links to proof of other handling.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tracking_code_name": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "status_code_name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Received. Answer within 3 seconds, before doing the work."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "appId": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "app-id",
+        "description": "The app id SPX gave us."
+      },
+      "checkSign": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "check-sign",
+        "description": "HMAC-SHA256 in hex, with the app secret as key, over {app-id}_{timestamp}_{random-num}_{body}. The body must be the exact text that is sent, byte for byte. SPX signs its webhook messages the same way. Guide: https://spx.com.my/integration/en/guide/61ba3211c422446098761141dc326255"
+      }
+    },
+    "parameters": {
+      "Timestamp": {
+        "name": "timestamp",
+        "in": "header",
+        "required": true,
+        "description": "Now, in Unix seconds.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "RandomNum": {
+        "name": "random-num",
+        "in": "header",
+        "required": true,
+        "description": "A random signed 64-bit number.",
+        "schema": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "schemas": {
+      "RetCode": {
+        "type": "integer",
+        "description": "0 is success. SPX can send a code that is not listed. Guide: https://spx.com.my/integration/en/guide/a478fd0eaf89421288b39ee74000a27e",
+        "x-meanings": {
+          "0": "Success",
+          "1001": "The app id or app secret is wrong",
+          "1002": "The same request was already sent",
+          "1003": "The timestamp header is missing or not in seconds",
+          "1004": "The random-num header is missing or not a 64-bit number",
+          "1005": "The app id is not the one SPX gave",
+          "1006": "The check-sign header is missing",
+          "1007": "The signature is wrong",
+          "1008": "The body is empty",
+          "1009": "The timestamp is too old",
+          "10001": "Too heavy",
+          "10003": "COD amount too high",
+          "10004": "COD amount too low",
+          "10011": "No service for this parcel",
+          "10012": "COD amount not valid",
+          "10013": "No pickup slot chosen",
+          "10014": "No pickup service",
+          "10015": "No pickup service for COD",
+          "10016": "No delivery service",
+          "10017": "No delivery service for COD",
+          "10018": "Pickup address not supported",
+          "10019": "Delivery address not supported",
+          "10020": "Distance could not be worked out",
+          "10021": "Pickup and delivery too far apart",
+          "10022": "Pickup and delivery too close together",
+          "10023": "No route for this address",
+          "10024": "Pickup option not supported",
+          "10025": "Pickup address outside the service area",
+          "10026": "Delivery address outside the service area",
+          "10027": "Pickup postcode not valid",
+          "10028": "Delivery postcode not valid",
+          "10029": "Pickup address has no COD",
+          "10030": "Delivery address has no COD",
+          "10031": "Pickup postcode has no COD",
+          "10032": "Delivery postcode has no COD",
+          "10033": "Address outside the region",
+          "10034": "Pickup address missing",
+          "10035": "Delivery address missing",
+          "10036": "Delivery branch missing",
+          "10037": "Pickup details not valid",
+          "10038": "Pickup date missing",
+          "10039": "Pickup slot missing",
+          "10040": "Pickup slot not valid",
+          "10041": "Longitude or latitude not valid",
+          "10042": "Payment choice not supported",
+          "10043": "COD amount not supported",
+          "10044": "Unexpected business type error",
+          "10045": "Unexpected service type error",
+          "10049": "Label could not be fetched, try later",
+          "10050": "Kind of item not supported",
+          "10051": "Customer contact details missing",
+          "10052": "Unexpected warehouse system error",
+          "10054": "Pickup branch not supported",
+          "10055": "Delivery branch not supported",
+          "10056": "Pickup slot no longer valid",
+          "10057": "Actual service provider not valid",
+          "10058": "This order cannot be cancelled",
+          "10059": "Delivery service not supported",
+          "10060": "Fee estimate failed: unknown warehouse id",
+          "10061": "Fee estimate failed: no matching rate",
+          "10062": "Fee estimate failed: no route for the address",
+          "10064": "Fee estimate failed: weight outside the range",
+          "10065": "Pickup and delivery addresses outside the service area",
+          "10066": "Basic service area not set up",
+          "10067": "Operations service area not set up",
+          "10068": "Service area not found",
+          "10069": "Service area route not found",
+          "10070": "Pickup address not in the basic service area",
+          "10071": "Delivery address not in the basic service area",
+          "10074": "Pickup address not in the operations service area",
+          "10075": "Delivery address not in the operations service area",
+          "10076": "Basic shipping fee not found",
+          "10077": "Pickup latitude not valid",
+          "10078": "Delivery latitude not valid",
+          "10079": "Delivery details or name not valid",
+          "10080": "Past the cut-off time of the pickup slot",
+          "10081": "No pickup time available",
+          "10082": "Too light",
+          "10083": "Too heavy or too big",
+          "10084": "Too long",
+          "10085": "Too wide",
+          "10086": "Too high",
+          "11001": "A field is missing or not valid, see message",
+          "12001": "Account not created",
+          "12002": "Email not valid or already used",
+          "12003": "Phone not valid or already used",
+          "12051": "User id or secret is wrong",
+          "12052": "Account has a problem, ask SPX",
+          "13000": "Cancel failed (only in an example)",
+          "13001": "Cancel failed",
+          "13002": "Only an order waiting for pickup or drop off can be cancelled",
+          "13050": "Fee check failed (only in an example)",
+          "13051": "Fee check failed",
+          "13101": "Order not created",
+          "13102": "The result of creating the order is not known",
+          "13103": "This order reference is already used",
+          "13151": "No actual fee",
+          "13200": "No label (only in an example)",
+          "13201": "No label",
+          "13251": "Order not found",
+          "13301": "No pickup times",
+          "13351": "Batch does not exist",
+          "13352": "Task status is wrong",
+          "99001": "SPX internal error, try later",
+          "99002": "SPX database error, try later",
+          "99003": "SPX record not found, try later",
+          "99004": "SPX is busy, try later"
+        }
+      },
+      "StatusCode": {
+        "type": "string",
+        "description": "SPX can send a code that is not listed. Guide: https://spx.com.my/integration/en/guide/343890cf5fa74259b24603f2a310e8f1",
+        "x-meanings": {
+          "1001": "Pending Pickup: created, waiting for pickup.",
+          "2001": "In Transit: picked up or dropped off.",
+          "2006": "Delivering: on the way to the customer.",
+          "3001": "On Hold: stopped during delivery.",
+          "4001": "Delivered.",
+          "5001": "Pickup Failed.",
+          "5002": "Damaged.",
+          "5003": "Lost.",
+          "6001": "Returning: delivery failed, on the way back to the sender.",
+          "6002": "Return Failed.",
+          "6003": "Returned to the sender.",
+          "7001": "Cancelled."
+        }
+      }
+    }
+  }
+}

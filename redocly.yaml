@@ -6,3 +6,7 @@ apis:
     root: contracts/erp-internal.openapi.json
   tms:
     root: contracts/tms.openapi.json
+  spx:
+    root: contracts/spx.openapi.json
+    rules:
+      operation-4xx-response: off
