@@ -52,7 +52,7 @@ export interface ErpDraft {
   doNumber: string;
 }
 
-/** A create failure for the ERP's bell. The same `dedupeKey` rings once. */
+/** Words for the ERP's bell. The same `dedupeKey` rings once. */
 export interface ErpAlert {
   title: string;
   body: string;
@@ -69,6 +69,7 @@ const STILL_RUNNING = 'idempotency_in_flight';
 const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 const NOT_FOUND_IN_COMPANY = 'not_found_in_company';
 const MAX_REASON_LENGTH = 500;
+const MAX_ALERT_LENGTH = 2_000;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Whether a text is an id as the ERP writes it. */
@@ -187,6 +188,7 @@ const anyAnswer = (body: unknown): true | null => (isRecord(body) ? true : null)
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
  * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
+ * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8).
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
  */
 export class ErpClient {
@@ -242,7 +244,16 @@ export class ErpClient {
   }
 
   alertCreateFailed(alert: ErpAlert): Promise<ErpDecision<true>> {
-    return this.#post({ path: '/alerts', pathForLog: '/alerts', body: { kind: 'CREATE_FAILED', ...alert }, headers: {}, read: anyAnswer });
+    return this.#alert({ kind: 'CREATE_FAILED' }, alert);
+  }
+
+  alertCourierProblem(doId: string, alert: ErpAlert): Promise<ErpDecision<true>> {
+    return this.#alert({ kind: 'COURIER_PROBLEM', doId }, alert);
+  }
+
+  #alert(about: Record<string, string>, alert: ErpAlert): Promise<ErpDecision<true>> {
+    const body = { ...about, ...alert, body: alert.body.slice(0, MAX_ALERT_LENGTH) };
+    return this.#post({ path: '/alerts', pathForLog: '/alerts', body, headers: {}, read: anyAnswer });
   }
 
   async #post<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpDecision<T>> {

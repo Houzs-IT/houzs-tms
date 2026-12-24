@@ -29,7 +29,7 @@
     },
     {
       "name": "Settings",
-      "description": "Where parcels are sent from, and who collects them."
+      "description": "Where parcels are sent from, who collects them, and what a company sets for itself."
     }
   ],
   "paths": {
@@ -174,18 +174,7 @@
             }
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
             "description": "No access to the company or to courier screens.",
@@ -202,18 +191,7 @@
             }
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "503": {
             "description": "Courier is not set up yet, or the pass is too old (D8).",
@@ -327,46 +305,13 @@
             }
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company, or no Courier manage (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCourierAccess"
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "409": {
             "description": "The ERP does not allow these parcels. Nothing was created.",
@@ -391,6 +336,154 @@
                 },
                 "example": {
                   "error": "courier_not_available",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/company": {
+      "get": {
+        "operationId": "getCompanySettings",
+        "summary": "The company's own courier settings",
+        "tags": [
+          "Settings"
+        ],
+        "description": "The agreed defaults while nobody has saved any. Needs Courier manage or the settings right.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySettings"
+                },
+                "example": {
+                  "bookingRetryMinutes": 60,
+                  "updatedAt": "2026-12-24T03:15:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/NoCompanyPicked"
+          },
+          "401": {
+            "$ref": "#/components/responses/SessionExpired"
+          },
+          "403": {
+            "$ref": "#/components/responses/NoSettingsAccess"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "description": "Courier is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveCompanySettings",
+        "summary": "Save the company's own courier settings",
+        "tags": [
+          "Settings"
+        ],
+        "description": "Replaces all of them. When two people save, the last one wins. Needs the settings right.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanySettingsChange"
+              },
+              "example": {
+                "bookingRetryMinutes": 60
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanySettings"
+                },
+                "example": {
+                  "bookingRetryMinutes": 60,
+                  "updatedAt": "2026-12-24T03:15:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The settings are not valid. Nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/SessionExpired"
+          },
+          "403": {
+            "$ref": "#/components/responses/NoSettingsAccess"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "503": {
+            "description": "Courier is not set up yet, or the pass is too old (D8). Nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
                   "message": "Courier is not available yet, please contact IT."
                 }
               }
@@ -451,60 +544,16 @@
             }
           },
           "400": {
-            "description": "No company was picked.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "pick_a_company",
-                  "message": "Please pick a company first."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCompanyPicked"
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company or to these settings (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoSettingsAccess"
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "503": {
             "description": "Courier is not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`; trying again does not help, contact IT), or the ERP did not answer (`erp_unavailable`; try again).",
@@ -617,46 +666,13 @@
             }
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company or to these settings (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoSettingsAccess"
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "404": {
             "description": "The company has no such warehouse. Nothing was saved.",
@@ -735,60 +751,16 @@
             }
           },
           "400": {
-            "description": "No company was picked.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "pick_a_company",
-                  "message": "Please pick a company first."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCompanyPicked"
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company, or no Courier manage (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCourierAccess"
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "503": {
             "description": "Courier is not switched on for this company or not set up yet, the pass is too old (D8), the ERP refused the call (`erp_refused`), or the ERP did not answer (`erp_unavailable`).",
@@ -851,7 +823,7 @@
         },
         "responses": {
           "200": {
-            "description": "The queue was not available, so the DOs were booked in this request. Read each result.",
+            "description": "The queue was not available, so the DOs were booked in this request. Read each result. When finishedAt is null, some are not done yet: go on as after a 202.",
             "content": {
               "application/json": {
                 "schema": {
@@ -905,46 +877,13 @@
             }
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company, or no Courier manage (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCourierAccess"
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "503": {
             "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
@@ -970,7 +909,7 @@
         "tags": [
           "Parcels"
         ],
-        "description": "finishedAt is null while the job waits or runs, and parcels holds the DOs that are done so far. A DO that someone else is working on, or whose booking was cut off, is tried again every 30 seconds for about 6 minutes. If finishedAt is still null after 10 minutes, say that it takes too long and let staff press the button again; that is safe. Needs Courier manage.",
+        "description": "finishedAt is null while the job waits or runs, and parcels holds the DOs that are done so far. A DO that someone else is working on, or whose booking was cut off, is tried again every 30 seconds for about 6 minutes. If finishedAt is still null after 10 minutes, say that it takes too long and let staff press the button again; that is safe, and the later press counts. The TMS also goes on by itself (D19): what staff must know is then rung on the ERP's bell. Needs Courier manage.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -1019,46 +958,13 @@
             }
           },
           "400": {
-            "description": "No company was picked.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "pick_a_company",
-                  "message": "Please pick a company first."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCompanyPicked"
           },
           "401": {
-            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "session_expired",
-                  "message": "Your session has expired. Please sign in again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/SessionExpired"
           },
           "403": {
-            "description": "No access to the company, or no Courier manage (D10).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "forbidden",
-                  "message": "You do not have access to courier shipments."
-                }
-              }
-            }
+            "$ref": "#/components/responses/NoCourierAccess"
           },
           "404": {
             "description": "The company has no booking with this id.",
@@ -1075,18 +981,7 @@
             }
           },
           "500": {
-            "description": "Something failed in the TMS.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                },
-                "example": {
-                  "error": "server_error",
-                  "message": "Something went wrong. Please try again."
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServerError"
           },
           "503": {
             "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was sent to the courier.",
@@ -1118,6 +1013,78 @@
         "in": "header",
         "name": "X-Session-Pass",
         "description": "The ERP session pass."
+      }
+    },
+    "responses": {
+      "SessionExpired": {
+        "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "session_expired",
+              "message": "Your session has expired. Please sign in again."
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "Something failed in the TMS.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "server_error",
+              "message": "Something went wrong. Please try again."
+            }
+          }
+        }
+      },
+      "NoCourierAccess": {
+        "description": "No access to the company, or no Courier manage (D10).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "forbidden",
+              "message": "You do not have access to courier shipments."
+            }
+          }
+        }
+      },
+      "NoSettingsAccess": {
+        "description": "No access to the company or to these settings (D10).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "forbidden",
+              "message": "You do not have access to courier shipments."
+            }
+          }
+        }
+      },
+      "NoCompanyPicked": {
+        "description": "No company was picked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": "pick_a_company",
+              "message": "Please pick a company first."
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -1492,6 +1459,43 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CompanySettings": {
+        "type": "object",
+        "required": [
+          "bookingRetryMinutes",
+          "updatedAt"
+        ],
+        "properties": {
+          "bookingRetryMinutes": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 1440,
+            "description": "How many minutes the TMS keeps trying a booking that fails each time. Then the row turns red, IT is told, and staff can book again. 60 until the company chooses."
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while nothing was saved."
+          }
+        }
+      },
+      "CompanySettingsChange": {
+        "type": "object",
+        "required": [
+          "bookingRetryMinutes"
+        ],
+        "properties": {
+          "bookingRetryMinutes": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 1440,
+            "description": "How many minutes the TMS keeps trying a booking that fails each time. Then the row turns red, IT is told, and staff can book again. 60 until the company chooses."
           }
         }
       },

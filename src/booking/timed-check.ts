@@ -1,10 +1,12 @@
-import { findDosBookedAgain, findLostJobs, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
+import { findLostJobs, type BookingJobRow } from '../db/booking-jobs';
+import { findCompanySettings } from '../db/company-settings';
 import { findUnfinishedDoIds } from '../db/courier-orders';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
-import { bookParcels, bookedAgain } from './book-parcels';
+import { bookEach } from './book-each';
+import { TellBy } from './book-parcels';
 import { SystemActor, bookingContextFor, type BookingBindings, type BookingContext } from './context';
-import { runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
+import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
 
 /** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in, by the ERP's id and code (D19). */
 export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings {
@@ -19,38 +21,29 @@ async function logFailure(companyCode: string, work: () => Promise<void>): Promi
   }
 }
 
-async function finishTogether(context: BookingContext, doIds: string[]): Promise<void> {
-  try {
-    await bookParcels(context, { newOrder: null, parcels: doIds.map((doId) => ({ doId, details: null })) });
-  } catch (error) {
-    if (doIds.length === 1) throw error;
-    for (const doId of doIds) await logFailure(context.companyCode, () => finishTogether(context, [doId]));
-  }
-}
-
 async function finishParcels(context: BookingContext): Promise<void> {
   const { inCompany, companyId } = context;
   const doIds = await inCompany((db) => findUnfinishedDoIds(db, companyId));
-  for (let start = 0; start < doIds.length; start += MAX_PARCELS) await finishTogether(context, doIds.slice(start, start + MAX_PARCELS));
+  const parcels = doIds.map((doId) => ({ doId, details: null }));
+  for (let start = 0; start < parcels.length; start += MAX_PARCELS) await bookEach(context, { newOrder: null, parcels: parcels.slice(start, start + MAX_PARCELS) }, TellBy.BELL);
 }
 
-async function startAgain(context: BookingContext, bindings: TimedCheckBindings, { id: jobId, requestedBy, request }: BookingJobRow): Promise<void> {
-  const { inCompany, companyId, companyCode } = context;
-  const later = await inCompany((db) => findDosBookedAgain(db, companyId, jobId));
-  const replaced = await bookedAgain(
-    context,
-    request.parcels.map(({ doId }) => doId).filter((doId) => later.has(doId)),
-  );
-  const job = await inCompany((db) => saveJobResults(db, companyId, jobId, replaced));
-  if (job === null || job.finishedAt !== null) return;
-  if (await sendToQueue(bindings, { companyId, companyCode, userId: requestedBy, jobId })) return;
+async function startAgain({ companyId, companyCode }: BookingContext, bindings: TimedCheckBindings, { id: jobId, requestedBy, createdAt }: BookingJobRow, retryMinutes: number): Promise<void> {
   const asRequester = bookingContextFor(bindings, { companyId, companyCode, actor: requestedBy });
-  if (!('missing' in asRequester)) await runBookingJob(asRequester, jobId, WhenBusy.TRY_LATER);
+  if ('missing' in asRequester) return;
+  if (Date.now() - createdAt.getTime() >= retryMinutes * 60_000) await finishOrGiveUp(asRequester, jobId, retryMinutes);
+  else if (!(await sendToQueue(bindings, { companyId, companyCode, userId: requestedBy, jobId }))) await runBookingJob(asRequester, jobId, WhenBusy.TRY_LATER);
+}
+
+async function startLostJobs(context: BookingContext, bindings: TimedCheckBindings): Promise<void> {
+  const { inCompany, companyId, companyCode } = context;
+  const { jobs, retryMinutes } = await inCompany(async (db) => ({ jobs: await findLostJobs(db, companyId), retryMinutes: (await findCompanySettings(db, companyId)).bookingRetryMinutes }));
+  for (const job of jobs) await logFailure(companyCode, () => startAgain(context, bindings, job, retryMinutes));
 }
 
 /**
- * One run of the timer (D19): finishes the bookings that stopped half way, and starts the jobs the queue lost again.
- * A DO that someone is working on is left for the next run. What fails is logged and does not stop the rest: DOs that fail together are tried one by one.
+ * One run of the timer (D19): finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over.
+ * A DO that someone is working on is left for the next run. What fails is logged and does not stop the rest.
  */
 export async function runTimedCheck(bindings: TimedCheckBindings): Promise<void> {
   for (const { id: companyId, code: companyCode } of bindings.COMPANIES) {
@@ -60,8 +53,6 @@ export async function runTimedCheck(bindings: TimedCheckBindings): Promise<void>
       continue;
     }
     await logFailure(companyCode, () => finishParcels(context));
-    await logFailure(companyCode, async () => {
-      for (const job of await context.inCompany((db) => findLostJobs(db, companyId))) await logFailure(companyCode, () => startAgain(context, bindings, job));
-    });
+    await logFailure(companyCode, () => startLostJobs(context, bindings));
   }
 }

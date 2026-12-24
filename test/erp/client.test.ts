@@ -177,6 +177,12 @@ describe('the ERP client for a booking', () => {
     expect(await quietly(() => client.createDrafts([], 'the-key'))).toEqual(expected);
   });
 
+  it('rings the people who handle delivery problems about one DO, in words the ERP takes', async () => {
+    const { client, requests } = clientOf(() => Response.json({}));
+    await client.alertCourierProblem(DO_ID, { title: 't', body: 'x'.repeat(2_001), dedupeKey: 'k' });
+    expect(await requests[0]?.json()).toEqual({ kind: 'COURIER_PROBLEM', doId: DO_ID, title: 't', body: 'x'.repeat(spec.components.schemas.AlertRequest.properties.body.maxLength), dedupeKey: 'k' });
+  });
+
   it('cancels a DO with a reason, and rings IT', async () => {
     const { client, requests } = clientOf(() => Response.json({}));
     await client.cancelDo(DO_ID, 'gone');

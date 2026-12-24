@@ -30,10 +30,11 @@ export interface ErpRules {
   cancel: (() => Response | null) | null;
   shipped: (() => Response | null | Promise<null>) | null;
   drafts: (() => Response) | null;
+  alert: (() => Response | Promise<Response>) | null;
   cannotShip: string | null;
 }
 
-export const NO_RULES: ErpRules = { lines: null, confirm: null, cancel: null, shipped: null, drafts: null, cannotShip: null };
+export const NO_RULES: ErpRules = { lines: null, confirm: null, cancel: null, shipped: null, drafts: null, alert: null, cannotShip: null };
 
 export function erpWith(rules: Partial<ErpRules>) {
   const calls: { path: string; body: unknown; key: string | null; actingUser: string | null }[] = [];
@@ -72,10 +73,11 @@ export function erpWith(rules: Partial<ErpRules>) {
       await owner`UPDATE scm.delivery_orders SET status = ${status} WHERE id = ${doId}`;
       return Response.json({ doId, status });
     }
-    return Response.json({ sent: true, alreadySent: false });
+    return (await current.alert?.()) ?? Response.json({ sent: true, alreadySent: false });
   });
   const pathsCalled = () => calls.map(({ path }) => path);
-  return { bindings: erp.bindings, calls, rules: current, pathsCalled };
+  const alerts = () => calls.filter(({ path }) => path === '/alerts').map(({ body }) => body);
+  return { bindings: erp.bindings, calls, rules: current, pathsCalled, alerts };
 }
 
 export type Erp = ReturnType<typeof erpWith>;
@@ -177,26 +179,36 @@ export async function bookOne(erp: Erp, doId: string): Promise<Result> {
   return result;
 }
 
-export const addDraft = (id: string, columns: Record<string, string | number | null>) => owner`
-  INSERT INTO scm.delivery_orders ${owner({
-    id,
-    company_id: HOUZS.id,
-    do_number: `DO-${id.slice(-1)}`,
-    debtor_name: 'Test Customer',
-    phone: '012-345 6789',
-    address1: '2 Jalan Contoh',
-    address2: null,
-    city: 'Kuala Lumpur',
-    state: 'W.P. Kuala Lumpur',
-    postcode: '50000',
-    status: 'DRAFT',
-    delivery_type: 'POSTAGE',
-    warehouse_id: KL,
-    courier_return_warehouse_id: KL,
-    courier_weight_g: 1500,
-    courier_declared_value_sen: 11800,
-    ...columns,
-  })}`;
+type DoColumns = Record<string, string | number | null>;
+
+const draftRow = (id: string, columns: DoColumns) => ({
+  id,
+  company_id: HOUZS.id,
+  do_number: `DO-${id.slice(-1)}`,
+  debtor_name: 'Test Customer',
+  phone: '012-345 6789',
+  address1: '2 Jalan Contoh',
+  address2: null,
+  city: 'Kuala Lumpur',
+  state: 'W.P. Kuala Lumpur',
+  postcode: '50000',
+  status: 'DRAFT',
+  delivery_type: 'POSTAGE',
+  warehouse_id: KL,
+  courier_return_warehouse_id: KL,
+  courier_weight_g: 1500,
+  courier_declared_value_sen: 11800,
+  ...columns,
+});
+
+export const addDraft = (id: string, columns: DoColumns) => owner`INSERT INTO scm.delivery_orders ${owner(draftRow(id, columns))}`;
+
+/** Adds this many DOs at once, numbered from 0, and answers their ids. */
+export async function addManyDrafts(count: number, columnsOf: (n: number) => DoColumns): Promise<string[]> {
+  const rows = Array.from({ length: count }, (_, n) => draftRow(`7f1c2a3e-0000-4000-8000-${String(n).padStart(12, '0')}`, { do_number: `DO-${String(n)}`, ...columnsOf(n) }));
+  await owner`INSERT INTO scm.delivery_orders ${owner(rows)}`;
+  return rows.map(({ id }) => id);
+}
 
 export async function savedDo(id: string) {
   const [row] = await owner`SELECT * FROM scm.delivery_orders WHERE id = ${id}`;
@@ -231,7 +243,7 @@ export const addCourierOrder = (orderRef: string, ...statusCodes: string[]) => o
   VALUES (1, ${orderRef}, ${TRACKING_NO}, '50000', 1500, 1500, ${owner.json(statusCodes.map((statusCode, day) => ({ statusCode, occurredAt: MADE_AT.replace('20T', `${String(20 + day)}T`) })))})`;
 
 export async function resetTables(): Promise<void> {
-  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns`;
+  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.settings`;
   queued.length = 0;
   await owner`
     INSERT INTO tms.courier_settings (company_id, warehouse_id, sender_name, sender_phone, sender_address, sender_postcode)

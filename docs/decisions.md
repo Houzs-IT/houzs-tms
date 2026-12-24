@@ -68,7 +68,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
 | `tms.tracking_link_sends` | every tracking link WhatsApp to a customer: number, message id and result (D18) |
-| `tms.settings` | one row per company: status check interval and last check (D19), how long snapshots are kept (D16) |
+| `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
@@ -194,6 +194,7 @@ The TMS checks in this order, from the pass only:
   - Only the company's own warehouses can be saved. The TMS asks the ERP first (D15, endpoint 3) and saves nothing when the ERP does not answer.
   - When two people save, the last one wins.
   - City and state are not asked for until SPX says it needs them (see Open).
+- What a company sets for itself is `GET` and `PUT /api/tms/settings/company`, with the same rights (owner, 2026-12-24). The ERP shows it on its System Configuration page. It starts with `bookingRetryMinutes` (D19); the status check interval joins it with the status check.
 - The two capabilities are new. The ERP adds them and the default ticks, and goes live before the TMS.
 
 ### D11. Auth code lives in one shared package, `@houzs-it/auth`
@@ -291,9 +292,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
   - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
   - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
-  - It never makes a new courier order by itself. When the courier has no order, the DO is an open draft again and red, and staff pick a slot.
-  - A booking job counts as lost after 15 minutes, because the queue stops trying after about 6. It goes back in the queue in the name of the person who pressed the button. A DO that staff booked again since then is left out, so old details never replace new ones.
-  - A cancelled DO whose parcel the courier has already collected is left out, because only a person can solve that.
+  - A booking job counts as lost after 15 minutes, because the queue stops trying after about 6. It goes back in the queue in the name of the person who pressed the button, with what that person filled in.
+  - A DO belongs to its last booking until that is done (owner, 2026-12-24). Until then staff are not asked for a slot, not even after "Try again now", because the TMS books it by itself. Only when no booking is waiting and the courier has no order is the DO an open draft again and red, and staff pick a slot. The draft is opened and that text is saved in one step. A reason that is already on the DO is never replaced by it.
+  - Every time a job runs, it first leaves out the DOs that staff booked again since, so old details never replace new ones. Only the later press counts (owner, 2026-12-24).
+  - DOs that fail together are tried one by one, so one bad DO never stops the others of the same press.
+  - A booking that fails each time is given up after `booking_retry_minutes`: 60 unless the company chose another time, from 30 minutes to 24 hours (owner, 2026-12-24). It is tried once more, then IT is told, and then the DO is red with "This parcel could not be booked. IT has been told. Please try again later." While IT cannot be told, it is not given up. A DO the courier may have an order for is never called "not booked".
+  - When nobody waits for the answer, staff hear by the ERP's bell what they would have read in it (owner, 2026-12-24): the TMS cancelled the parcel, and why; or the courier has an earlier order, so another pickup day or other details count. The bell rings once for each DO (endpoint 8, `COURIER_PROBLEM`). Until it has rung, the text stays on the DO and every run tries again. A DO that staff cancelled themselves rings no one.
+  - A cancelled DO whose parcel the courier has already collected says "Please contact the courier" once, and is then left out, because only a person can solve that.
 - The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is added to `COMPANIES` with the webhook. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 
@@ -366,6 +371,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
   - When the queue does not take the job, the request books by itself and answers with the results.
+  - When a parcel was booked again after a job was made, the job answers "This parcel was booked again after this. Please check the later booking." for it (D19).
   - A job that stops half way, or meets a DO that is taken or was cut off, is delivered again up to 12 times, 30 seconds apart, and does only the DOs that are left. That is longer than the 5 minutes a turn lasts. After that the check of D19 finds it. Pressing the button again is safe at any time.
   - The log of a stopped booking names the DOs and never the customer.
 - `test/courier/courier-contract.ts` holds the tests every adapter must pass, the fake and SPX.

@@ -154,14 +154,14 @@ describe('POST /api/tms/parcels/book', () => {
     expect(await courierOrders()).toHaveLength(1);
   });
 
-  it('books once when two people press together', async () => {
+  it('books once when two people press together, and only the later press counts', async () => {
     await addDraft(DO_1, {});
     const erp = erpWith({});
     const jobs = [await pressBook(erp, [DO_1], { details: null, settings: {} }), await pressBook(erp, [DO_1], { details: null, settings: {} })].map(({ job }) => job);
     await Promise.all(jobs.map((job) => deliver(messageOf(job), erp, {})));
     await Promise.all(jobs.map((job) => deliver(messageOf(job), erp, {})));
     const done = await Promise.all(jobs.map(({ jobId }) => jobOf(jobId)));
-    expect(done.map(({ parcels }) => parcels[0]?.result)).toEqual(['BOOKED', 'BOOKED']);
+    expect(done.map(({ parcels }) => parcels[0])).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: 'This parcel was booked again after this. Please check the later booking.' } }, { result: 'BOOKED' }]);
     expect(await courierOrders()).toHaveLength(1);
     expect(await attempts()).toHaveLength(1);
   });

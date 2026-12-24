@@ -5,6 +5,7 @@ import { FakeCourier } from '../src/courier/fake/fake-courier';
 import worker from '../src/index';
 import { COMPANY_2990, HOUZS } from '../test/auth/passes';
 import {
+  BEING_BOOKED,
   DETAILS,
   DO_1,
   DO_2,
@@ -13,13 +14,16 @@ import {
   NOT_YET,
   STAGING,
   TRACKING_NO,
+  addAttempt,
   addCourierOrder,
   addDraft,
+  addManyDrafts,
   addUncertain,
   attempts,
   courierOrders,
   deliver,
   erpWith,
+  finishOnly,
   fullQueue,
   jobOf,
   messageOf,
@@ -34,8 +38,22 @@ import {
 } from './booking-helpers';
 
 const LONG_AGO = { secondsAgo: 900, answeredSecondsAgo: 900 };
-const WITH_TRACKING = { courier_code: 'FAKE', courier_order_ref: 'DO-1', courier_tracking_no: TRACKING_NO, courier_status: 'BOOKED' };
+const slotOn = (day: string) => ({ start: `2026-12-${day}T01:00:00.000Z`, end: `2026-12-${day}T10:00:00.000Z` });
+const sentFor = (day: string) => ({ ...DETAILS, orderRef: 'DO-1', pickupSlot: slotOn(day) });
+const PICKUP = { courier_pickup_slot_start: slotOn('25').start, courier_pickup_slot_end: slotOn('25').end };
+const WITH_TRACKING = { courier_code: 'FAKE', courier_order_ref: 'DO-1', courier_tracking_no: TRACKING_NO, courier_status: 'BOOKED', ...PICKUP };
 const RED = { courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' };
+const NO_PILLOW = 'SO-1 has no Pillow left to deliver.';
+const CONTACT_COURIER = 'This delivery order is cancelled, but the courier has already collected the parcel. Please contact the courier.';
+const CANCELLED_ALERT = {
+  kind: 'COURIER_PROBLEM',
+  doId: DO_1,
+  title: 'Parcel DO-1: cancelled',
+  body: `${NO_PILLOW} The TMS cancelled this parcel by itself.`,
+  dedupeKey: `COURIER_PROBLEM:${DO_1}:CANCELLED`,
+};
+
+const goodsGone = (doIds: string[]) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal: { error: 'over_remaining', message: NO_PILLOW } })) });
 
 const runTimer = (erp: Erp, settings: object = {}) =>
   worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [HOUZS], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
@@ -61,7 +79,7 @@ afterEach(() => {
 
 describe('the timed check finishes what stopped half way (D19)', () => {
   it('finds the order after a lost reply, and has the ERP confirm the DO in the name of the TMS', async () => {
-    await addUncertain(DO_1, LONG_AGO, { ...RED, courier_last_error_msg: NOT_YET });
+    await addUncertain(DO_1, { ...LONG_AGO, request: sentFor('25') }, { ...RED, courier_last_error_msg: NOT_YET });
     await addCourierOrder('DO-1', 'PENDING_PICKUP');
     const erp = erpWith({});
     await runTimer(erp);
@@ -103,18 +121,116 @@ describe('the timed check finishes what stopped half way (D19)', () => {
     ]);
   });
 
-  it('cancels at the courier and in the ERP when the goods are gone, with no person as the one who did it', async () => {
+  it('cancels at the courier and in the ERP when the goods are gone, with no person as the one who did it, and rings staff with the reason', async () => {
     await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
     await addCourierOrder('DO-1', 'PENDING_PICKUP');
-    const refusal = { error: 'over_remaining', message: 'SO-1 has no Pillow left to deliver.' };
-    await runTimer(erpWith({ confirm: (doIds) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal })) }) }));
-    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_status: 'CANCELLED', courier_cancelled_by: null, courier_cancel_reason: refusal.message });
+    const erp = erpWith({ confirm: goodsGone });
+    await runTimer(erp);
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_status: 'CANCELLED', courier_cancelled_by: null, courier_cancel_reason: NO_PILLOW, courier_last_error_kind: null });
+    expect(erp.alerts()).toEqual([CANCELLED_ALERT]);
+    await runTimer(erp);
+    expect(erp.alerts()).toHaveLength(1);
+  });
+
+  it('rings again in the next run when the ERP did not take the news of a cancelled parcel', async () => {
+    await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
+    await addCourierOrder('DO-1', 'PENDING_PICKUP');
+    const erp = erpWith({ confirm: goodsGone, alert: noAnswer });
+    await runTimer(erp);
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_last_error_msg: NO_PILLOW });
+    erp.rules.alert = null;
+    await runTimer(erp);
+    expect(erp.alerts()).toEqual([CANCELLED_ALERT, CANCELLED_ALERT]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
+  it('rings nobody about a DO that staff cancelled themselves', async () => {
+    await addDraft(DO_1, { ...WITH_TRACKING, status: 'CANCELLED', ...RED });
+    await addCourierOrder('DO-1', 'PENDING_PICKUP');
+    const erp = erpWith({});
+    await runTimer(erp);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'CANCELLED', courier_last_error_kind: null });
+    expect(erp.calls).toEqual([]);
+  });
+
+  describe('when the courier has an earlier order with another pickup day', () => {
+    const EARLIER_ORDER_ALERT = {
+      kind: 'COURIER_PROBLEM',
+      doId: DO_1,
+      title: 'Parcel DO-1: check the courier order',
+      body: 'SPX already has an order for this parcel. The pickup is on 25 Dec 2026, 09:00 to 18:00. Your choice of 26 Dec 2026, 09:00 to 18:00 was not used.',
+      dedupeKey: `COURIER_PROBLEM:${DO_1}:NOT_AS_ASKED`,
+    };
+
+    beforeEach(async () => {
+      await addUncertain(DO_1, { secondsAgo: 1_200, answeredSecondsAgo: 1_200, request: sentFor('25') }, { courier_length_mm: 300, courier_width_mm: 200, courier_height_mm: 100, ...RED });
+      await addAttempt(DO_1, { ...LONG_AGO, request: sentFor('26') });
+      await addCourierOrder('DO-1', 'PENDING_PICKUP');
+      await owner`UPDATE tms.fake_courier_orders SET pickup_date = '2026-12-25'`;
+    });
+
+    it('rings staff with the day that counts', async () => {
+      const erp = erpWith({});
+      await runTimer(erp);
+      expect(erp.alerts()).toEqual([EARLIER_ORDER_ALERT]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_kind: null });
+    });
+
+    it('keeps the row red with that text until the bell has rung', async () => {
+      const erp = erpWith({ alert: noAnswer });
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_msg: EARLIER_ORDER_ALERT.body });
+      erp.rules.alert = null;
+      await runTimer(erp);
+      expect(erp.alerts()).toEqual([EARLIER_ORDER_ALERT, EARLIER_ORDER_ALERT]);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    });
+
+    it('says it in the answer and rings nobody when staff finish it themselves', async () => {
+      const erp = erpWith({});
+      expect(await finishOnly(erp, [DO_1], {})).toMatchObject([{ result: 'BOOKED', note: EARLIER_ORDER_ALERT.body }]);
+      expect(erp.alerts()).toEqual([]);
+    });
+  });
+
+  it('tells staff once to contact the courier about a cancelled DO that was already collected, and then leaves it to them', async () => {
+    await addDraft(DO_1, { ...WITH_TRACKING, status: 'CANCELLED', courier_status: 'IN_TRANSIT', ...RED });
+    await addCourierOrder('DO-1', 'PENDING_PICKUP', 'PICKED_UP');
+    await runTimer(erpWith({}));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_msg: CONTACT_COURIER });
+    const cancel = vi.spyOn(FakeCourier.prototype, 'cancelOrders');
+    await runTimer(erpWith({}));
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('keeps a draft locked, and so in the next run, when it is cut off before staff are told to pick a slot', async () => {
+    await addUncertain(DO_1, LONG_AGO, { ...RED, courier_last_error_msg: NOT_YET });
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT cut_off CHECK (courier_last_error_kind IS DISTINCT FROM 'DATA')`;
+    try {
+      await runTimer(erpWith({}));
+    } finally {
+      await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT cut_off`;
+    }
+    expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: 'DO-1', courier_last_error_msg: NOT_YET });
+    await runTimer(erpWith({}));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: null, courier_last_error_kind: 'DATA' });
+  });
+
+  it('leaves the reason of a refusal that staff got while the run was on its way', async () => {
+    const reason = 'Customer phone number is not a valid Malaysian number.';
+    const last = (await addManyDrafts(101, (n) => ({ courier_code: 'FAKE', courier_order_ref: `DO-${String(n)}`, ...RED }))).at(-1) ?? '';
+    vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementationOnce(async () => {
+      await owner`UPDATE scm.delivery_orders SET courier_order_ref = NULL, courier_last_error_kind = 'DATA', courier_last_error_msg = ${reason} WHERE id = ${last}`;
+      return [];
+    });
+    await runTimer(erpWith({}));
+    expect(await savedDo(last)).toMatchObject({ courier_last_error_msg: reason });
   });
 
   it('asks nothing about parcels that are finished, that are plain drafts, or that only a person can solve', async () => {
     await addDraft(DO_1, { ...WITH_TRACKING, status: 'LOADED' });
     await addDraft(DO_2, { courier_last_error_kind: 'DATA', courier_last_error_msg: 'x' });
-    await addDraft(DO_3, { ...WITH_TRACKING, courier_order_ref: 'DO-3', courier_tracking_no: 'TEST000000000003', status: 'CANCELLED', courier_status: 'IN_TRANSIT', ...RED });
+    await addDraft(DO_3, { ...WITH_TRACKING, courier_order_ref: 'DO-3', courier_tracking_no: 'TEST000000000003', status: 'CANCELLED', courier_status: 'IN_TRANSIT', ...RED, courier_last_error_msg: CONTACT_COURIER });
     const find = vi.spyOn(FakeCourier.prototype, 'findOrders');
     const cancel = vi.spyOn(FakeCourier.prototype, 'cancelOrders');
     const erp = erpWith({});
@@ -146,9 +262,8 @@ describe('the timed check finishes what stopped half way (D19)', () => {
   });
 
   it('takes at most 100 parcels at a time', async () => {
-    const idOf = (n: number) => `7f1c2a3e-0000-4000-8000-${String(n).padStart(12, '0')}`;
-    for (let n = 0; n <= 100; n += 1) await addDraft(idOf(n), { ...WITH_TRACKING, do_number: `DO-${String(n)}`, courier_order_ref: `DO-${String(n)}`, courier_tracking_no: `TEST-${String(n)}`, ...RED });
-    const find = vi.spyOn(FakeCourier.prototype, 'findOrders');
+    await addManyDrafts(101, (n) => ({ courier_code: 'FAKE', courier_order_ref: `DO-${String(n)}`, ...RED }));
+    const find = vi.spyOn(FakeCourier.prototype, 'findOrders').mockResolvedValue([]);
     await runTimer(erpWith({}));
     expect(find.mock.calls.map(([, ids]) => ids.length)).toEqual([100, 1]);
   });
@@ -165,7 +280,7 @@ describe('the timed check finishes what stopped half way (D19)', () => {
     await runTimer(erpWith({}));
     expect(await Promise.all([DO_1, DO_2].map(savedDo))).toMatchObject([{ status: 'DRAFT', courier_last_error_kind: 'SYSTEM' }, { status: 'LOADED', courier_last_error_kind: null }]);
     expect(find.mock.calls.map(([, ids]) => ids)).toEqual([[TRACKING_NO, second], [TRACKING_NO], [second]]);
-    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ event: 'timed-check-failed', company: 'HOUZS', reason: 'cannot be read' }));
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ event: 'booking-failed', company: 'HOUZS', parcels: 1, reason: 'cannot be read' }));
     expect(await owner`SELECT 1 FROM tms.parcel_turns`).toHaveLength(0);
   });
 
@@ -232,13 +347,206 @@ describe('the timed check starts a lost booking again (D19)', () => {
     expect(queued).toEqual([lost.message]);
   });
 
+  it('lets the later booking win also when it comes after the lost one was put back in the queue', async () => {
+    await addDraft(DO_1, {});
+    const lost = await pressAndLose([DO_1], 20, { ...DETAILS, weightG: 900 });
+    await runTimer(erpWith({}));
+    expect(queued).toEqual([lost.message]);
+    const later = await pressAndLose([DO_1], 1, { ...DETAILS, weightG: 99_000 });
+    await deliver(later.message, erpWith({}), {});
+    await deliver(lost.message, erpWith({}), {});
+    expect((await jobOf(lost.jobId)).parcels).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: 'This parcel was booked again after this. Please check the later booking.' } }]);
+    expect(await courierOrders()).toEqual([]);
+  });
+
+  it('rings staff about what a lost booking ended in, because nobody waits for its answer', async () => {
+    await addDraft(DO_1, {});
+    const { jobId, message } = await pressAndLose([DO_1], 16);
+    const erp = erpWith({ confirm: goodsGone });
+    await deliver(message, erp, {});
+    expect(await jobOf(jobId)).toMatchObject({ parcels: [{ result: 'CANCELLED', error: { message: NO_PILLOW } }] });
+    expect(erp.alerts()).toEqual([CANCELLED_ALERT]);
+  });
+
+  describe('a DO whose lost booking will still be done', () => {
+    const cutOff = async (minutesAgo: number) => {
+      await addDraft(DO_1, {});
+      const lost = await pressAndLose([DO_1], minutesAgo);
+      await owner`UPDATE scm.delivery_orders SET courier_code = 'FAKE', courier_order_ref = 'DO-1', courier_last_error_kind = 'SYSTEM', courier_last_error_msg = ${NOT_YET}`;
+      await addAttempt(DO_1, { secondsAgo: minutesAgo * 60, answeredSecondsAgo: null });
+      return lost;
+    };
+
+    it('is not given back to staff, and is booked without them', async () => {
+      const lost = await cutOff(10);
+      await runTimer(erpWith({}));
+      expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: 'DO-1', courier_last_error_msg: NOT_YET });
+      await makeOlder(lost.jobId, 16);
+      await runTimer(erpWith({}));
+      await deliver(lost.message, erpWith({}), {});
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_kind: null });
+      expect(await courierOrders()).toHaveLength(1);
+    });
+
+    it('is finished at once when the courier has the order', async () => {
+      await cutOff(10);
+      await addCourierOrder('DO-1', 'PENDING_PICKUP');
+      await runTimer(erpWith({}));
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_tracking_no: TRACKING_NO });
+    });
+
+    it('does not ask for a slot when staff press "Try again now", locked or not', async () => {
+      await cutOff(10);
+      expect(await finishOnly(erpWith({}), [DO_1], {})).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: NOT_YET } }]);
+      await owner`UPDATE scm.delivery_orders SET courier_order_ref = NULL, courier_last_error_kind = NULL, courier_last_error_msg = NULL`;
+      queued.length = 0;
+      expect(await finishOnly(erpWith({}), [DO_1], {})).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }]);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    });
+
+    it('is given back once a later booking of it is done', async () => {
+      const lost = await cutOff(14);
+      const later = await pressAndLose([DO_1], 13);
+      await owner`UPDATE tms.booking_jobs SET results = '[]', finished_at = now() WHERE id = ${later.jobId}`;
+      await owner`UPDATE tms.booking_jobs SET results = ${owner.json([{ doId: DO_1 }])} WHERE id = ${later.jobId}`;
+      await runTimer(erpWith({}));
+      expect((await jobOf(lost.jobId)).finishedAt).toBeNull();
+      expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: null, courier_last_error_kind: 'DATA' });
+    });
+  });
+
   it('starts the others when one cannot be started', async () => {
     await addDraft(DO_1, {});
     await addDraft(DO_2, {});
-    const broken = await pressAndLose([DO_1], 20);
+    const broken = await pressAndLose([DO_1], 70);
     const good = await pressAndLose([DO_2], 18);
     await owner`UPDATE tms.booking_jobs SET request = '{}' WHERE id = ${broken.jobId}`;
     await runTimer(erpWith({ confirm: noAnswer }));
     expect(queued).toEqual([good.message]);
+  });
+});
+
+describe('a booking that fails each time (D19)', () => {
+  const COULD_NOT = 'This parcel could not be booked. IT has been told. Please try again later.';
+
+  beforeEach(async () => {
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT always_fails CHECK (do_number <> 'DO-1' OR status <> 'DRAFT' OR courier_order_ref IS NULL)`;
+  });
+
+  afterEach(async () => {
+    await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT always_fails`;
+  });
+
+  const pressTwo = async (minutesAgo: number) => {
+    await addDraft(DO_1, {});
+    await addDraft(DO_2, {});
+    return pressAndLose([DO_1, DO_2], minutesAgo);
+  };
+
+  it('does not stop the other parcels of the same press', async () => {
+    const { jobId, message } = await pressTwo(0);
+    expect((await deliver(message, erpWith({}), {})).retryMessages).toHaveLength(1);
+    expect(await jobOf(jobId)).toMatchObject({ finishedAt: null, parcels: [{ doId: DO_2, result: 'BOOKED' }] });
+  });
+
+  it('is given up after an hour: IT is told first, and then the row is red and says so', async () => {
+    const { jobId } = await pressTwo(59);
+    const erp = erpWith({});
+    await runTimer(erp);
+    expect([queued.length, erp.alerts()]).toEqual([1, []]);
+    await makeOlder(jobId, 60);
+    await runTimer(erp);
+    expect(erp.alerts()).toEqual([
+      {
+        kind: 'CREATE_FAILED',
+        title: 'Parcels could not be booked',
+        body: `The TMS tried for 60 minutes and gave up on DO-1. The error is in the TMS log, under booking job ${jobId}.`,
+        dedupeKey: `CREATE_FAILED:1:${jobId}:${DO_1}`,
+      },
+    ]);
+    expect(await jobOf(jobId)).toMatchObject({
+      finishedAt: expect.any(String) as unknown,
+      parcels: [
+        { doId: DO_1, result: 'FAILED', error: { kind: 'SYSTEM', message: COULD_NOT } },
+        { doId: DO_2, result: 'BOOKED' },
+      ],
+    });
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'DRAFT', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: COULD_NOT });
+    await runTimer(erp);
+    expect([queued.length, erp.alerts().length]).toEqual([1, 1]);
+  });
+
+  it('is not given up before IT could be told', async () => {
+    const { jobId } = await pressTwo(60);
+    const erp = erpWith({ alert: noAnswer });
+    await runTimer(erp);
+    expect((await jobOf(jobId)).finishedAt).toBeNull();
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+    erp.rules.alert = null;
+    await runTimer(erp);
+    expect((await jobOf(jobId)).finishedAt).not.toBeNull();
+  });
+
+  it('rings IT for each DO, also when one of them is given up in a later run', async () => {
+    const { jobId } = await pressTwo(60);
+    await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT always_fails`;
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT always_fails CHECK (courier_order_ref IS NULL)`;
+    await owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${DO_2}, gen_random_uuid(), now() + interval '1 minute')`;
+    const erp = erpWith({});
+    await runTimer(erp);
+    await owner`TRUNCATE tms.parcel_turns`;
+    await runTimer(erp);
+    expect(erp.alerts()).toMatchObject([{ body: expect.stringContaining('gave up on DO-1.') as unknown }, { body: expect.stringContaining('gave up on DO-2.') as unknown }]);
+    expect(new Set(erp.alerts().map((alert) => (alert as { dedupeKey: string }).dedupeKey)).size).toBe(2);
+    expect((await jobOf(jobId)).finishedAt).not.toBeNull();
+  });
+
+  it('answers what the DO is by then when it was booked while IT was being told', async () => {
+    const { jobId } = await pressTwo(60);
+    const bookedMeanwhile = async () => {
+      await owner`UPDATE scm.delivery_orders SET ${owner({ ...WITH_TRACKING, status: 'LOADED' })} WHERE id = ${DO_1}`;
+      return Response.json({ sent: true, alreadySent: false });
+    };
+    await runTimer(erpWith({ alert: bookedMeanwhile }));
+    expect((await jobOf(jobId)).parcels[0]).toMatchObject({ doId: DO_1, result: 'BOOKED', trackingNo: TRACKING_NO });
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
+  it('is given up after the time the company chose, and only for that company', async () => {
+    await owner`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${COMPANY_2990.id}, 30)`;
+    const { jobId } = await pressTwo(30);
+    await runTimer(erpWith({}));
+    expect((await jobOf(jobId)).finishedAt).toBeNull();
+    await owner`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${HOUZS.id}, 30)`;
+    await runTimer(erpWith({}));
+    expect((await jobOf(jobId)).finishedAt).not.toBeNull();
+  });
+
+  it('gives a booking that can no longer be read its answer too', async () => {
+    const { jobId } = await pressTwo(60);
+    await owner`UPDATE tms.booking_jobs SET request = request || '{"courier": "GONE"}'`;
+    await runTimer(erpWith({}));
+    expect((await jobOf(jobId)).parcels).toMatchObject([{ result: 'FAILED' }, { result: 'FAILED' }]);
+  });
+
+  it('is tried once more before it is given up', async () => {
+    await addDraft(DO_3, {});
+    const { jobId } = await pressAndLose([DO_3], 600);
+    const erp = erpWith({});
+    await runTimer(erp);
+    expect(await jobOf(jobId)).toMatchObject({ parcels: [{ result: 'BOOKED' }] });
+    expect(erp.alerts()).toEqual([]);
+  });
+
+  it('never says that a parcel is not booked when the courier may have the order', async () => {
+    await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT always_fails`;
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT always_fails CHECK (do_number <> 'DO-1' OR courier_tracking_no IS NULL)`;
+    const { jobId } = await pressTwo(60);
+    await owner`UPDATE scm.delivery_orders SET courier_code = 'FAKE', courier_order_ref = 'DO-1', courier_last_error_kind = 'SYSTEM', courier_last_error_msg = ${NOT_YET} WHERE id = ${DO_1}`;
+    await addAttempt(DO_1, LONG_AGO);
+    await addCourierOrder('DO-1', 'PENDING_PICKUP');
+    await runTimer(erpWith({}));
+    expect((await jobOf(jobId)).parcels[0]).toMatchObject({ result: 'NOT_CONFIRMED', error: { message: NOT_YET } });
+    expect(await savedDo(DO_1)).toMatchObject({ courier_order_ref: 'DO-1', courier_last_error_msg: NOT_YET });
   });
 });

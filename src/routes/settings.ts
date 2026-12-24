@@ -3,11 +3,12 @@ import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
 import { parsedJson } from '../courier/json';
 import { inCompany } from '../db/client';
+import { findCompanySettings, saveCompanySettings } from '../db/company-settings';
 import { findCourierSettings, saveCourierSettings, type CourierSettingsRow } from '../db/courier-settings';
 import type { ErpWarehouse } from '../erp/client';
 import { connections, erpFailureJson, type ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
-import { readWarehouseSettings } from './settings-body';
+import { readCompanySettings, readWarehouseSettings } from './settings-body';
 
 function settingsJson(warehouse: ErpWarehouse, row: CourierSettingsRow | undefined) {
   const { id, code, name, isActive } = warehouse;
@@ -22,6 +23,22 @@ function settingsJson(warehouse: ErpWarehouse, row: CourierSettingsRow | undefin
 }
 
 export const settingsRoutes = new Hono<ConnectedEnv>();
+
+settingsRoutes.get('/company', requireCourierAccess(CourierNeed.READ_SETTINGS), async (c) => {
+  const database = c.env.HYPERDRIVE;
+  if (database === undefined) return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
+  const companyId = c.get('companyId');
+  return c.json(await inCompany(database.connectionString, companyId, (db) => findCompanySettings(db, companyId)));
+});
+
+settingsRoutes.put('/company', requireCourierAccess(CourierNeed.CHANGE_SETTINGS), async (c) => {
+  const reading = readCompanySettings(parsedJson(await c.req.text()));
+  if ('problems' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problems.join(' ') }, 400);
+  const database = c.env.HYPERDRIVE;
+  if (database === undefined) return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
+  const change = { companyId: c.get('companyId'), change: reading.settings, savedBy: c.get('user').uid };
+  return c.json(await inCompany(database.connectionString, change.companyId, (db) => saveCompanySettings(db, change)));
+});
 
 settingsRoutes.get('/warehouses', requireCourierAccess(CourierNeed.READ_SETTINGS), async (c) => {
   const connected = connections(c);

@@ -331,6 +331,12 @@ describe('what the tables refuse', () => {
     assert.deepEqual({ ...row }, { status_check_minutes: 60, keep_sent_contacts_months: 12, keep_failed_requests_days: 90 });
   });
 
+  it('a time to keep trying a booking under 30 minutes or over a day, and starts at an hour (D19)', async () => {
+    for (const minutes of [29, 1441]) await assert.rejects(sql`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${HOUZS}, ${minutes})`, CHECK_FAILED);
+    const [row] = await sql`INSERT INTO tms.settings (company_id) VALUES (${HOUZS}) RETURNING booking_retry_minutes`;
+    assert.equal(row.booking_retry_minutes, 60);
+  });
+
   it('nothing when a create attempt is not sure (D24)', async () => {
     const [row] = await sql`
       INSERT INTO tms.courier_create_attempts (company_id, delivery_order_id, courier_code, order_ref, attempted_by, outcome, request)

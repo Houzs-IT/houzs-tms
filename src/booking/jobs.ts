@@ -1,8 +1,12 @@
 import { SHOWN_COURIERS } from '../courier/company-couriers';
-import { findBookingJob, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
+import { CourierErrorKind } from '../courier/courier';
+import { LOST_AFTER_MINUTES, findBookingJob, findDosBookedAgain, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
+import type { CompanyDatabase } from '../db/client';
+import { findDeliveryOrders, lockDeliveryOrders, saveProblem } from '../db/courier-orders';
 import { readBooking } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
-import { beingBooked, bookParcels, type BookingRequest } from './book-parcels';
+import { bookEach } from './book-each';
+import { GAVE_UP, TellBy, beingBooked, bookedAgain, gaveUpOn, type BookingRequest } from './book-parcels';
 import { bookingContextFor, type BookingBindings, type BookingContext } from './context';
 
 /** What goes in the queue: which job, and for whom. The rest is in the job's row. */
@@ -26,17 +30,61 @@ export enum WhenBusy {
   SAY_SO = 'say_so',
 }
 
-/** Does what is left of the job and saves the results. A job that is finished is not done again. */
-export async function runBookingJob(context: BookingContext, jobId: string, whenBusy: WhenBusy): Promise<BookingJobRow | null> {
+const isLost = ({ createdAt }: BookingJobRow) => Date.now() - createdAt.getTime() >= LOST_AFTER_MINUTES * 60_000;
+
+async function workOn(context: BookingContext, jobId: string, whenBusy: WhenBusy): Promise<{ job: BookingJobRow | null; failed: string[] }> {
   const { inCompany, companyId } = context;
-  const job = await inCompany((db) => findBookingJob(db, companyId, jobId));
-  if (job === null || job.finishedAt !== null) return job;
-  const reading = readBooking(job.request, SHOWN_COURIERS);
-  if ('problems' in reading) throw new Error(`booking job ${jobId} cannot be read`);
+  const { job, later } = await inCompany(async (db) => ({ job: await findBookingJob(db, companyId, jobId), later: await findDosBookedAgain(db, companyId, jobId) }));
+  if (job === null || job.finishedAt !== null) return { job, failed: [] };
   const done = new Set(job.results?.map(({ doId }) => doId));
-  const { results, busy } = await bookParcels(context, { ...reading, parcels: reading.parcels.filter(({ doId }) => !done.has(doId)) });
+  const left = job.request.parcels.map(({ doId }) => doId).filter((doId) => !done.has(doId));
+  const reading = readBooking(job.request, SHOWN_COURIERS);
+  if ('problems' in reading) {
+    console.error({ event: 'booking-job-unreadable', jobId });
+    return { job, failed: left };
+  }
+  const parcels = reading.parcels.filter(({ doId }) => !done.has(doId) && !later.has(doId));
+  const { results, busy, failed } = await bookEach(context, { ...reading, parcels }, isLost(job) ? TellBy.BELL : TellBy.ANSWER);
+  const replaced = await bookedAgain(
+    context,
+    left.filter((doId) => later.has(doId)),
+  );
   const said = whenBusy === WhenBusy.SAY_SO ? await beingBooked(context, busy) : [];
-  return inCompany((db) => saveJobResults(db, companyId, jobId, [...results, ...said]));
+  return { job: await inCompany((db) => saveJobResults(db, companyId, jobId, [...results, ...replaced, ...said])), failed };
+}
+
+/**
+ * Does what is left of the job and saves the results. A job that is finished is not done again.
+ * A DO that staff booked again since is left to the later booking, so old details never replace new ones (D19).
+ */
+export async function runBookingJob(context: BookingContext, jobId: string, whenBusy: WhenBusy): Promise<BookingJobRow | null> {
+  return (await workOn(context, jobId, whenBusy)).job;
+}
+
+/**
+ * Tries a job for the last time, because it has failed for `minutes` (D19). IT hears which DOs still fail, and only then do they get their result, so "IT has been told" is always true.
+ * When the ERP cannot ring IT, the job stays open for the next run.
+ */
+export async function finishOrGiveUp(context: BookingContext, jobId: string, minutes: number): Promise<void> {
+  const { inCompany, companyId, erp } = context;
+  const { failed } = await workOn(context, jobId, WhenBusy.TRY_LATER);
+  const [firstFailed] = failed;
+  if (firstFailed === undefined) return;
+  const readRows = async (db: CompanyDatabase) => new Map((await findDeliveryOrders(db, companyId, failed)).map((row) => [row.id, row]));
+  const rows = await inCompany(readRows);
+  const told = await erp.alertCreateFailed({
+    title: 'Parcels could not be booked',
+    body: `The TMS tried for ${String(minutes)} minutes and gave up on ${failed.map((doId) => rows.get(doId)?.doNumber ?? doId).join(', ')}. The error is in the TMS log, under booking job ${jobId}.`,
+    dedupeKey: `CREATE_FAILED:${String(companyId)}:${jobId}:${firstFailed}`,
+  });
+  if (!told.ok) return;
+  await inCompany(async (db) => {
+    await lockDeliveryOrders(db, companyId, failed);
+    for (const doId of failed) await saveProblem(db, companyId, doId, { kind: CourierErrorKind.SYSTEM, message: GAVE_UP });
+    const now = await readRows(db);
+    const results = failed.map((doId) => gaveUpOn(doId, now.get(doId)));
+    await saveJobResults(db, companyId, jobId, results);
+  });
 }
 
 /** Puts a saved job in the queue. False when the queue did not take it: then the caller must run it. */

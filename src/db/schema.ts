@@ -163,6 +163,14 @@ export const fakeCourierOrders = tms.table('fake_courier_orders', {
   history: jsonb('history').$type<{ statusCode: FakeOrder['history'][number]['statusCode']; occurredAt: string }[]>().notNull(),
 });
 
+/** What a company sets for itself (D4). The columns the code does not use yet are left out. */
+export const settings = tms.table('settings', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  bookingRetryMinutes: integer('booking_retry_minutes').notNull(),
+  updatedAt: instant('updated_at').notNull(),
+  updatedBy: bigint('updated_by', { mode: 'number' }),
+});
+
 /** Who sends the parcels of a warehouse, and who collects them (D4). City and state stay empty until SPX says it needs them. */
 export const courierSettings = tms.table('courier_settings', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),

@@ -60,7 +60,7 @@ const row = (companyId: number, warehouseId: string) => ({
 });
 
 beforeEach(async () => {
-  await owner`TRUNCATE tms.courier_settings`;
+  await owner`TRUNCATE tms.courier_settings, tms.settings`;
 });
 
 describe('GET /api/tms/settings/warehouses', () => {
@@ -164,6 +164,45 @@ describe('PUT /api/tms/settings/warehouses/{warehouseId}', () => {
     expect(await response.json()).toEqual({ error: 'invalid_body', message: 'Sender postcode must be 5 digits.' });
     expect(erp.requests).toHaveLength(0);
     expect(await savedRows()).toHaveLength(0);
+  });
+});
+
+describe('/api/tms/settings/company', () => {
+  const COMPANY_PATH = '/api/tms/settings/company';
+  const companySettings = async (companyId: number) => (await call('GET', COMPANY_PATH, null, erpUp(), companyId)).json();
+  const saveMinutes = (bookingRetryMinutes: unknown) => call('PUT', COMPANY_PATH, { bookingRetryMinutes }, erpUp(), HOUZS.id);
+
+  it('gives an hour while nobody has chosen, without asking the ERP', async () => {
+    const erp = erpDown();
+    expect(await (await call('GET', COMPANY_PATH, null, erp, HOUZS.id)).json()).toEqual({ bookingRetryMinutes: 60, updatedAt: null });
+    expect(erp.requests).toHaveLength(0);
+  });
+
+  it('saves what the company chose, records who did it, and leaves the other company alone', async () => {
+    const response = await saveMinutes(30);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ bookingRetryMinutes: 30, updatedAt: expect.any(String) as unknown });
+    await saveMinutes(120);
+    expect(await companySettings(HOUZS.id)).toMatchObject({ bookingRetryMinutes: 120 });
+    expect(await companySettings(COMPANY_2990.id)).toEqual({ bookingRetryMinutes: 60, updatedAt: null });
+    expect(await owner`SELECT company_id, booking_retry_minutes, status_check_minutes, updated_by FROM tms.settings`).toEqual([
+      { company_id: '1', booking_retry_minutes: 120, status_check_minutes: 60, updated_by: '42' },
+    ]);
+  });
+
+  it('saves nothing for a time that is not allowed', async () => {
+    const response = await saveMinutes(29);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: 'invalid_body' });
+    expect(await owner`SELECT 1 FROM tms.settings`).toHaveLength(0);
+  });
+
+  it('has exactly the fields and the limits of the contract', async () => {
+    const { CompanySettings, CompanySettingsChange } = spec.components.schemas;
+    expect(Object.keys((await companySettings(HOUZS.id)) as object).toSorted()).toEqual(CompanySettings.required.toSorted());
+    const { minimum, maximum } = CompanySettingsChange.properties.bookingRetryMinutes;
+    const statuses = await Promise.all([minimum - 1, minimum, maximum, maximum + 1].map(async (minutes) => (await saveMinutes(minutes)).status));
+    expect(statuses).toEqual([400, 200, 200, 400]);
   });
 });
 

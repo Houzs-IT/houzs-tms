@@ -36,7 +36,7 @@ Migrations are hand-written SQL in `migrations/`. `npm run test:db` tests them o
 
 The queues must exist before the first deploy: `npx wrangler queues create <name>`.
 
-A timer runs every 15 minutes and finishes bookings that stopped half way (D19). It works for the companies in `COMPANIES` in `wrangler.jsonc`. An empty list switches it off.
+A timer runs every 15 minutes and finishes bookings that stopped half way (D19). It works for the companies in `COMPANIES` in `wrangler.jsonc`. An empty list switches it off. A booking that fails each time is given up after an hour, or after the time the company chose with `PUT /api/tms/settings/company`.
 
 ## Secrets
 
