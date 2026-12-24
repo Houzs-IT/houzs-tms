@@ -32,7 +32,7 @@ import {
   type ParcelDetails,
 } from '../db/courier-orders';
 import { findCourierSettings } from '../db/courier-settings';
-import { AttemptOutcome, DoStatus, type SentOrder } from '../db/schema';
+import { AttemptOutcome, DoStatus, EventSource, type SentOrder } from '../db/schema';
 import { keepTurns, releaseTurns, takeTurns } from '../db/parcel-turns';
 import { findStatusEvents, markEventsProcessed, type StatusEventRow } from '../db/status-events';
 import { ErpFailure, type ErpDecision } from '../erp/client';
@@ -44,7 +44,7 @@ import { noteFor } from './note';
 import { orderFrom } from './order-from';
 import { tellIt } from './tell-it';
 
-/** What staff asked for: DOs without repeats. Null details keep the saved ones. A null `newOrder` only finishes the orders a courier already has. */
+/** What was asked for: DOs without repeats. Null details keep the saved ones. A null `newOrder` only finishes the orders a courier already has. Only a person can make a new one. */
 export interface BookingRequest {
   newOrder: { courier: ShownCourier; pickupSlot: PickupSlot } | null;
   parcels: { doId: string; details: ParcelDetails | null }[];
@@ -67,6 +67,7 @@ const NEW_ORDER_MAY_BE_HIDDEN_SECONDS = 60;
 const mayBeHidden = ({ bookedAt }: DeliveryOrderRow) => bookedAt !== null && Date.now() - bookedAt.getTime() < NEW_ORDER_MAY_BE_HIDDEN_SECONDS * 1_000;
 
 const BEING_BOOKED = 'This parcel is being booked right now. Please check again in a moment.';
+const BOOKED_AGAIN = 'This parcel was booked again after this. Please check the later booking.';
 const ORDER_WAS_CANCELLED = 'The courier order was cancelled. Make a new parcel.';
 
 const nameOf = (code: CourierCode) => COURIER_NAMES[shownCourier(code)];
@@ -123,6 +124,7 @@ class Booking {
   readonly #context: BookingContext;
   readonly #request: BookingRequest;
   readonly #doIds: string[];
+  readonly #source: EventSource;
   readonly #verdicts = new Map<string, Verdict>();
   readonly #busy = new Set<string>();
   readonly #knownAlive = new Set<string>();
@@ -133,6 +135,7 @@ class Booking {
     this.#context = context;
     this.#request = request;
     this.#doIds = request.parcels.map(({ doId }) => doId);
+    this.#source = typeof context.actor === 'number' ? EventSource.MANUAL : EventSource.HOURLY_CHECK;
   }
 
   async run(): Promise<{ results: BookingResult[]; busy: string[] }> {
@@ -204,7 +207,7 @@ class Booking {
       }
       const found = answer.value;
       if (found === null) await this.#leaveUnfinished(row, mayBeHidden(row) ? erpNotUpdated(code) : hasNoOrder(code));
-      else await inCompany((db) => saveFoundStatus(db, companyId, row.id, code, found));
+      else await inCompany((db) => saveFoundStatus(db, companyId, { doId: row.id, courier: code, found, source: this.#source }));
     }
   }
 
@@ -217,7 +220,7 @@ class Booking {
 
   async #adopt(doId: string, courier: CourierCode, found: FoundParcel): Promise<void> {
     const { inCompany, companyId } = this.#context;
-    await inCompany((db) => adoptOrder(db, companyId, { doId, courier, found, erpNotUpdated: erpNotUpdated(courier) }));
+    await inCompany((db) => adoptOrder(db, companyId, { doId, courier, found, erpNotUpdated: erpNotUpdated(courier), source: this.#source }));
     this.#knownAlive.add(doId);
   }
 
@@ -247,9 +250,9 @@ class Booking {
   }
 
   async #send(drafts: DeliveryOrderRow[]): Promise<void> {
-    const { inCompany, companyId, erp, userId, couriers } = this.#context;
+    const { inCompany, companyId, erp, actor, couriers } = this.#context;
     const { newOrder, parcels } = this.#request;
-    if (newOrder === null) {
+    if (newOrder === null || typeof actor !== 'number') {
       for (const { id } of drafts) {
         await inCompany((db) => saveProblem(db, companyId, id, { kind: CourierErrorKind.DATA, message: NEEDS_SLOT }));
         this.#verdicts.set(id, failed(NEEDS_SLOT));
@@ -298,7 +301,7 @@ class Booking {
         doIds: shippable,
         courier: courier.code,
         pickupSlot,
-        attemptedBy: userId,
+        attemptedBy: actor,
         notConfirmedYet: notConfirmedBy(courier.code),
         orderFor: (row) => orderFrom(row, { items: contents.value.get(row.id)?.items ?? [], settings, pickupSlot, limits: courier.limits }),
       });
@@ -442,14 +445,14 @@ class Booking {
       if (found !== null && latestStatus(found).status === CourierStatus.CANCELLED) continue;
       problems.set(row.id, answer?.outcome === Outcome.FAILED ? `${nameOf(code)} could not cancel its order. ${answer.failure.message}` : `${nameOf(code)} could not cancel its order yet. The TMS will try again by itself.`);
       if (found === null || !wasCollected(code, found)) continue;
-      await inCompany((db) => saveFoundStatus(db, companyId, row.id, code, found));
+      await inCompany((db) => saveFoundStatus(db, companyId, { doId: row.id, courier: code, found, source: this.#source }));
     }
     return problems;
   }
 
   async #cancel(toCancel: { row: DeliveryOrderRow; reason: string }[]): Promise<void> {
     if (toCancel.length === 0) return;
-    const { inCompany, companyId, userId, erp } = this.#context;
+    const { inCompany, companyId, actor, erp } = this.#context;
     const live = toCancel.filter(({ row }) => row.courierStatus !== CourierStatus.CANCELLED).map(({ row }) => row);
     const groups = await Promise.all([...groupByCourier(live)].map(([code, rows]) => this.#cancelAtCourier(code, rows)));
     const problemOf = new Map(groups.flatMap((group) => [...group]));
@@ -467,7 +470,7 @@ class Booking {
         else await this.#leaveUnfinished(row, `${reason} ${problem}`);
         continue;
       }
-      if (row.courierStatus !== CourierStatus.CANCELLED) await inCompany((db) => saveCancelled(db, companyId, { doId: row.id, by: userId, reason }));
+      if (row.courierStatus !== CourierStatus.CANCELLED) await inCompany((db) => saveCancelled(db, companyId, { doId: row.id, by: typeof actor === 'number' ? actor : null, reason }));
       if (row.doStatus !== DoStatus.CANCELLED && !(await erp.cancelDo(row.id, reason)).ok) {
         await this.#leaveUnfinished(row, `${reason} The courier order is cancelled, but the ERP is not updated yet. The TMS will try again by itself.`);
         continue;
@@ -504,12 +507,17 @@ class Booking {
   }
 }
 
-/** The answer for DOs that someone else is working on, or whose booking was cut off a moment ago. */
-export async function beingBooked({ inCompany, companyId }: BookingContext, doIds: string[]): Promise<BookingResult[]> {
+async function notDoneHere({ inCompany, companyId }: BookingContext, doIds: string[], message: string): Promise<BookingResult[]> {
   if (doIds.length === 0) return [];
   const rows = new Map((await inCompany((db) => findDeliveryOrders(db, companyId, doIds))).map((row) => [row.id, row]));
-  return doIds.map((doId) => resultOf(doId, rows.get(doId), notConfirmed(BEING_BOOKED), null));
+  return doIds.map((doId) => resultOf(doId, rows.get(doId), notConfirmed(message), null));
 }
+
+/** The answer for DOs that someone else is working on, or whose booking was cut off a moment ago. */
+export const beingBooked = (context: BookingContext, doIds: string[]): Promise<BookingResult[]> => notDoneHere(context, doIds, BEING_BOOKED);
+
+/** The answer for DOs that staff booked again after the booking that is asked about. */
+export const bookedAgain = (context: BookingContext, doIds: string[]): Promise<BookingResult[]> => notDoneHere(context, doIds, BOOKED_AGAIN);
 
 /**
  * Books the DOs that nobody else is working on, one result for each (D24). A step that was done before is not done again, so it is safe to repeat.

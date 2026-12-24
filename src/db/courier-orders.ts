@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
+import { isCollected } from '../courier/status-label';
 import type { CompanyDatabase } from './client';
-import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, type SentOrder } from './schema';
+import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, statusEvents, type SentOrder } from './schema';
 
 export type DeliveryOrderRow = typeof deliveryOrders.$inferSelect;
 
@@ -41,6 +42,35 @@ export function findDeliveryOrders(db: CompanyDatabase, companyId: number, doIds
     .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), inArray(deliveryOrders.id, doIds)))
     .prepare('delivery_orders_by_id')
     .execute();
+}
+
+const onlyPersonCanSolve = ({ doStatus, courier, courierStatus, courierStatusCode }: Pick<DeliveryOrderRow, 'doStatus' | 'courier' | 'courierStatus' | 'courierStatusCode'>) =>
+  doStatus === DoStatus.CANCELLED && courier !== null && isCollected(courier, courierStatus, courierStatusCode);
+
+/**
+ * The DOs whose booking stopped half way (D19): the courier did not say whether it has the order, or the ERP does not know everything yet.
+ * A cancelled DO whose parcel is already collected is left out, because only a person can solve that.
+ */
+export async function findUnfinishedDoIds(db: CompanyDatabase, companyId: number): Promise<string[]> {
+  const openStatus = db
+    .select({ id: statusEvents.id })
+    .from(statusEvents)
+    .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.deliveryOrderId, deliveryOrders.id), eq(statusEvents.trackingNo, deliveryOrders.trackingNo), isNull(statusEvents.processedAt)));
+  const isUnfinished = or(isNull(deliveryOrders.trackingNo), eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNotNull(deliveryOrders.lastErrorKind), exists(openStatus));
+  const rows = await db
+    .select({
+      id: deliveryOrders.id,
+      doStatus: deliveryOrders.doStatus,
+      courier: deliveryOrders.courier,
+      courierStatus: deliveryOrders.courierStatus,
+      courierStatusCode: deliveryOrders.courierStatusCode,
+    })
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), isNotNull(deliveryOrders.courierOrderRef), isUnfinished))
+    .orderBy(asc(deliveryOrders.id))
+    .prepare('unfinished_dos')
+    .execute();
+  return rows.filter((row) => !onlyPersonCanSolve(row)).map(({ id }) => id);
 }
 
 /** The last attempt of each DO that has one, by DO id. */
@@ -309,8 +339,8 @@ export async function saveUnfinished(db: CompanyDatabase, companyId: number, doI
     .execute();
 }
 
-/** Saves that the courier order is cancelled, and why. */
-export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number; reason: string }): Promise<void> {
+/** Saves that the courier order is cancelled, and why. `by` is null when the TMS did it by itself. */
+export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number | null; reason: string }): Promise<void> {
   await db
     .update(deliveryOrders)
     .set({ courierStatus: CourierStatus.CANCELLED, courierStatusAt: sql`now()`, cancelledAt: sql`now()`, cancelledBy: cancelled.by, cancelReason: cancelled.reason })

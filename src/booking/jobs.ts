@@ -3,10 +3,13 @@ import { findBookingJob, saveBookingJob, saveJobResults, type BookingJobRow } fr
 import { readBooking } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
 import { beingBooked, bookParcels, type BookingRequest } from './book-parcels';
-import { bookingContextFor, type Booker, type BookingBindings, type BookingContext } from './context';
+import { bookingContextFor, type BookingBindings, type BookingContext } from './context';
 
 /** What goes in the queue: which job, and for whom. The rest is in the job's row. */
-export interface BookingMessage extends Booker {
+export interface BookingMessage {
+  companyId: number;
+  companyCode: string;
+  userId: number;
   jobId: string;
 }
 
@@ -36,29 +39,37 @@ export async function runBookingJob(context: BookingContext, jobId: string, when
   return inCompany((db) => saveJobResults(db, companyId, jobId, [...results, ...said]));
 }
 
-/** Saves the job and puts it in the queue. False when the queue did not take it: then the caller must run it. */
-export async function queueBookingJob(context: BookingContext, queue: BookingQueueBindings['BOOKING_QUEUE'], request: BookingRequest): Promise<{ jobId: string; isQueued: boolean }> {
-  const { inCompany, companyId, companyCode, userId } = context;
+/** Puts a saved job in the queue. False when the queue did not take it: then the caller must run it. */
+export async function sendToQueue({ BOOKING_QUEUE }: BookingQueueBindings, message: BookingMessage): Promise<boolean> {
+  try {
+    await BOOKING_QUEUE.send(message);
+    return true;
+  } catch (error) {
+    console.error({ event: 'booking-queue-refused', jobId: message.jobId, ...forLog(error) });
+    return false;
+  }
+}
+
+/** Saves the job and puts it in the queue. When `isQueued` is false the caller must run it. */
+export async function queueBookingJob(
+  { inCompany, companyId, companyCode }: BookingContext,
+  queue: BookingQueueBindings,
+  { userId, request }: { userId: number; request: BookingRequest },
+): Promise<{ jobId: string; isQueued: boolean }> {
   const { newOrder, parcels } = request;
   const jobId = crypto.randomUUID();
   const pickupSlot = newOrder === null ? null : { start: newOrder.pickupSlot.start.toISOString(), end: newOrder.pickupSlot.end.toISOString() };
   const stored = { companyCode, courier: newOrder?.courier ?? null, parcels, pickupSlot };
   await inCompany((db) => saveBookingJob(db, companyId, { id: jobId, requestedBy: userId, request: stored }));
-  try {
-    await queue.send({ companyId, companyCode, userId, jobId });
-    return { jobId, isQueued: true };
-  } catch (error) {
-    console.error({ event: 'booking-queue-refused', jobId, ...forLog(error) });
-    return { jobId, isQueued: false };
-  }
+  return { jobId, isQueued: await sendToQueue(queue, { companyId, companyCode, userId, jobId }) };
 }
 
 /** Handles a delivery of the queue. A job that stops half way, or that must wait for a DO, is delivered again and carries on where it stopped. */
 export async function handleBookingMessages(batch: MessageBatch<BookingMessage>, bindings: BookingBindings): Promise<void> {
   for (const message of batch.messages) {
-    const { jobId, ...booker } = message.body;
+    const { jobId, userId, ...company } = message.body;
     try {
-      const context = bookingContextFor(bindings, booker);
+      const context = bookingContextFor(bindings, { ...company, actor: userId });
       if ('missing' in context) throw new Error(`a booking needs a connection that is not set up: ${context.missing}`);
       const job = await runBookingJob(context, jobId, WhenBusy.TRY_LATER);
       if (job?.finishedAt === null) message.retry();

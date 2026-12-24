@@ -36,6 +36,8 @@ Migrations are hand-written SQL in `migrations/`. `npm run test:db` tests them o
 
 The queues must exist before the first deploy: `npx wrangler queues create <name>`.
 
+A timer runs every 15 minutes and finishes bookings that stopped half way (D19). It works for the companies in `COMPANIES` in `wrangler.jsonc`. An empty list switches it off.
+
 ## Secrets
 
 Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), and locally in `.dev.vars`, which is never committed.

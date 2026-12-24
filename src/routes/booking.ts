@@ -25,7 +25,7 @@ function contextOf(c: Context<BookingEnv>): BookingContext | { missing: ApiError
   const companyId = c.get('companyId');
   const { uid: userId, companies } = c.get('user');
   const companyCode = companies.find(({ id }) => id === companyId)?.code ?? '';
-  return bookingContextFor(c.env, { companyId, companyCode, userId });
+  return bookingContextFor(c.env, { companyId, companyCode, actor: userId });
 }
 
 function contextForNewOrders(c: Context<BookingEnv>): BookingContext | { missing: ApiErrorCode } {
@@ -114,7 +114,7 @@ bookingRoutes.post('/parcels/book', requireCourierAccess(CourierNeed.MANAGE), as
   if ('missing' in context) return c.json({ error: context.missing, message: NOT_AVAILABLE }, 503);
   const reading = readBooking(parsedJson(await c.req.text()), SHOWN_COURIERS);
   if ('problems' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problems.join(' ') }, 400);
-  const { jobId, isQueued } = await queueBookingJob(context, c.env.BOOKING_QUEUE, reading);
+  const { jobId, isQueued } = await queueBookingJob(context, c.env, { userId: c.get('user').uid, request: reading });
   if (isQueued) return c.json(jobJson({ id: jobId, finishedAt: null, results: null }), 202);
   const running = runBookingJob(context, jobId, WhenBusy.SAY_SO);
   waitUntil(running.catch(() => null));

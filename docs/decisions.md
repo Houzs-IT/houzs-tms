@@ -288,7 +288,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
 - Each check asks only about parcels not yet DELIVERED or CANCELLED.
-- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy. It is its own PR after spx-10; the part after a deploy waits for the deploy workflow.
+- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
+  - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
+  - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
+  - It never makes a new courier order by itself. When the courier has no order, the DO is an open draft again and red, and staff pick a slot.
+  - A booking job counts as lost after 15 minutes, because the queue stops trying after about 6. It goes back in the queue in the name of the person who pressed the button. A DO that staff booked again since then is left out, so old details never replace new ones.
+  - A cancelled DO whose parcel the courier has already collected is left out, because only a person can solve that.
+- The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is added to `COMPANIES` with the webhook. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 
 ### D20. The TMS repo migrates the `courier_*` columns
@@ -355,7 +361,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - One at a time (owner, 2026-12-24). Everything that touches the same courier order takes turns: staff's button, the webhook and the check of D19. Different DOs run at the same time.
   - `tms.parcel_turns` holds who is working on a DO. The turn ends after 5 minutes, is extended at every step and is deleted when the work is done. Every save first checks that the turn is still its own.
   - A DO that is taken is tried again later, and nothing is lost. No order of arrival is promised.
-  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It and the check of D19 come in their own PRs.
+  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It comes in its own PR.
   - Several DOs are always locked in the order of their ids, so two people never block each other.
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
@@ -427,11 +433,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
 | SPX's Update Order page says the pickup time and sender can change until pickup. Its older flowchart is stricter: those only until the pickup is assigned, after the pickup only COD and the customer's phone and at most 3 times, and nothing once the parcel has reached the destination branch. SPX also does not say whether a postcode or the parcel value can change, or whether the return address and COD survive a change. | test when the SPX key arrives, before the TMS can change an order |
 | SPX stops sending webhook messages after repeated refusals. The webhook endpoint must answer 200 within 3 seconds, also for a signed message it cannot read. | when the webhook endpoint is built (spx-20) |
-| The webhook and the hourly status check have no signed-in user, so they do not know the company at the start, and the database gives them no rows without one (D13). Decide how each finds its company. | owner, when they are built (spx-20 and the hourly check) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |
-| The messages say the TMS tries again by itself. That is the check of D19, which is the next PR. It must be live before a courier is switched on. | next PR after spx-10 |
 | SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |

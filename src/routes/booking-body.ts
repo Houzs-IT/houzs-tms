@@ -4,7 +4,8 @@ import { isRecord, type JsonRecord } from '../courier/json';
 import type { ParcelDetails } from '../db/courier-orders';
 import { isUuid, type ErpNewDraft } from '../erp/client';
 
-const MAX_PARCELS = 100;
+/** How many parcels one booking takes. */
+export const MAX_PARCELS = 100;
 const MAX_INTEGER = 2_147_483_647;
 
 /** One parcel to make a draft for. */

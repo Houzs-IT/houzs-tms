@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
 import type { BookingJobRequest, BookingResult } from '../booking/booking-result';
 import type { CompanyDatabase } from './client';
 import { bookingJobs } from './schema';
@@ -23,6 +23,32 @@ export async function findBookingJob(db: CompanyDatabase, companyId: number, job
     .prepare('booking_job')
     .execute();
   return job ?? null;
+}
+
+/** The jobs the queue lost, oldest first (D19). It stops delivering a job again after about 6 minutes. */
+export function findLostJobs(db: CompanyDatabase, companyId: number): Promise<BookingJobRow[]> {
+  return db
+    .select()
+    .from(bookingJobs)
+    .where(and(eq(bookingJobs.companyId, companyId), isNull(bookingJobs.finishedAt), lt(bookingJobs.createdAt, sql`now() - interval '15 minutes'`)))
+    .orderBy(asc(bookingJobs.createdAt))
+    .prepare('lost_jobs')
+    .execute();
+}
+
+/** The DOs that a job made after this one was asked to make an order for. */
+export async function findDosBookedAgain(db: CompanyDatabase, companyId: number, jobId: string): Promise<Set<string>> {
+  const madeAt = db
+    .select({ createdAt: bookingJobs.createdAt })
+    .from(bookingJobs)
+    .where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId)));
+  const later = await db
+    .select({ request: bookingJobs.request })
+    .from(bookingJobs)
+    .where(and(eq(bookingJobs.companyId, companyId), gt(bookingJobs.createdAt, madeAt), sql`${bookingJobs.request} ->> 'courier' IS NOT NULL`))
+    .prepare('later_jobs')
+    .execute();
+  return new Set(later.flatMap(({ request }) => request.parcels.map(({ doId }) => doId)));
 }
 
 /** Adds how these DOs of the job ended. The job is finished once every DO it was asked for has a result. */

@@ -28,7 +28,7 @@ export enum AttemptOutcome {
   NOT_SURE = 'NOT_SURE',
 }
 
-/** How the TMS came to know a status. MANUAL is a look-up because staff pressed a button. */
+/** How the TMS came to know a status. MANUAL is a look-up because staff pressed a button, HOURLY_CHECK one by the timer (D19). */
 export enum EventSource {
   WEBHOOK = 'WEBHOOK',
   HOURLY_CHECK = 'HOURLY_CHECK',
@@ -148,6 +148,7 @@ export const bookingJobs = tms.table('booking_jobs', {
   request: jsonb('request').$type<BookingJobRequest>().notNull(),
   results: jsonb('results').$type<BookingResult[]>(),
   finishedAt: instant('finished_at'),
+  createdAt: instant('created_at').notNull().defaultNow(),
 });
 
 /** Where the fake courier keeps its orders on staging (D24). `history` holds each time as text. */

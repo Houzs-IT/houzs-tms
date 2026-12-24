@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { CourierStatus, type CourierCode, type FoundStatus } from '../courier/courier';
 import type { CompanyDatabase } from './client';
-import { EventSource, deliveryOrders, statusEvents } from './schema';
+import { deliveryOrders, statusEvents, type EventSource } from './schema';
 
 export type StatusEventRow = typeof statusEvents.$inferSelect;
 
@@ -9,9 +9,9 @@ export type StatusEventRow = typeof statusEvents.$inferSelect;
 export async function saveStatusEvents(
   db: CompanyDatabase,
   companyId: number,
-  parcel: { doId: string; courier: CourierCode; trackingNo: string; history: FoundStatus[]; needsErp: boolean },
+  parcel: { doId: string; courier: CourierCode; trackingNo: string; history: FoundStatus[]; needsErp: boolean; source: EventSource },
 ): Promise<void> {
-  const { doId, courier, trackingNo, history, needsErp } = parcel;
+  const { doId, courier, trackingNo, history, needsErp, source } = parcel;
   const now = new Date();
   const eventOf = ({ statusCode, status, raw }: FoundStatus, occurredAt: Date) => ({
     deliveryOrderId: doId,
@@ -21,7 +21,7 @@ export async function saveStatusEvents(
     status,
     occurredAt,
     receivedAt: now,
-    source: EventSource.MANUAL,
+    source,
     raw: raw ?? {},
     processedAt: needsErp ? null : now,
   });
