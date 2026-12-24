@@ -167,6 +167,7 @@ class Booking {
   readonly #source: EventSource;
   readonly #verdicts = new Map<string, Verdict>();
   readonly #busy = new Set<string>();
+  readonly #noCallsLeft = new Set<string>();
   readonly #unanswered = new Set<string>();
   readonly #knownAlive = new Set<string>();
   readonly #doNumbers = new Map<string, string>();
@@ -241,7 +242,11 @@ class Booking {
   }
 
   #isSettled(doId: string): boolean {
-    return this.#verdicts.has(doId) || this.#busy.has(doId);
+    return this.#verdicts.has(doId) || this.#hasNoResult(doId);
+  }
+
+  #hasNoResult(doId: string): boolean {
+    return this.#busy.has(doId) || this.#noCallsLeft.has(doId);
   }
 
   async #trackedRows(): Promise<DeliveryOrderRow[]> {
@@ -538,7 +543,7 @@ class Booking {
     const events = await this.#eventsOf(rows);
     for (const row of rows) {
       if (!erp.hasRoomFor(CALLS_TO_SHIP + callsToKeep)) {
-        this.#busy.add(row.id);
+        this.#noCallsLeft.add(row.id);
         continue;
       }
       const ofParcel = events.filter((event) => isOfParcel(row, event));
@@ -627,7 +632,7 @@ class Booking {
         if (isNews) await saveUnfinished(db, companyId, [row.id], reason);
       });
       if (row.doStatus !== DoStatus.CANCELLED && !erp.hasRoomFor(CALLS_TO_CANCEL + CALLS_TO_TELL_IT)) {
-        this.#busy.add(row.id);
+        this.#noCallsLeft.add(row.id);
         continue;
       }
       if (row.doStatus !== DoStatus.CANCELLED && !(await erp.cancelDo(row.id, reason)).ok) {
@@ -654,7 +659,7 @@ class Booking {
     const wishes = await this.#wishesOf(found);
     const rows = new Map(found.map((row) => [row.id, row]));
     return this.#request.parcels
-      .filter(({ doId }) => !this.#busy.has(doId))
+      .filter(({ doId }) => !this.#hasNoResult(doId))
       .map(({ doId }) => {
         const row = rows.get(doId);
         const verdict = this.#verdicts.get(doId) ?? failed(NOT_FOUND);
@@ -683,7 +688,7 @@ export const gaveUpOn = (doId: string, row: DeliveryOrderRow | undefined): Booki
 /**
  * Books the DOs that nobody else is working on, and saves one result for each in the answer (D24). A step that was done before is not done again, so it is safe to repeat.
  * What staff must know stays on the DO until they can read it in the answer or somebody has the bell (D19).
- * Gives the DOs without a result, which must be tried again later.
+ * Gives the DOs that someone else is working on. One that this run has no calls to the ERP left for gets no result either, and is not among them (D19).
  */
 export async function bookParcels(context: BookingContext, request: BookingRequest, answer: Answer): Promise<string[]> {
   const { inCompany, companyId } = context;

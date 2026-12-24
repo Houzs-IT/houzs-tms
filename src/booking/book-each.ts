@@ -2,7 +2,7 @@ import { errorForLog } from '../routes/errors';
 import { BookingStopped, MOST_CALLS_FOR_ONE, bookParcels, type Answer, type BookingRequest } from './book-parcels';
 import type { BookingContext } from './context';
 
-/** The DOs a booking has no result for. `busy` names the ones that must wait: someone else is working on them, or this run has no calls to the ERP left for them. `failed` names the ones that broke in this run. */
+/** The DOs a booking has no result for, and why. `busy` names the ones that someone else is working on, `failed` the ones that broke in this run. One that this run had no calls to the ERP left for is in neither, because nobody else will do it (D19). */
 export interface NotBooked {
   busy: string[];
   failed: string[];
@@ -16,7 +16,7 @@ export interface NotBooked {
 export async function bookEach(context: BookingContext, request: BookingRequest, answer: Answer): Promise<NotBooked> {
   const { parcels } = request;
   if (parcels.length === 0) return { busy: [], failed: [] };
-  if (!context.erp.hasRoomFor(MOST_CALLS_FOR_ONE)) return { busy: parcels.map(({ doId }) => doId), failed: [] };
+  if (!context.erp.hasRoomFor(MOST_CALLS_FOR_ONE)) return { busy: [], failed: [] };
   let unanswered = new Set<string>();
   try {
     return { busy: await bookParcels(context, request, answer), failed: [] };
@@ -28,11 +28,7 @@ export async function bookEach(context: BookingContext, request: BookingRequest,
   }
   if (parcels.length === 1) return { busy: [], failed: parcels.map(({ doId }) => doId) };
   const notBooked: NotBooked = { busy: [], failed: [] };
-  for (const [index, parcel] of parcels.entries()) {
-    if (!context.erp.hasRoomFor(MOST_CALLS_FOR_ONE)) {
-      notBooked.busy.push(...parcels.slice(index).map(({ doId }) => doId));
-      break;
-    }
+  for (const parcel of parcels) {
     const { busy, failed } = await bookEach(context, { ...request, parcels: [parcel] }, answer);
     notBooked.busy.push(...busy.filter((doId) => !unanswered.has(doId)));
     notBooked.failed.push(...failed, ...busy.filter((doId) => unanswered.has(doId)));

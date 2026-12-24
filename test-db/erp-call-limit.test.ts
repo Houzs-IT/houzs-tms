@@ -3,11 +3,12 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { HOUZS } from '../test/auth/passes';
-import { DO_1, HYPERDRIVE, STAGING, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, owner, pressBook, queue, queued, resetTables, type ErpRules } from './booking-helpers';
+import { BEING_BOOKED, DETAILS, DO_1, FINISH_ONLY, HYPERDRIVE, STAGING, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, owner, pressBook, queue, queued, resetTables, type ErpRules } from './booking-helpers';
 
 const MOST_CALLS_OF_ONE_RUN = 31;
 const NO_PILLOW = 'SO-1 has no Pillow left to deliver.';
 const PICKUP = { courier_pickup_slot_start: '2026-12-25T01:00:00.000Z', courier_pickup_slot_end: '2026-12-25T10:00:00.000Z' };
+const refuseAll = (doIds: string[]) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal: { error: 'over_remaining', message: NO_PILLOW } })) });
 const RED = { courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' };
 
 function erpBehindServiceBinding(rules: Partial<ErpRules>) {
@@ -101,6 +102,36 @@ describe('one run makes no more ERP calls than Cloudflare allows (D19)', { timeo
     expect(new Set(job.parcels.map(({ result }) => result))).toEqual(new Set(['BOOKED']));
   });
 
+  it('keeps what is left of a press for that press, never for an earlier one with old details', async () => {
+    const doIds = await addManyDrafts(20, () => ({}));
+    const earlier = await pressBook(erpWith({}), doIds, { details: { ...DETAILS, weightG: 900 }, settings: {} });
+    const erp = erpBehindServiceBinding({});
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT cut_off CHECK (do_number <> 'DO-3' OR courier_order_ref IS NULL)`;
+    try {
+      const { job } = await pressBook(erp, doIds, { details: { ...DETAILS, weightG: 2_000 }, settings: { BOOKING_QUEUE: fullQueue } });
+      expect(job.finishedAt).toBeNull();
+      expect(new Set(job.parcels.map(({ result }) => result))).toEqual(new Set(['BOOKED']));
+      await deliver(messageOf(earlier.job), erpWith({}), {});
+      await owner`UPDATE tms.booking_jobs SET created_at = now() - interval '16 minutes' WHERE id = ${job.jobId}`;
+      await runTimer(erp);
+      await deliver(messageOf(job), erpWith({}), {});
+      expect((await jobOf(job.jobId)).parcels).toHaveLength(19);
+    } finally {
+      await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT cut_off`;
+    }
+    expect([await countDos({ status: 'LOADED' }), await countDos({ courier_weight_g: 2_000 })]).toEqual([19, 19]);
+  });
+
+  it.each([
+    ['were collected', ['PENDING_PICKUP', 'PICKED_UP'], {}],
+    ['must be cancelled', ['PENDING_PICKUP'], { confirm: refuseAll }],
+  ])('does not say that parcels are being booked when they %s and "Try again now" could not do all of them', async (_what, statusCodes, rules) => {
+    const doIds = await addBooked(32, statusCodes);
+    const { job } = await pressBook(erpBehindServiceBinding(rules), doIds, { details: null, settings: { BOOKING_QUEUE: fullQueue }, newOrder: FINISH_ONLY });
+    expect(job.finishedAt).toBeNull();
+    expect(job.parcels.map(({ error }) => error?.message)).not.toContain(BEING_BOOKED);
+  });
+
   it('tells the ERP about many collected parcels in several runs', async () => {
     await addBooked(32, ['PENDING_PICKUP', 'PICKED_UP']);
     const erp = erpBehindServiceBinding({});
@@ -115,7 +146,7 @@ describe('one run makes no more ERP calls than Cloudflare allows (D19)', { timeo
 
   it('keeps the reason of every parcel that must be cancelled, and rings about each in the end', async () => {
     await addBooked(32, ['PENDING_PICKUP']);
-    const erp = erpBehindServiceBinding({ confirm: (doIds) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal: { error: 'over_remaining', message: NO_PILLOW } })) }) });
+    const erp = erpBehindServiceBinding({ confirm: refuseAll });
     await runTimer(erp);
     expect(await countDos({ courier_status: 'CANCELLED', courier_cancel_reason: NO_PILLOW })).toBe(32);
     for (let run = 0; run < 3; run += 1) await runTimer(erp);
