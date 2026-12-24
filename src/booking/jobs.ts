@@ -1,6 +1,6 @@
 import { SHOWN_COURIERS } from '../courier/company-couriers';
 import { CourierErrorKind } from '../courier/courier';
-import { answerReadUntil, findBookingJob, findDosBookedAgain, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
+import { answerReadUntil, findBookingJob, findDosBookedAgain, findDosOfEarlierJobs, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
 import type { CompanyDatabase } from '../db/client';
 import { findDeliveryOrders, lockDeliveryOrders, saveProblem } from '../db/courier-orders';
 import { readBooking } from '../routes/booking-body';
@@ -24,13 +24,34 @@ export interface BookingQueueBindings {
 
 const forLog = (error: unknown) => (error instanceof Error ? errorForLog(error) : { reason: String(error) });
 
-/** What to do about a DO that someone else is working on, or whose booking was cut off a moment ago. */
+/** What to do about a DO that someone else is working on, or whose booking was cut off a moment ago. `SAY_SO` leaves it to the earlier booking that has it. When no booking has it, it stays open, so the timer books it (D19). */
 export enum WhenBusy {
   TRY_LATER = 'try_later',
   SAY_SO = 'say_so',
 }
 
 const findRows = async (db: CompanyDatabase, companyId: number, doIds: string[]) => new Map((await findDeliveryOrders(db, companyId, doIds)).map((row) => [row.id, row]));
+
+async function leaveToLaterJobs(db: CompanyDatabase, { companyId, jobId }: { companyId: number; jobId: string }, doIds: string[]): Promise<string[]> {
+  await lockDeliveryOrders(db, companyId, doIds);
+  const later = await findDosBookedAgain(db, companyId, jobId);
+  const rows = await findRows(db, companyId, doIds);
+  const replaced = doIds.filter((doId) => later.has(doId)).map((doId) => bookedAgain(doId, rows.get(doId)));
+  const answered = new Set((await saveJobResults(db, companyId, jobId, replaced))?.results?.map(({ doId }) => doId));
+  return doIds.filter((doId) => !answered.has(doId));
+}
+
+async function leaveToEarlierJobs(db: CompanyDatabase, { id, companyId, request }: BookingJobRow, busy: string[]): Promise<BookingJobRow | null> {
+  const earlier = await findDosOfEarlierJobs(db, companyId, id);
+  const left = busy.filter((doId) => request.courier === null || earlier.has(doId));
+  const rows = await findRows(db, companyId, left);
+  return saveJobResults(
+    db,
+    companyId,
+    id,
+    left.map((doId) => beingBooked(doId, rows.get(doId))),
+  );
+}
 
 async function bookThese(context: BookingContext, job: BookingJobRow, doIds: Set<string>): Promise<NotBooked> {
   const reading = readBooking(job.request, SHOWN_COURIERS);
@@ -40,25 +61,29 @@ async function bookThese(context: BookingContext, job: BookingJobRow, doIds: Set
   }
   const { id, companyId } = job;
   const parcels = reading.parcels.filter(({ doId }) => doIds.has(doId));
-  return bookEach(context, { ...reading, parcels }, { readUntil: answerReadUntil(job), save: (db, results) => saveJobResults(db, companyId, id, results) });
+  return bookEach(
+    context,
+    { ...reading, parcels },
+    {
+      readUntil: answerReadUntil(job),
+      stillToBook: (db, taken) => leaveToLaterJobs(db, { companyId, jobId: id }, taken),
+      save: (db, results) => saveJobResults(db, companyId, id, results),
+    },
+  );
 }
 
 async function workOn(context: BookingContext, jobId: string, whenBusy: WhenBusy): Promise<{ job: BookingJobRow | null; failed: string[] }> {
   const { inCompany, companyId } = context;
-  const { job, later } = await inCompany(async (db) => ({ job: await findBookingJob(db, companyId, jobId), later: await findDosBookedAgain(db, companyId, jobId) }));
+  const job = await inCompany((db) => findBookingJob(db, companyId, jobId));
   if (job === null || job.finishedAt !== null) return { job, failed: [] };
   const done = new Set(job.results?.map(({ doId }) => doId));
   const left = job.request.parcels.map(({ doId }) => doId).filter((doId) => !done.has(doId));
-  const toBook = new Set(left.filter((doId) => !later.has(doId)));
-  const { busy, failed } = await bookThese(context, job, toBook);
-  const saved = await inCompany(async (db) => {
-    const rows = await findRows(db, companyId, left);
-    const replaced = left.filter((doId) => later.has(doId)).map((doId) => bookedAgain(doId, rows.get(doId)));
-    const said = whenBusy === WhenBusy.SAY_SO ? busy.map((doId) => beingBooked(doId, rows.get(doId))) : [];
-    return saveJobResults(db, companyId, jobId, [...replaced, ...said]);
+  const { busy, failed } = await bookThese(context, job, new Set(left));
+  return inCompany(async (db) => {
+    const open = new Set(await leaveToLaterJobs(db, { companyId, jobId }, left));
+    const stillBusy = whenBusy === WhenBusy.SAY_SO ? busy.filter((doId) => open.has(doId)) : [];
+    return { job: await leaveToEarlierJobs(db, job, stillBusy), failed: failed.filter((doId) => open.has(doId)) };
   });
-  const answered = new Set(saved?.results?.map(({ doId }) => doId));
-  return { job: saved, failed: failed.filter((doId) => !answered.has(doId)) };
 }
 
 /**
@@ -86,11 +111,10 @@ export async function finishOrGiveUp(context: BookingContext, jobId: string, min
   });
   if (!isTold) return;
   await inCompany(async (db) => {
-    await lockDeliveryOrders(db, companyId, failed);
-    const later = await findDosBookedAgain(db, companyId, jobId);
-    for (const doId of failed.filter((id) => !later.has(id))) await saveProblem(db, companyId, doId, { kind: CourierErrorKind.SYSTEM, message: GAVE_UP });
-    const now = await findRows(db, companyId, failed);
-    const results = failed.map((doId) => (later.has(doId) ? bookedAgain : gaveUpOn)(doId, now.get(doId)));
+    const open = await leaveToLaterJobs(db, { companyId, jobId }, failed);
+    for (const doId of open) await saveProblem(db, companyId, doId, { kind: CourierErrorKind.SYSTEM, message: GAVE_UP });
+    const now = await findRows(db, companyId, open);
+    const results = open.map((doId) => gaveUpOn(doId, now.get(doId)));
     await saveJobResults(db, companyId, jobId, results);
   });
 }

@@ -52,8 +52,15 @@ export interface BookingRequest {
   parcels: { doId: string; details: ParcelDetails | null }[];
 }
 
-/** The answer to a press, or null when nobody waits for one. Staff read it until `readUntil`; after that they hear by the ERP's bell what they would have read (D19). */
-export type Answer = { readUntil: Date; save: (db: CompanyDatabase, results: BookingResult[]) => Promise<unknown> } | null;
+/**
+ * The answer to a press, or null when nobody waits for one. Staff read it until `readUntil`; after that they hear by the ERP's bell what they would have read (D19).
+ * `stillToBook` leaves out the DOs that have their answer already or that a later press has. It is asked while nobody else can work on them.
+ */
+export type Answer = {
+  readUntil: Date;
+  stillToBook: (db: CompanyDatabase, doIds: string[]) => Promise<string[]>;
+  save: (db: CompanyDatabase, results: BookingResult[]) => Promise<unknown>;
+} | null;
 
 /** Says that a booking broke. `unanswered` names the DOs whose orders went to the courier in this run without an answer being saved. */
 export class BookingStopped extends Error {
@@ -218,7 +225,11 @@ class Booking {
   async #ringNews(): Promise<void> {
     const { inCompany, companyId, erp } = this.#context;
     for (const [doId, alert] of this.#news) {
-      if (await erp.alertCourierProblem(doId, alert)) await inCompany((db) => clearErrors(db, companyId, [doId]));
+      try {
+        if (await erp.alertCourierProblem(doId, alert)) await inCompany((db) => clearErrors(db, companyId, [doId]));
+      } catch (error) {
+        console.error({ event: 'bell-not-finished', deliveryOrder: this.#doNumbers.get(doId) ?? doId, ...errorForLog(error instanceof Error ? error : new Error('unknown')) });
+      }
     }
   }
 
@@ -662,20 +673,26 @@ export async function bookParcels(context: BookingContext, request: BookingReque
   const { inCompany, companyId } = context;
   const holder = crypto.randomUUID();
   const asked = request.parcels.map(({ doId }) => doId);
-  const taken = await inCompany((db) => takeTurns(db, companyId, asked, holder));
+  const { taken, toBook } = await inCompany(async (db) => {
+    const got = await takeTurns(db, companyId, asked, holder);
+    const wanted = answer === null || got.length === 0 ? got : await answer.stillToBook(db, got);
+    const unwanted = got.filter((doId) => !wanted.includes(doId));
+    if (unwanted.length > 0) await releaseTurns(db, companyId, unwanted, holder);
+    return { taken: got, toBook: wanted };
+  });
   const others = asked.filter((doId) => !taken.includes(doId));
-  if (taken.length === 0) return others;
+  if (toBook.length === 0) return others;
   const whileHolding: InCompany = (work) =>
     inCompany(async (db) => {
-      await keepTurns(db, companyId, taken, holder);
+      await keepTurns(db, companyId, toBook, holder);
       return work(db);
     });
   try {
-    const mine = { ...request, parcels: request.parcels.filter(({ doId }) => taken.includes(doId)) };
+    const mine = { ...request, parcels: request.parcels.filter(({ doId }) => toBook.includes(doId)) };
     const busy = await new Booking({ ...context, inCompany: whileHolding }, mine, answer).run();
     return [...busy, ...others];
   } finally {
-    await inCompany((db) => releaseTurns(db, companyId, taken, holder)).catch((error: unknown) => {
+    await inCompany((db) => releaseTurns(db, companyId, toBook, holder)).catch((error: unknown) => {
       console.error({ event: 'turns-not-released', ...(error instanceof Error ? errorForLog(error) : { reason: 'unknown' }) });
     });
   }

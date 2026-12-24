@@ -54,16 +54,29 @@ function parcelsNotLeftToOthers({ request, results }: Pick<BookingJobRow, 'reque
   return request.parcels.filter(({ doId }) => !LEFT_TO_OTHERS.has(resultFor(results, doId)?.error?.message));
 }
 
-/** The DOs that a job made after this one was asked to make an order for. One that it left to someone else does not count. */
-export async function findDosBookedAgain(db: CompanyDatabase, companyId: number, jobId: string): Promise<Set<string>> {
-  const madeAt = db
+const madeAtOf = (db: CompanyDatabase, companyId: number, jobId: string) =>
+  db
     .select({ createdAt: bookingJobs.createdAt })
     .from(bookingJobs)
     .where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId)));
+
+/** The DOs that an open job made before this one will still make an order for. */
+export async function findDosOfEarlierJobs(db: CompanyDatabase, companyId: number, jobId: string): Promise<Set<string>> {
+  const earlier = await db
+    .select({ request: bookingJobs.request, results: bookingJobs.results })
+    .from(bookingJobs)
+    .where(and(eq(bookingJobs.companyId, companyId), lt(bookingJobs.createdAt, madeAtOf(db, companyId, jobId)), makesOrders, isNull(bookingJobs.finishedAt)))
+    .prepare('earlier_open_jobs')
+    .execute();
+  return new Set(earlier.flatMap(({ request, results }) => request.parcels.map(({ doId }) => doId).filter((doId) => resultFor(results, doId) === undefined)));
+}
+
+/** The DOs that a job made after this one was asked to make an order for. One that it left to someone else does not count. */
+export async function findDosBookedAgain(db: CompanyDatabase, companyId: number, jobId: string): Promise<Set<string>> {
   const later = await db
     .select({ request: bookingJobs.request, results: bookingJobs.results })
     .from(bookingJobs)
-    .where(and(eq(bookingJobs.companyId, companyId), gt(bookingJobs.createdAt, madeAt), makesOrders))
+    .where(and(eq(bookingJobs.companyId, companyId), gt(bookingJobs.createdAt, madeAtOf(db, companyId, jobId)), makesOrders))
     .prepare('later_jobs')
     .execute();
   return new Set(later.flatMap((job) => parcelsNotLeftToOthers(job).map(({ doId }) => doId)));
@@ -123,6 +136,7 @@ export async function findLastPresses(db: CompanyDatabase, companyId: number, do
 export async function saveJobResults(db: CompanyDatabase, companyId: number, jobId: string, results: BookingResult[]): Promise<BookingJobRow | null> {
   const [saved] = await db.select().from(bookingJobs).where(and(eq(bookingJobs.companyId, companyId), eq(bookingJobs.id, jobId))).for('update').prepare('lock_booking_job').execute();
   if (saved === undefined) return null;
+  if (results.length === 0) return saved;
   const resultOf = new Map([...results, ...(saved.results ?? [])].map((result) => [result.doId, result]));
   const inOrder = saved.request.parcels.flatMap(({ doId }) => resultOf.get(doId) ?? []);
   const isFinished = inOrder.length === saved.request.parcels.length;

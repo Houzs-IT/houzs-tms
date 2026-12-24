@@ -24,6 +24,7 @@ import {
   DO_3,
   type EarlierAttempt,
   erpWith,
+  FINISH_ONLY,
   finishOnly,
   firstSlot,
   fullQueue,
@@ -722,12 +723,34 @@ describe('POST /api/tms/parcels/book', () => {
       expect(await turns()).toEqual([]);
     });
 
-    it('says that the DO is being booked when there is no queue to come back with', async () => {
-      await addDraft(DO_1, {});
-      await addTurn(DO_1);
-      const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: { BOOKING_QUEUE: fullQueue } });
-      expect(job).toMatchObject({ finishedAt: expect.any(String) as unknown, parcels: [{ doNumber: 'DO-1', result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }] });
-      expect(await turns()).toMatchObject([{ holder: KEY }]);
+    describe('when there is no queue to come back with', () => {
+      const SAID = { finishedAt: expect.any(String) as unknown, parcels: [{ doNumber: 'DO-1', result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }] };
+      const pressAtOnce = async (newOrder: object) => (await pressBook(erpWith({}), [DO_1], { details: null, settings: { BOOKING_QUEUE: fullQueue }, ...newOrder })).job;
+
+      beforeEach(async () => {
+        await addDraft(DO_1, {});
+        await addTurn(DO_1);
+      });
+
+      it('says that the DO is being booked while an earlier booking still has it', async () => {
+        await pressBook(erpWith({}), [DO_1], { details: null, settings: {} });
+        expect(await pressAtOnce({})).toMatchObject(SAID);
+        expect(await turns()).toMatchObject([{ holder: KEY }]);
+      });
+
+      it('says so too when staff only pressed "Try again now", because that makes no order', async () => {
+        expect(await pressAtOnce({ newOrder: FINISH_ONLY })).toMatchObject(SAID);
+      });
+
+      it.each([
+        ['no other booking has it', () => Promise.resolve()],
+        ['only another company has a booking of it', () => owner`INSERT INTO tms.booking_jobs (company_id, requested_by, request) VALUES (${COMPANY_2990.id}, 42, ${owner.json({ courier: 'SPX', parcels: [{ doId: DO_1 }] })})`],
+        ['the other one was only a "Try again now"', () => pressBook(erpWith({}), [DO_1], { details: null, settings: {}, newOrder: FINISH_ONLY })],
+        ['the earlier booking of it has ended', () => owner`INSERT INTO tms.booking_jobs (company_id, requested_by, request, results) VALUES (1, 42, ${owner.json({ courier: 'SPX', parcels: [{ doId: DO_1 }, { doId: DO_2 }] })}, ${owner.json([{ doId: DO_1 }])})`],
+      ])('leaves the DO open when %s, so the TMS books it by itself', async (_why, before) => {
+        await before();
+        expect(await pressAtOnce({})).toMatchObject({ finishedAt: null, parcels: [] });
+      });
     });
 
     it('gives its turns back in id order, so it never blocks someone who takes the same ones', async () => {

@@ -26,7 +26,7 @@ export const noAnswer = () => problem(500, 'load_failed', 'x');
 
 export interface ErpRules {
   lines: ((doIds: string[]) => Response) | null;
-  confirm: ((doIds: string[]) => Response | null | Promise<Response>) | null;
+  confirm: ((doIds: string[]) => Response | null | Promise<Response | null>) | null;
   cancel: (() => Response | null) | null;
   shipped: (() => Response | null | Promise<null>) | null;
   drafts: (() => Response) | null;

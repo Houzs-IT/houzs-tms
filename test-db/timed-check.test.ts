@@ -61,6 +61,8 @@ const goodsGone = (doIds: string[]) => Response.json({ deliveryOrders: doIds.map
 const runTimer = (erp: Erp, settings: object = {}) =>
   worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [HOUZS], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
 
+const takeTurn = (doId: string) => owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${doId}, gen_random_uuid(), now() + interval '1 minute')`;
+
 const makeOlder = (jobId: string, minutes: number) => owner`UPDATE tms.booking_jobs SET created_at = now() - make_interval(mins => ${minutes}) WHERE id = ${jobId}`;
 
 async function pressAndLose(doIds: string[], minutesAgo: number, details: object | null = null) {
@@ -277,7 +279,7 @@ describe('the timed check finishes what stopped half way (D19)', () => {
   it('leaves a DO that someone is working on for the next run', async () => {
     await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
     await addCourierOrder('DO-1', 'PENDING_PICKUP');
-    await owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${DO_1}, gen_random_uuid(), now() + interval '1 minute')`;
+    await takeTurn(DO_1);
     const erp = erpWith({});
     await runTimer(erp);
     expect(erp.calls).toEqual([]);
@@ -441,6 +443,27 @@ describe('the timed check starts a lost booking again (D19)', () => {
     expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
   });
 
+  it('sends no parcel to the courier again when only the bell about another one breaks, and rings that one in the next run', async () => {
+    await addDraft(DO_1, {});
+    await addDraft(DO_2, { postcode: '00002' });
+    const { jobId, message } = await pressAndLose([DO_1, DO_2], 16);
+    const erp = erpWith({ confirm: goodsGone });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT cut_off CHECK (status <> 'CANCELLED' OR courier_last_error_kind IS NOT NULL)`;
+    try {
+      await deliver(message, erp, {});
+    } finally {
+      await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT cut_off`;
+    }
+    expect(await owner`SELECT 1 FROM tms.courier_create_attempts WHERE delivery_order_id = ${DO_2}`).toHaveLength(1);
+    expect(await jobOf(jobId)).toMatchObject({ finishedAt: expect.any(String) as unknown, parcels: [{ result: 'CANCELLED' }, { result: 'FAILED' }] });
+    expect(log.mock.calls).toMatchObject([[{ event: 'bell-not-finished', deliveryOrder: 'DO-1' }]]);
+    expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_last_error_msg: NO_PILLOW });
+    await runTimer(erp);
+    expect(erp.alerts().filter((alert) => (alert as { kind: string }).kind === 'COURIER_PROBLEM')).toEqual([CANCELLED_ALERT, CANCELLED_ALERT]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_kind: null });
+  });
+
   describe('when the screen stops asking after 10 minutes', () => {
     const passTwoMinutes = () => {
       const now = Date.now() + 2 * 60_000;
@@ -571,7 +594,7 @@ describe('the timed check starts a lost booking again (D19)', () => {
   it('books a DO itself when the later booking only said that someone else is booking it', async () => {
     await addDraft(DO_1, {});
     const first = await pressAndLose([DO_1], 6);
-    await owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${DO_1}, gen_random_uuid(), now() + interval '1 minute')`;
+    await takeTurn(DO_1);
     const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: { BOOKING_QUEUE: fullQueue } });
     expect(job.parcels).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }]);
     await owner`DELETE FROM tms.parcel_turns`;
@@ -594,6 +617,63 @@ describe('the timed check starts a lost booking again (D19)', () => {
     expect(await finishOnly(erpWith({}), [DO_1], {})).toMatchObject([{ result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }]);
     await deliver(first.message, erpWith({}), {});
     expect((await jobOf(first.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }]);
+  });
+
+  describe('when the queue refuses a booking of a DO that is taken', () => {
+    const pressAtOnce = (erp: Erp, doIds: string[]) => pressBook(erp, doIds, { details: null, settings: { BOOKING_QUEUE: fullQueue } });
+
+    it('stays open for that DO when the earlier booking has left it to this one, and books it later', async () => {
+      await addDraft(DO_1, {});
+      await addDraft(DO_2, {});
+      const first = await pressAndLose([DO_1], 2);
+      await takeTurn(DO_1);
+      const firstRunsAgain = async () => {
+        await deliver(first.message, erpWith({}), {});
+        return null;
+      };
+      const { job } = await pressAtOnce(erpWith({ confirm: firstRunsAgain }), [DO_1, DO_2]);
+      expect((await jobOf(first.jobId)).parcels).toMatchObject([{ error: { message: BOOKED_AGAIN } }]);
+      expect(job).toMatchObject({ finishedAt: null, parcels: [{ doId: DO_2, result: 'BOOKED' }] });
+      await owner`TRUNCATE tms.parcel_turns`;
+      await makeOlder(job.jobId, 16);
+      await runTimer(erpWith({}));
+      await deliver(messageOf(job), erpWith({}), {});
+      expect((await jobOf(job.jobId)).parcels).toMatchObject([{ result: 'BOOKED' }, { result: 'BOOKED' }]);
+    });
+
+    it('stays open too when the earlier booking is leaving it to this one at that very moment', async () => {
+      await addDraft(DO_1, {});
+      await addDraft(DO_2, {});
+      const first = await pressAndLose([DO_1], 2);
+      await takeTurn(DO_1);
+      const asked = Promise.withResolvers<undefined>();
+      const mayAnswer = Promise.withResolvers<undefined>();
+      const answerLater = async () => {
+        asked.resolve(undefined);
+        await mayAnswer.promise;
+        return noAnswer();
+      };
+      const pressing = pressAtOnce(erpWith({ confirm: answerLater }), [DO_1, DO_2]);
+      await asked.promise;
+      const { delivering } = await owner.begin(async (tx) => {
+        const untilItWaits = async (work: Promise<unknown>, waiting: number) => {
+          const over = new AbortController();
+          void work.finally(() => {
+            over.abort();
+          });
+          while (!over.signal.aborted && (await tx`SELECT 1 FROM pg_locks WHERE NOT granted`).length < waiting);
+        };
+        await tx`SELECT 1 FROM tms.booking_jobs WHERE id = ${first.jobId} FOR UPDATE`;
+        const firstRunsAgain = deliver(first.message, erpWith({}), {});
+        await untilItWaits(firstRunsAgain, 1);
+        mayAnswer.resolve(undefined);
+        await untilItWaits(pressing, 2);
+        return { delivering: firstRunsAgain };
+      });
+      await delivering;
+      expect((await jobOf(first.jobId)).parcels).toMatchObject([{ error: { message: BOOKED_AGAIN } }]);
+      expect((await pressing).job).toMatchObject({ finishedAt: null, parcels: [{ doId: DO_2, result: 'ERP_PENDING' }] });
+    });
   });
 
   describe('a DO whose lost booking will still be done', () => {
@@ -683,6 +763,44 @@ describe('a booking that fails each time (D19)', () => {
     expect(await jobOf(jobId)).toMatchObject({ finishedAt: null, parcels: [{ doId: DO_2, result: 'BOOKED' }] });
   });
 
+  it('leaves a parcel that staff booked again while the others were being done, with the new details', async () => {
+    await addDraft(DO_3, {});
+    const first = await pressTwoAnd(DO_3);
+    const second: Awaited<ReturnType<typeof pressAndLose>>[] = [];
+    const pressAgain = async () => {
+      const press = await pressAndLose([DO_3], 0, { ...DETAILS, weightG: 99_000 });
+      second.push(press);
+      await deliver(press.message, erpWith({}), {});
+      return null;
+    };
+    await deliver(first.message, erpWith({ confirm: pressAgain }), {});
+    expect(await Promise.all(second.map(async ({ jobId }) => (await jobOf(jobId)).parcels))).toMatchObject([[{ doId: DO_3, result: 'FAILED' }]]);
+    expect(await jobOf(first.jobId)).toMatchObject({
+      finishedAt: null,
+      parcels: [
+        { doId: DO_2, result: 'BOOKED' },
+        { doId: DO_3, result: 'NOT_CONFIRMED', error: { message: BOOKED_AGAIN } },
+      ],
+    });
+    expect(await savedDo(DO_3)).toMatchObject({ courier_weight_g: 99_000, courier_order_ref: null, courier_tracking_no: null });
+    expect(await owner`SELECT 1 FROM tms.parcel_turns`).toHaveLength(0);
+  });
+
+  it('does not do a parcel again that another run of the same booking has answered in the meantime', async () => {
+    await addDraft(DO_3, { postcode: '00001' });
+    const { jobId, message } = await pressTwoAnd(DO_3);
+    const runTwice = async () => {
+      await deliver(message, erpWith({}), {});
+      return null;
+    };
+    await deliver(message, erpWith({ confirm: runTwice }), {});
+    expect((await jobOf(jobId)).parcels).toMatchObject([
+      { doId: DO_2, result: 'BOOKED' },
+      { doId: DO_3, result: 'FAILED' },
+    ]);
+    expect(await owner`SELECT outcome FROM tms.courier_create_attempts WHERE delivery_order_id = ${DO_3}`).toHaveLength(1);
+  });
+
   it('does not hold back the answers of the parcels that are done', async () => {
     await addDraft(DO_3, {});
     const { jobId, message } = await pressTwoAnd(DO_3);
@@ -742,7 +860,7 @@ describe('a booking that fails each time (D19)', () => {
     const { jobId } = await pressTwo(60);
     await owner`ALTER TABLE scm.delivery_orders DROP CONSTRAINT always_fails`;
     await owner`ALTER TABLE scm.delivery_orders ADD CONSTRAINT always_fails CHECK (courier_order_ref IS NULL)`;
-    await owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${DO_2}, gen_random_uuid(), now() + interval '1 minute')`;
+    await takeTurn(DO_2);
     const erp = erpWith({});
     await runTimer(erp);
     await owner`TRUNCATE tms.parcel_turns`;
