@@ -2,7 +2,7 @@ import type { ShownCourier } from '../courier/company-couriers';
 import type { PickupSlot } from '../courier/courier';
 import { isRecord, type JsonRecord } from '../courier/json';
 import type { ParcelDetails } from '../db/courier-orders';
-import { isUuid, type ErpNewDraft } from '../erp/client';
+import { MAX_REASON_LENGTH, isUuid, type ErpNewDraft } from '../erp/client';
 
 /** How many parcels one booking takes. */
 export const MAX_PARCELS = 100;
@@ -115,4 +115,15 @@ export function readBooking(
     else parcels.push({ doId, details: reading.details });
   }
   return problems.length > 0 ? { problems } : { newOrder, parcels };
+}
+
+/** Reads the body that cancels a parcel. */
+export function readCancel(body: unknown): { doId: string; reason: string } | { problem: string } {
+  const fields = isRecord(body) ? body : {};
+  const doId = idIn(fields['doId']);
+  const given = fields['reason'];
+  const reason = typeof given === 'string' ? given.trim() : '';
+  if (doId === null) return { problem: 'The delivery order id is not valid.' };
+  if (reason === '') return { problem: 'Say why the parcel is cancelled.' };
+  return reason.length > MAX_REASON_LENGTH ? { problem: `The reason can have at most ${String(MAX_REASON_LENGTH)} characters.` } : { doId, reason };
 }

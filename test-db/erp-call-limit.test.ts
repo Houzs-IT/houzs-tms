@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { HOUZS } from '../test/auth/passes';
-import { BEING_BOOKED, DETAILS, DO_1, FINISH_ONLY, HYPERDRIVE, STAGING, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, owner, pressBook, queue, queued, resetTables, type ErpRules } from './booking-helpers';
+import { BEING_BOOKED, DETAILS, DO_1, FINISH_ONLY, HYPERDRIVE, MADE_AT, STAGING, TRACKING_NO, addCourierOrder, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, noAnswer, owner, pressBook, queue, queued, resetTables, savedDo, type ErpRules } from './booking-helpers';
 
 const MOST_CALLS_OF_ONE_RUN = 31;
 const NO_PILLOW = 'SO-1 has no Pillow left to deliver.';
@@ -151,6 +151,38 @@ describe('one run makes no more ERP calls than Cloudflare allows (D19)', { timeo
     expect(await countDos({ courier_status: 'CANCELLED', courier_cancel_reason: NO_PILLOW })).toBe(32);
     for (let run = 0; run < 3; run += 1) await runTimer(erp);
     expect([await countDos({ status: 'CANCELLED', courier_cancel_reason: NO_PILLOW }), new Set(erp.alerts().map((alert) => JSON.stringify(alert))).size, erp.refused()]).toEqual([32, 32, 0]);
+  });
+
+  describe('beside many parcels that the courier cancelled and the ERP does not take', () => {
+    const NOT_IN_ERP = 'The courier order is cancelled, but the ERP is not updated yet. The TMS will try again by itself.';
+    const BOOKED = { courier_code: 'FAKE', courier_order_ref: 'DO-1', courier_tracking_no: TRACKING_NO, courier_status: 'BOOKED', ...PICKUP, ...RED };
+
+    beforeEach(async () => {
+      await addManyDrafts(40, (n) => ({
+        status: 'LOADED',
+        do_number: `DO-C${String(n)}`,
+        courier_code: 'FAKE',
+        courier_order_ref: `DO-C${String(n)}`,
+        courier_tracking_no: `CANC${String(n).padStart(12, '0')}`,
+        courier_status: 'CANCELLED',
+        courier_cancelled_at: MADE_AT,
+        courier_cancel_reason: 'x',
+        courier_last_error_kind: 'SYSTEM',
+        courier_last_error_msg: NOT_IN_ERP,
+      }));
+      await addDraft(DO_1, BOOKED);
+    });
+
+    it.each([
+      ['confirms a new parcel', ['PENDING_PICKUP'], 'LOADED'],
+      ['tells the ERP about a collected parcel', ['PENDING_PICKUP', 'PICKED_UP'], 'IN_TRANSIT'],
+    ])('%s', async (_what, statusCodes, status) => {
+      await addCourierOrder('DO-1', ...statusCodes);
+      const erp = erpBehindServiceBinding({ cancel: noAnswer });
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status, courier_last_error_kind: null });
+      expect([await countDos({ courier_last_error_msg: NOT_IN_ERP }), erp.refused()]).toEqual([40, 0]);
+    });
   });
 
   it('does the last try of many lost bookings over several runs, and gives none up for it', async () => {
