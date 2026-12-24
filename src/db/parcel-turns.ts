@@ -23,21 +23,18 @@ export async function takeTurns(db: CompanyDatabase, companyId: number, doIds: s
   return taken.map(({ doId }) => doId);
 }
 
+const lockTurns = (db: CompanyDatabase, companyId: number, doIds: string[], holder: string) =>
+  db.select({ doId: parcelTurns.deliveryOrderId }).from(parcelTurns).where(heldBy(companyId, doIds, holder)).orderBy(asc(parcelTurns.deliveryOrderId)).for('update').prepare('lock_turns').execute();
+
 /** Keeps the turns for 5 more minutes, and holds them until the transaction ends. It throws when one was lost, so nothing is saved over someone else's work. */
 export async function keepTurns(db: CompanyDatabase, companyId: number, doIds: string[], holder: string): Promise<void> {
-  const held = await db
-    .select({ doId: parcelTurns.deliveryOrderId })
-    .from(parcelTurns)
-    .where(heldBy(companyId, doIds, holder))
-    .orderBy(asc(parcelTurns.deliveryOrderId))
-    .for('update')
-    .prepare('lock_turns')
-    .execute();
+  const held = await lockTurns(db, companyId, doIds, holder);
   if (held.length < doIds.length) throw new Error('someone else took the turn of a parcel');
   await db.update(parcelTurns).set({ expiresAt: FIVE_MINUTES_FROM_NOW }).where(heldBy(companyId, doIds, holder)).prepare('keep_turns').execute();
 }
 
 /** Gives the turns back. */
 export async function releaseTurns(db: CompanyDatabase, companyId: number, doIds: string[], holder: string): Promise<void> {
+  await lockTurns(db, companyId, doIds, holder);
   await db.delete(parcelTurns).where(heldBy(companyId, doIds, holder)).prepare('release_turns').execute();
 }

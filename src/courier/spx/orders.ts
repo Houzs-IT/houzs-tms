@@ -1,4 +1,4 @@
-import type { ActualFee, BookedDetails, FoundParcel, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
+import type { ActualFee, BookedDetails, FoundParcel, FoundStatus, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
 import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
 import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
@@ -146,7 +146,7 @@ function bookedDetails(order: JsonRecord): BookedDetails {
 }
 
 /** A parcel from a track reply, or null when it cannot be read. Its current status is always last in the history. */
-export function foundParcelFrom(order: JsonRecord, askedAt: Date): FoundParcel | null {
+export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
   const orderRef = textOf(order['order_id']);
   const trackingNo = textOf(order['tracking_no']);
   const currentCode = textOf(order['status_code']);
@@ -159,10 +159,10 @@ export function foundParcelFrom(order: JsonRecord, askedAt: Date): FoundParcel |
     .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b));
   const last = routes.at(-1);
   if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, history: routes };
-  const current: StatusUpdate = {
+  const current: FoundStatus = {
     status: SPX_STATUSES.get(currentCode)?.status ?? null,
     statusCode: currentCode,
-    occurredAt: last?.occurredAt ?? askedAt,
+    occurredAt: last?.occurredAt ?? null,
     raw: { status: order['status'], status_code: order['status_code'] },
   };
   return { orderRef, trackingNo, booked, history: [...routes, current] };

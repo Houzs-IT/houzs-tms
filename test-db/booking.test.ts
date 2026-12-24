@@ -4,8 +4,10 @@ import postgres, { type JSONValue } from 'postgres';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import spec from '../contracts/tms.openapi.json';
 import type { BookingMessage } from '../src/booking/jobs';
-import { CourierErrorKind, Outcome, type CourierFailure } from '../src/courier/courier';
+import { CourierErrorKind, CourierStatus, Outcome, type CourierFailure } from '../src/courier/courier';
 import { FakeCourier, FakePostcode } from '../src/courier/fake/fake-courier';
+import { inCompany } from '../src/db/client';
+import { releaseTurns } from '../src/db/parcel-turns';
 import worker, { app } from '../src/index';
 import { COMPANY_2990, HOUZS, LOGIN_TOKEN, operationsClaims, signedPass } from '../test/auth/passes';
 import { CONTRACT_DRAFTS, fakeErp } from '../test/erp/fake-erp';
@@ -734,6 +736,62 @@ describe('POST /api/tms/parcels/book', () => {
       expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'DELIVERING', courier_status_code: 'OUT_FOR_DELIVERY' });
     });
 
+    const findsOrder = (...history: { status: CourierStatus; statusCode: string; occurredAt: Date | null }[]) => {
+      const booked = { pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
+      const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked, history: history.map((update) => ({ ...update, raw: {} })) };
+      vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementation((_by, ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value } }))));
+    };
+    const at = (hour: string) => new Date(`2026-12-21T${hour}:00Z`);
+    const pending = (occurredAt: Date | null) => ({ status: CourierStatus.BOOKED, statusCode: 'PENDING_PICKUP', occurredAt });
+
+    it('cancels the DO when SPX says cancelled, also with a time before that of the status it had', async () => {
+      await addBooked({ courier_status_code: 'PENDING_PICKUP', courier_status_at: '2026-12-21T10:05:00Z' });
+      findsOrder(pending(at('10:00')), { status: CourierStatus.CANCELLED, statusCode: 'CANCELLED', occurredAt: at('10:00') });
+      const erp = erpWith({});
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'CANCELLED' });
+      expect(erp.pathsCalled()).toEqual([`/delivery-orders/${DO_1}/cancel`]);
+    });
+
+    it('leaves the status time empty when SPX does not say it, so the next status with a time is shown', async () => {
+      await addBooked({ courier_status_at: '2026-12-21T09:59:00Z' });
+      findsOrder(pending(null));
+      const erp = erpWith({ confirm: noAnswer });
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'ERP_PENDING' });
+      expect(await savedDo(DO_1)).toMatchObject({ courier_status_code: 'PENDING_PICKUP', courier_status_at: null });
+      findsOrder(pending(at('10:00')), { status: CourierStatus.IN_TRANSIT, statusCode: 'PICKED_UP', occurredAt: at('11:00') });
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'BOOKED' });
+      expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'IN_TRANSIT', courier_status_at: at('11:00') });
+    });
+
+    it('never puts a status without a time over one with a time', async () => {
+      await addBooked({ status: 'LOADED', courier_status: 'DELIVERING', courier_status_code: 'OUT_FOR_DELIVERY', courier_status_at: '2026-12-21T12:00:00Z', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' });
+      findsOrder(pending(null));
+      await bookOne(erpWith({}), DO_1);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'DELIVERING', courier_status_at: at('12:00') });
+    });
+
+    it('tells the ERP that a parcel is delivered, also when SPX does not say when', async () => {
+      await addBooked({ courier_status_code: 'PENDING_PICKUP', courier_status_at: '2026-12-21T10:00:00Z' });
+      findsOrder({ status: CourierStatus.DELIVERED, statusCode: 'DELIVERED', occurredAt: null });
+      const erp = erpWith({});
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'BOOKED' });
+      expect(erp.pathsCalled()).toEqual([`/delivery-orders/${DO_1}/picked-up`, `/delivery-orders/${DO_1}/delivered`]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'DELIVERED', courier_status: 'DELIVERED', courier_status_at: null });
+      expect(await owner`SELECT 1 FROM tms.courier_status_events`).toEqual([]);
+    });
+
+    it('does not send staff to IT within a minute of the booking, because SPX can be slow to show a new order', async () => {
+      const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1_000).toISOString();
+      await addBooked({ courier_booked_at: secondsAgo(5) });
+      vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementation((_by, ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: null } }))));
+      const erp = erpWith({});
+      const message = 'SPX has this order, but the ERP is not updated yet. The TMS will try again by itself.';
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'ERP_PENDING', error: { message } });
+      expect(erp.calls).toEqual([]);
+      await owner`UPDATE scm.delivery_orders SET courier_booked_at = ${secondsAgo(61)}`;
+      expect(await bookOne(erp, DO_1)).toMatchObject({ result: 'ERP_PENDING', error: { message: 'SPX has no order with this tracking number. Please contact IT.' } });
+    });
+
     it('keeps a status open that arrives while the ERP is called, and tells the ERP the next time', async () => {
       await addBooked({});
       await addCourierOrder('DO-1', 'PENDING_PICKUP', 'PICKED_UP');
@@ -773,9 +831,11 @@ describe('POST /api/tms/parcels/book', () => {
         VALUES (1, 'DO-1', ${TRACKING_NO}, '50000', 1500, 1500, ${pickupDate}, ${owner.json([{ statusCode: 'PENDING_PICKUP', occurredAt: new Date().toISOString() }])})`;
     }
 
-    it('gives the DO the pickup day SPX says, not that of the newest attempt', async () => {
+    it('gives the DO the pickup day SPX says, not that of the newest attempt, and tells staff each time', async () => {
       await addTwoAttempts('2026-12-24');
-      expect((await finishOnly(erpWith({}), [DO_1], {}))[0]).toMatchObject({ result: 'BOOKED', note: null });
+      const note = 'SPX already has an order for this parcel. The pickup is on 24 Dec 2026, 10:00 to 19:00. Your choice of 25 Dec 2026, 10:00 to 19:00 was not used.';
+      expect((await finishOnly(erpWith({}), [DO_1], {}))[0]).toMatchObject({ result: 'BOOKED', note });
+      expect((await finishOnly(erpWith({}), [DO_1], {}))[0]).toMatchObject({ result: 'BOOKED', note });
       expect(await savedDo(DO_1)).toMatchObject({ courier_pickup_slot_start: new Date(slotOn('24').start) });
       expect((await attempts()).map(({ outcome }) => outcome as string)).toEqual(['OK', 'SYSTEM_ERROR']);
     });
@@ -792,6 +852,21 @@ describe('POST /api/tms/parcels/book', () => {
       await addCourierOrder('DO-1', 'PENDING_PICKUP');
       expect((await bookOne(erpWith({}), DO_1)).note).toMatch(/^SPX already has an order for this parcel\. The pickup is on 20 Dec 2026, 10:00 to 19:00\. Your choice of .* was not used\.$/);
       expect((await attempts()).map(({ outcome }) => outcome as string)).toEqual(['OK']);
+    });
+
+    it('says nothing when the order found is the one staff asked for last', async () => {
+      await addTwoAttempts('2026-12-25');
+      expect((await finishOnly(erpWith({}), [DO_1], {}))[0]).toMatchObject({ result: 'BOOKED', note: null });
+    });
+
+    it('tells staff that the weight they filled in last was not used', async () => {
+      await addUncertain(DO_1, { secondsAgo: 3600, answeredSecondsAgo: 3600, request: { ...sentFor('24'), weightG: 900 } });
+      await addAttempt(DO_1, { secondsAgo: 90, answeredSecondsAgo: 90, request: sentFor('24') });
+      await addCourierOrder('DO-1', 'PENDING_PICKUP');
+      await owner`UPDATE tms.fake_courier_orders SET pickup_date = '2026-12-24', weight_g = 900`;
+      const note = 'SPX already has an order for this parcel. The weight, size, value or return warehouse you filled in was not used.';
+      expect((await finishOnly(erpWith({}), [DO_1], {}))[0]).toMatchObject({ result: 'BOOKED', note });
+      expect(await savedDo(DO_1)).toMatchObject({ courier_weight_g: 900 });
     });
 
     it('is finished without a slot, also while the courier is switched off', async () => {
@@ -846,6 +921,21 @@ describe('POST /api/tms/parcels/book', () => {
       const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: { BOOKING_QUEUE: fullQueue } });
       expect(job).toMatchObject({ finishedAt: expect.any(String) as unknown, parcels: [{ doNumber: 'DO-1', result: 'NOT_CONFIRMED', error: { message: BEING_BOOKED } }] });
       expect(await turns()).toMatchObject([{ holder: KEY }]);
+    });
+
+    it('gives its turns back in id order, so it never blocks someone who takes the same ones', async () => {
+      await addTurn(DO_2);
+      await addTurn(DO_1);
+      await owner`ANALYZE tms.parcel_turns`;
+      let releasing: Promise<void> | null = null;
+      await owner.begin(async (tx) => {
+        await tx`SELECT 1 FROM tms.parcel_turns WHERE delivery_order_id = ${DO_1} FOR UPDATE`;
+        releasing = inCompany(HYPERDRIVE.connectionString, 1, (db) => releaseTurns(db, 1, [DO_1, DO_2], KEY));
+        while ((await tx`SELECT 1 FROM pg_locks WHERE NOT granted`).length === 0);
+        expect(await tx`SELECT 1 FROM tms.parcel_turns WHERE delivery_order_id = ${DO_2} FOR UPDATE SKIP LOCKED`).toHaveLength(1);
+      });
+      await (releasing as Promise<void> | null);
+      expect(await turns()).toEqual([]);
     });
 
     it('saves nothing when it lost its turn on the way', async () => {

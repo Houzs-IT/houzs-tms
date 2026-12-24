@@ -112,6 +112,11 @@ export interface StatusUpdate {
   raw: unknown;
 }
 
+/** A status that was looked up. `occurredAt` is null when the courier does not say when. */
+export interface FoundStatus extends Omit<StatusUpdate, 'occurredAt'> {
+  occurredAt: Date | null;
+}
+
 /** What the courier says an order was made with. Each is null when it does not say. `pickupDate` is the day in Malaysia, as `2026-12-24`. */
 export interface BookedDetails {
   pickupDate: string | null;
@@ -127,7 +132,7 @@ export interface FoundParcel {
   orderRef: string;
   trackingNo: string;
   booked: BookedDetails;
-  history: StatusUpdate[];
+  history: FoundStatus[];
 }
 
 /** What the courier really charged, and the weight it charged for. The weight is null when the courier did not say. */
