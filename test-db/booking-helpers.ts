@@ -15,6 +15,12 @@ export const STAGING = { ACTIVE_COURIERS: { HOUZS: ['SPX'] }, SIMULATED_COURIERS
 /** The company the timer and the webhook work for. */
 export const WATCHED = { ...HOUZS, doNumberStart: 'HC-' };
 export const KL = '8a2b4c6d-0000-4000-8000-000000000003';
+export const PG = '8a2b4c6d-0000-4000-8000-000000000004';
+export const ERP_WAREHOUSES = [
+  { id: KL, code: 'KL', name: 'KL Warehouse', isActive: true },
+  { id: PG, code: 'PG', name: 'PG Warehouse', isActive: true },
+  { id: '8a2b4c6d-0000-4000-8000-000000000005', code: 'OLD', name: 'Old Warehouse', isActive: false },
+];
 export const DO_1 = '6f1c2a3e-0000-4000-8000-000000000001';
 export const DO_2 = '6f1c2a3e-0000-4000-8000-000000000002';
 export const DO_3 = '6f1c2a3e-0000-4000-8000-000000000003';
@@ -32,11 +38,12 @@ export interface ErpRules {
   cancel: (() => Response | null | Promise<Response | null>) | null;
   shipped: (() => Response | null | Promise<null>) | null;
   drafts: (() => Response) | null;
+  warehouses: (() => Response) | null;
   alert: ((alert: Record<string, unknown> | null) => Response | null | Promise<Response>) | null;
   cannotShip: string | null;
 }
 
-export const NO_RULES: ErpRules = { lines: null, confirm: null, cancel: null, shipped: null, drafts: null, alert: null, cannotShip: null };
+export const NO_RULES: ErpRules = { lines: null, confirm: null, cancel: null, shipped: null, drafts: null, warehouses: null, alert: null, cannotShip: null };
 
 export function erpWith(rules: Partial<ErpRules>) {
   const calls: { path: string; body: unknown; key: string | null; actingUser: string | null }[] = [];
@@ -52,6 +59,7 @@ export function erpWith(rules: Partial<ErpRules>) {
       const lines = [{ itemCode: 'PIL-1', description: 'Pillow', qty: 2 }];
       return current.lines?.(doIds) ?? Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, soNumbers: ['SO-1'], cannotShip, lines })) });
     }
+    if (path === '/warehouses') return current.warehouses?.() ?? Response.json({ warehouses: ERP_WAREHOUSES });
     if (path === '/delivery-orders/postage-drafts') return current.drafts?.() ?? Response.json(CONTRACT_DRAFTS, { status: 201 });
     if (path === '/delivery-orders/postage-confirmed') {
       const doIds = body?.['doIds'] as string[];
@@ -245,7 +253,7 @@ export const addCourierOrder = (orderRef: string, ...statusCodes: string[]) => o
   VALUES (1, ${orderRef}, ${TRACKING_NO}, '50000', 1500, 1500, ${owner.json(statusCodes.map((statusCode, day) => ({ statusCode, occurredAt: MADE_AT.replace('20T', `${String(20 + day)}T`) })))})`;
 
 export async function resetTables(): Promise<void> {
-  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.courier_pushes, tms.settings`;
+  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.courier_pushes, tms.courier_scan_log, tms.settings`;
   queued.length = 0;
   await owner`
     INSERT INTO tms.courier_settings (company_id, warehouse_id, sender_name, sender_phone, sender_address, sender_postcode)

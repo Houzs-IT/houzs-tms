@@ -58,6 +58,7 @@ import {
   withoutNotCancelled,
 } from './cancel-words';
 import { SystemActor, type BookingContext } from './context';
+import { hasCollected, isOfParcel } from './has-collected';
 import { isNote, noteFor } from './note';
 import { orderFrom } from './order-from';
 import { tellIt } from './tell-it';
@@ -176,12 +177,6 @@ function groupByCourier(rows: DeliveryOrderRow[]): Map<CourierCode, DeliveryOrde
 }
 
 const SOURCE_OF: Record<SystemActor, EventSource> = { [SystemActor.CRON]: EventSource.HOURLY_CHECK, [SystemActor.WEBHOOK]: EventSource.WEBHOOK };
-
-const isOfParcel = (row: DeliveryOrderRow, event: StatusEventRow) => event.deliveryOrderId === row.id && event.trackingNo === row.trackingNo;
-
-const hasCollected = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
-  row.courier !== null &&
-  (isCollected(row.courier, row.courierStatus, row.courierStatusCode) || events.some((event) => isOfParcel(row, event) && isCollected(event.courier, event.status, event.statusCode)));
 
 const isUnfinished = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
   row.doStatus === DoStatus.DRAFT || row.lastErrorKind !== null || events.some((event) => isOfParcel(row, event) && event.processedAt === null);

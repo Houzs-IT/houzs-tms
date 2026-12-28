@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import { Hono } from 'hono';
 import { shownCourier } from '../courier/company-couriers';
 import { hmacHex, hmacMatches } from '../courier/hmac';
-import { statusLabel } from '../courier/status-label';
+import { statusLabel, statusTime } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { findParcelsWithSteps, type ParcelWithSteps } from '../db/parcel-steps';
 import { isUuid } from '../erp/client';
@@ -22,14 +22,15 @@ async function isKey(authorization: string, key: string): Promise<boolean> {
   return hmacMatches(await hmacHex(given, key), key, key);
 }
 
-function parcelJson({ id, courier, trackingNo, courierStatus, courierStatusCode, courierStatusAt, bookedAt, etaFrom, etaTo, steps }: ParcelWithSteps) {
+function parcelJson(parcel: ParcelWithSteps) {
+  const { id, courier, trackingNo, courierStatus, courierStatusCode, bookedAt, etaFrom, etaTo, steps } = parcel;
   return {
     doId: id,
     courier: courier === null ? null : shownCourier(courier),
     trackingNo,
     status: courierStatus,
     statusLabel: courierStatus === null ? null : statusLabel(courier, courierStatus, courierStatusCode),
-    statusAt: courierStatusAt,
+    statusAt: statusTime(parcel),
     bookedAt,
     expectedDelivery: etaFrom === null || etaTo === null ? null : { from: etaFrom, to: etaTo },
     steps: steps.flatMap(({ courier: by, status, statusCode, occurredAt }) => (status === null ? [] : [{ status, statusLabel: statusLabel(by, status, statusCode), at: occurredAt }])),

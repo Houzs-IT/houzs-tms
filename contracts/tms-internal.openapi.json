@@ -302,7 +302,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Null when the courier did not say since when."
+            "description": "For PACKED, when the warehouse scanned the label. Null when the courier did not say since when."
           },
           "bookedAt": {
             "type": [

@@ -40,6 +40,12 @@ export interface ErpParcelContents {
   cannotShip: string | null;
 }
 
+/** What staff see of a DO's goods while they pack. */
+export interface ErpPackingContents {
+  items: ParcelItem[];
+  soNumbers: string[];
+}
+
 /** One draft DO to make. */
 export interface ErpNewDraft {
   warehouseId: string;
@@ -161,6 +167,13 @@ function contentsIn(body: unknown): Map<string, ErpParcelContents> | null {
   return byDo;
 }
 
+function packingContentsIn(body: unknown): Map<string, ErpPackingContents> | null {
+  const contents = contentsIn(body);
+  const soNumbers = soNumbersIn(body);
+  if (contents === null || soNumbers === null) return null;
+  return new Map([...contents].map(([doId, { items }]) => [doId, { items, soNumbers: soNumbers.get(doId) ?? [] }]));
+}
+
 function draftsIn(body: unknown): ErpDraft[] | null {
   const list = isRecord(body) ? body['parcels'] : null;
   if (!Array.isArray(list)) return null;
@@ -195,7 +208,7 @@ function isHeardIn(body: unknown): boolean | null {
 /**
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
- * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
+ * `parcelContents` is the same endpoint, read for a booking, and `packingContents` read for packing. `warehousesForPacking` is `warehouses` for a page that opens without the ERP, so it waits less. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
  * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8). `alertUnknownStatus` rings IT about a code nobody knows. They say whether somebody has it now. A bell that reached nobody is false.
  * `hasRoomFor` says whether this run of the Worker may still make that many calls. Past the limit no call is made, and the answer is `NO_ANSWER`.
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
@@ -218,6 +231,15 @@ export class ErpClient {
 
   warehouses(): Promise<ErpAnswer<ErpWarehouse[]>> {
     return this.#get({ path: '/warehouses', pathForLog: '/warehouses', timeoutMs: REPLY_TIMEOUT_MS, read: warehousesIn, whenNotFound: null });
+  }
+
+  warehousesForPacking(): Promise<ErpAnswer<ErpWarehouse[]>> {
+    return this.#get({ path: '/warehouses', pathForLog: '/warehouses', timeoutMs: LIST_REPLY_TIMEOUT_MS, read: warehousesIn, whenNotFound: null });
+  }
+
+  packingContents(doIds: string[]): Promise<ErpAnswer<Map<string, ErpPackingContents>>> {
+    const path = '/delivery-orders/lines';
+    return this.#get({ path: `${path}?ids=${doIds.join(',')}`, pathForLog: path, timeoutMs: LIST_REPLY_TIMEOUT_MS, read: packingContentsIn, whenNotFound: null });
   }
 
   soNumbersOfDos(doIds: string[]): Promise<ErpAnswer<Map<string, string[]>>> {

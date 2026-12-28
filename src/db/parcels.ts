@@ -12,7 +12,8 @@ const containing = (search: string) => `%${search.replace(/[\\%_]/g, '\\$&')}%`;
 /** A postage DO with its place among the SO's parcels. A cancelled DO has no place and is not counted. */
 export type ParcelRow = typeof deliveryOrders.$inferSelect & { groupNumber: string; parcelNo: number | null; parcelCount: number };
 
-function companyParcels(db: CompanyDatabase, companyId: number) {
+/** Every postage DO of the company, to select from. */
+export function companyParcels(db: CompanyDatabase, companyId: number) {
   const groupNumber = sql<string>`coalesce(${deliveryOrders.soNumber}, ${deliveryOrders.doNumber})`;
   const isCancelled = sql`(${deliveryOrders.doStatus} = ${DoStatus.CANCELLED})`;
   return db

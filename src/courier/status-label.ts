@@ -35,6 +35,10 @@ export function isCollected(courier: CourierCode, status: CourierStatus | null, 
   return meaning?.status === CourierStatus.PROBLEM && meaning.problem !== ProblemStatus.PICKUP_FAILED;
 }
 
+/** When a parcel got the status it shows. PACKED is ours, so its time is that of our AWB scan; `courierStatusAt` keeps the courier's own time (D5). */
+export const statusTime = ({ courierStatus, courierStatusAt, packedAt }: { courierStatus: CourierStatus | null; courierStatusAt: Date | null; packedAt: Date | null }): Date | null =>
+  courierStatus === CourierStatus.PACKED ? packedAt : courierStatusAt;
+
 /** The words staff see for a parcel. The courier's own words, unless its code is unknown or means another status than ours, as after our AWB scan. */
 export function statusLabel(courier: CourierCode | null, status: CourierStatus, statusCode: string | null): string {
   const meaning = courier === null || statusCode === null ? undefined : STATUSES_OF[courier].get(statusCode);

@@ -76,6 +76,8 @@ export const deliveryOrders = scm.table('delivery_orders', {
   pickupSlotStart: instant('courier_pickup_slot_start'),
   pickupSlotEnd: instant('courier_pickup_slot_end'),
   returnWarehouseId: uuid('courier_return_warehouse_id'),
+  packedAt: instant('courier_packed_at'),
+  packedBy: bigint('courier_packed_by', { mode: 'number' }),
   weightG: integer('courier_weight_g'),
   lengthMm: integer('courier_length_mm'),
   widthMm: integer('courier_width_mm'),
@@ -157,6 +159,16 @@ export const parcelTurns = tms.table('parcel_turns', {
   deliveryOrderId: uuid('delivery_order_id').notNull(),
   holder: uuid('holder').notNull(),
   expiresAt: instant('expires_at').notNull(),
+});
+
+/** Every AWB scan of one of our parcels, also one that did not pack it (D4). The columns of the WhatsApp to the delivery man are left out until it is sent (D18). */
+export const scanLog = tms.table('courier_scan_log', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  warehouseId: uuid('warehouse_id').notNull(),
+  scannedBy: bigint('scanned_by', { mode: 'number' }).notNull(),
+  createdAt: instant('created_at').notNull().defaultNow(),
 });
 
 /** One press of the booking button (D24). `results` holds the DOs that are done, and it is finished once all are. */
