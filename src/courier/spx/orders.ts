@@ -1,4 +1,4 @@
-import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
+import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToPrice, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
 import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
 import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
@@ -25,29 +25,29 @@ const senFrom = (ringgit: number) => Math.round(ringgit * 100);
 
 const gramsFrom = (kilograms: number) => Math.round(kilograms * 1_000);
 
-function sizes(parcel: ParcelToShip): JsonRecord {
+function sizes(parcel: ParcelToPrice): JsonRecord {
   const sides = { parcel_length: parcel.lengthMm, parcel_width: parcel.widthMm, parcel_height: parcel.heightMm };
   return Object.fromEntries(Object.entries(sides).flatMap(([field, mm]) => (mm === null ? [] : [[field, mm / 10]])));
 }
 
+const weightSizeAndValue = (parcel: ParcelToPrice): JsonRecord => ({ parcel_weight: parcel.weightG / 1_000, ...sizes(parcel), parcel_value: parcel.declaredValueSen / 100 });
+
 const parcelInfo = (parcel: ParcelToShip): JsonRecord => ({
-  parcel_weight: parcel.weightG / 1_000,
-  ...sizes(parcel),
+  ...weightSizeAndValue(parcel),
   parcel_item_name: parcel.items
     .map(({ name, quantity }) => `${name} x${String(quantity)}`)
     .join(', ')
     .slice(0, SPX_MAX_ITEM_NAME_LENGTH),
   parcel_item_quantity: parcel.items.reduce((total, { quantity }) => total + quantity, 0),
-  parcel_value: parcel.declaredValueSen / 100,
 });
 
-/** What SPX needs to price a parcel. No name, phone, state or city: SPX asks for no name or phone here, and we do not keep the other two (D4). */
-export const feeCheckFields = (parcel: ParcelToShip): JsonRecord => ({
+/** What SPX needs to price a parcel. No name, phone, item, state or city: SPX does not need the first three here, and we do not keep the last two (D4). */
+export const feeCheckFields = (parcel: ParcelToPrice): JsonRecord => ({
   base_info: { service_type: STANDARD_SERVICE },
   sender_info: { sender_detail_address: parcel.sender.address, sender_post_code: parcel.sender.postcode },
   fulfillment_info: { collect_type: COLLECT_BY_PICKUP },
   deliver_info: { deliver_detail_address: parcel.recipient.address, deliver_post_code: parcel.recipient.postcode },
-  parcel_info: parcelInfo(parcel),
+  parcel_info: weightSizeAndValue(parcel),
 });
 
 /** The parcel to book, with SPX's own values for the pickup slot. State and city are left out: SPX works them out from the postcode. */

@@ -155,9 +155,19 @@ export const courierPushes = tms.table('courier_pushes', {
   occurredAt: instant('occurred_at'),
   etaFrom: date('eta_from', { mode: 'string' }),
   etaTo: date('eta_to', { mode: 'string' }),
+  feeActualSen: integer('fee_actual_sen'),
+  billedWeightG: integer('billed_weight_g'),
   raw: jsonb('raw').notNull(),
   receivedAt: instant('received_at').notNull().defaultNow(),
   processedAt: instant('processed_at'),
+});
+
+/** Since when the TMS asks for the fee of a collected parcel, and when the bell about its high fee rang (spx-17). */
+export const feeChecks = tms.table('fee_checks', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  firstAskedAt: instant('first_asked_at'),
+  bellRangAt: instant('bell_rang_at'),
 });
 
 /** Who is working on a DO now, and until when (D24). One at a time works on a DO. */

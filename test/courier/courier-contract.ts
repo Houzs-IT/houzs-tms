@@ -78,6 +78,16 @@ export function itBehavesLikeACourier(name: string, setUp: () => CourierUnderTes
       expect(onlyResult(await courier.findOrders(FindBy.ORDER_REF, ['REF-1']))).toEqual({ outcome: Outcome.OK, value: null });
     });
 
+    it('estimates a fee without names, phones and items, and says what is wrong with a parcel', async () => {
+      const { courier } = setUp();
+      const parcel = { orderRef: '0', sender: { address: '1 Jalan Ujian', postcode: '40000' }, recipient: { address: '2 Jalan Contoh', postcode: '50000' }, weightG: 1_500, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: 5_900 };
+      const results = await courier.estimateFees([parcel, { ...parcel, orderRef: '1', weightG: 30_001, recipient: { address: '', postcode: '1' } }]);
+      expect(results).toMatchObject([
+        { id: '0', result: { outcome: Outcome.OK } },
+        { id: '1', result: { outcome: Outcome.FAILED, failure: { kind: CourierErrorKind.DATA, message: 'Customer address is missing. Customer postcode must be 5 digits. Weight is over 30 kg. Split the parcel.' } } },
+      ]);
+    });
+
     it('books a parcel that can then be found by order ref and by tracking number', async () => {
       const { courier } = setUp();
       const trackingNo = await book(courier, 'REF-1', {});

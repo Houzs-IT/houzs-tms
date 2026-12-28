@@ -82,7 +82,7 @@ describe('SPX requests', () => {
     const { spx, courier } = setUp();
     expect(valueOf(onlyResult(await courier.estimateFees([orderFor('REF-1', await firstSlot(courier), {})])))).toBe(950);
     const sent = JSON.stringify(spx.requests.at(-1)?.body.orders);
-    expect(sent).not.toMatch(/Test Customer|60123456789|Test Warehouse|0312345678/);
+    expect(sent).not.toMatch(/Test Customer|60123456789|Test Warehouse|0312345678|Pillow/);
   });
 
   it('reads pickup slots in Malaysian time, earliest first', async () => {

@@ -15,13 +15,14 @@ import {
   type FoundParcel,
   type Labels,
   type ParcelResult,
+  type ParcelToPrice,
   type ParcelToShip,
   type PickupSlot,
   type PushReading,
   type PushRequest,
 } from '../courier';
 import { malaysiaDate } from '../malaysia-time';
-import { parcelProblems } from '../parcel-problems';
+import { parcelProblems, priceProblems } from '../parcel-problems';
 import { SPX_LIMITS } from '../spx/limits';
 import { sampleLabel } from './label';
 import { readFakePush, signedFakePush, type FakePushBody } from './push';
@@ -110,14 +111,13 @@ const mayHaveHappened = (error: unknown) => notSure(storeFailure('The courier di
 
 const unknownParcel = () => failure(CourierErrorKind.DATA, 'The courier has no parcel with this tracking number.', 'NOT_FOUND');
 
-function refusal(parcel: ParcelToShip): CourierFailure | null {
+function refusal(parcel: ParcelToPrice, problems: string[]): CourierFailure | null {
   const trigger = POSTCODE_LOOKUP.get(parcel.recipient.postcode);
   if (trigger === FakePostcode.COURIER_DOWN) {
     return failure(CourierErrorKind.SYSTEM, 'The courier cannot be reached.', 'COURIER_DOWN');
   }
-  const problems = parcelProblems(parcel, FAKE_LIMITS);
-  if (trigger === FakePostcode.NOT_COVERED) problems.push('The courier does not deliver to this postcode.');
-  return problems.length === 0 ? null : failure(CourierErrorKind.DATA, problems.join(' '), 'INVALID_ORDER');
+  const all = trigger === FakePostcode.NOT_COVERED ? [...problems, 'The courier does not deliver to this postcode.'] : problems;
+  return all.length === 0 ? null : failure(CourierErrorKind.DATA, all.join(' '), 'INVALID_ORDER');
 }
 
 const eachParcel = <T, R>(
@@ -146,9 +146,9 @@ export class FakeCourier implements Courier {
     return Promise.resolve(ok(this.#offeredSlots()));
   }
 
-  estimateFees(parcels: ParcelToShip[]): Promise<ParcelResult<Answer<number>>[]> {
+  estimateFees(parcels: ParcelToPrice[]): Promise<ParcelResult<Answer<number>>[]> {
     const results = parcels.map((parcel) => {
-      const refused = refusal(parcel);
+      const refused = refusal(parcel, priceProblems(parcel, FAKE_LIMITS));
       return { id: parcel.orderRef, result: refused === null ? ok(feeSen(parcel.weightG)) : failed(refused) };
     });
     return Promise.resolve(results);
@@ -232,7 +232,7 @@ export class FakeCourier implements Courier {
 
   async #book(order: CourierOrder): Promise<ActionResult<BookedParcel>> {
     if ((await this.#store.find(FindBy.ORDER_REF, order.orderRef)) !== null) return notSure(DUPLICATE_REF);
-    const refused = refusal(order);
+    const refused = refusal(order, parcelProblems(order, FAKE_LIMITS));
     if (refused !== null) return failed(refused);
     const slotOffered = this.#offeredSlots().some(
       (slot) => slot.start.getTime() === order.pickupSlot.start.getTime() && slot.end.getTime() === order.pickupSlot.end.getTime(),

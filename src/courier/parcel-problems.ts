@@ -1,4 +1,4 @@
-import type { CourierContact, CourierLimits, ParcelItem, ParcelToShip } from './courier';
+import type { CourierContact, CourierLimits, CourierPlace, ParcelItem, ParcelToPrice, ParcelToShip } from './courier';
 
 const MALAYSIAN_PHONE = /^(0|60)(1\d{8,9}|[2-9]\d{7,8})$/;
 const MALAYSIAN_POSTCODE = /^\d{5}$/;
@@ -20,17 +20,22 @@ export function personProblems(who: string, person: Pick<CourierContact, 'name' 
   return problems;
 }
 
-/** What is wrong with a sender, recipient or return address. */
-export function contactProblems(who: string, contact: CourierContact, limits: Pick<CourierLimits, 'maxNameLength' | 'maxAddressLength'>): string[] {
-  const problems = personProblems(who, contact, limits);
-  if (contact.address.trim() === '') problems.push(`${who} address is missing.`);
-  if (contact.address.length > limits.maxAddressLength) problems.push(`${who} address is longer than ${String(limits.maxAddressLength)} characters.`);
-  if (!MALAYSIAN_POSTCODE.test(contact.postcode)) problems.push(`${who} postcode must be 5 digits.`);
+function placeProblems(who: string, place: CourierPlace, limits: Pick<CourierLimits, 'maxAddressLength'>): string[] {
+  const problems: string[] = [];
+  if (place.address.trim() === '') problems.push(`${who} address is missing.`);
+  if (place.address.length > limits.maxAddressLength) problems.push(`${who} address is longer than ${String(limits.maxAddressLength)} characters.`);
+  if (!MALAYSIAN_POSTCODE.test(place.postcode)) problems.push(`${who} postcode must be 5 digits.`);
   return problems;
 }
 
+/** What is wrong with a sender, recipient or return address. */
+export const contactProblems = (who: string, contact: CourierContact, limits: Pick<CourierLimits, 'maxNameLength' | 'maxAddressLength'>): string[] => [
+  ...personProblems(who, contact, limits),
+  ...placeProblems(who, contact, limits),
+];
+
 /** What is wrong with a weight and size, for this courier. */
-export function weightAndSizeProblems(parcel: Pick<ParcelToShip, 'weightG' | 'lengthMm' | 'widthMm' | 'heightMm'>, limits: CourierLimits): string[] {
+export function weightAndSizeProblems(parcel: Pick<ParcelToPrice, 'weightG' | 'lengthMm' | 'widthMm' | 'heightMm'>, limits: CourierLimits): string[] {
   const problems: string[] = [];
   if (!(parcel.weightG > limits.weightOverG)) problems.push(`Weight must be over ${String(limits.weightOverG / 1000)} kg.`);
   if (parcel.weightG > limits.maxWeightG) problems.push(`Weight is over ${String(limits.maxWeightG / 1000)} kg. Split the parcel.`);
@@ -52,6 +57,16 @@ function itemProblems(items: ParcelItem[]): string[] {
   });
 }
 
+const valueProblems = ({ declaredValueSen }: ParcelToPrice) => (declaredValueSen >= 0 ? [] : ['Declared value cannot be negative.']);
+
+/** Everything wrong with a parcel before the courier is asked for its price. */
+export const priceProblems = (parcel: ParcelToPrice, limits: CourierLimits): string[] => [
+  ...placeProblems('Sender', parcel.sender, limits),
+  ...placeProblems('Customer', parcel.recipient, limits),
+  ...weightAndSizeProblems(parcel, limits),
+  ...valueProblems(parcel),
+];
+
 /** Everything wrong with a parcel before it goes to the courier, in words Purchasing can act on. Empty means it can be sent. */
 export function parcelProblems(parcel: ParcelToShip, limits: CourierLimits): string[] {
   const problems = [
@@ -64,6 +79,5 @@ export function parcelProblems(parcel: ParcelToShip, limits: CourierLimits): str
   if (parcel.orderRef === '' || parcel.orderRef.length > limits.maxOrderRefLength) {
     problems.push(`Order reference must be 1 to ${String(limits.maxOrderRefLength)} characters.`);
   }
-  if (!(parcel.declaredValueSen >= 0)) problems.push('Declared value cannot be negative.');
-  return problems;
+  return [...problems, ...valueProblems(parcel)];
 }

@@ -110,6 +110,7 @@
                           "billedWeightG": null,
                           "feeEstimateSen": 950,
                           "feeActualSen": null,
+                          "isFeeHigh": false,
                           "lastError": null
                         }
                       ]
@@ -570,6 +571,80 @@
                   "error": "courier_not_available",
                   "message": "Courier is not available yet, please contact IT."
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parcels/fee-estimates": {
+      "post": {
+        "operationId": "estimateFees",
+        "summary": "What the courier would charge, before anything is made",
+        "tags": ["Parcels"],
+        "description": "Ask this before drafts are made. It books and saves nothing. A parcel without a fee can still be booked: show its problem in place of the fee. Add up the fees for the total. The courier is asked for each parcel, so the answer for many parcels takes longer, and over 30 seconds when the courier does not answer. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FeeEstimatesRequest" },
+              "example": {
+                "courier": "SPX",
+                "parcels": [
+                  {
+                    "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                    "recipient": { "address": "2 Jalan Contoh, Shah Alam, Selangor", "postcode": "40000" },
+                    "details": {
+                      "returnWarehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "weightG": 1500,
+                      "lengthMm": 300,
+                      "widthMm": 200,
+                      "heightMm": 100,
+                      "declaredValueSen": 11800
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One estimate for each parcel, in the order sent.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FeeEstimates" },
+                "example": { "estimates": [{ "feeSen": 950, "problem": null }] }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid, or no company is picked. Nothing was asked.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "invalid_body", "message": "Parcel 1: Weight must be whole grams above 0." }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SessionExpired" },
+          "403": { "$ref": "#/components/responses/NoCourierAccess" },
+          "500": { "$ref": "#/components/responses/ServerError" },
+          "503": {
+            "description": "Courier is not switched on for this company or not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "courier_not_available", "message": "Courier is not available yet, please contact IT." }
               }
             }
           }
@@ -1219,6 +1294,7 @@
           "billedWeightG",
           "feeEstimateSen",
           "feeActualSen",
+          "isFeeHigh",
           "lastError"
         ],
         "properties": {
@@ -1276,6 +1352,10 @@
             "type": ["integer", "null"],
             "minimum": 0,
             "description": "Whole sen. Null until the courier has charged."
+          },
+          "isFeeHigh": {
+            "type": "boolean",
+            "description": "Show the fee red: the courier charged over 20% more than its estimate. False when it charged less, or when either fee is missing. It does not count in needsAttention, because staff cannot clear it."
           },
           "lastError": { "oneOf": [{ "$ref": "#/components/schemas/CourierError" }, { "type": "null" }] }
         }
@@ -1425,6 +1505,51 @@
           "widthMm": { "type": ["integer", "null"], "minimum": 1, "description": "Null when not measured." },
           "heightMm": { "type": ["integer", "null"], "minimum": 1, "description": "Null when not measured." },
           "declaredValueSen": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+        }
+      },
+      "ParcelToEstimate": {
+        "type": "object",
+        "required": ["warehouseId", "recipient", "details"],
+        "properties": {
+          "warehouseId": { "type": "string", "format": "uuid", "description": "The warehouse that sends the parcel." },
+          "recipient": {
+            "type": "object",
+            "required": ["address", "postcode"],
+            "description": "Where the parcel goes. Do not send the customer's name or phone.",
+            "properties": {
+              "address": {
+                "type": ["string", "null"],
+                "description": "The address lines, city and state of the SO, joined with a comma. Null when there is none; the answer then says so."
+              },
+              "postcode": { "type": ["string", "null"] }
+            }
+          },
+          "details": { "$ref": "#/components/schemas/ParcelDetails" }
+        }
+      },
+      "FeeEstimatesRequest": {
+        "type": "object",
+        "required": ["courier", "parcels"],
+        "properties": {
+          "courier": { "type": "string", "enum": ["SPX"] },
+          "parcels": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/components/schemas/ParcelToEstimate" } }
+        }
+      },
+      "FeeEstimates": {
+        "type": "object",
+        "required": ["estimates"],
+        "properties": {
+          "estimates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["feeSen", "problem"],
+              "properties": {
+                "feeSen": { "type": ["integer", "null"], "minimum": 0, "description": "Whole sen. Null when nobody can say; see problem." },
+                "problem": { "type": ["string", "null"], "description": "Words for staff that say why there is no estimate. Null when there is one." }
+              }
+            }
+          }
         }
       },
       "NewParcel": {

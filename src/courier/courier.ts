@@ -59,12 +59,16 @@ export interface ParcelResult<R> {
   result: R;
 }
 
-/** A sender, recipient or return address. */
-export interface CourierContact {
-  name: string;
-  phone: string;
+/** Where a parcel leaves from or goes to. */
+export interface CourierPlace {
   address: string;
   postcode: string;
+}
+
+/** A sender, recipient or return address. */
+export interface CourierContact extends CourierPlace {
+  name: string;
+  phone: string;
 }
 
 /** What is inside the parcel, for the courier's item description. */
@@ -73,17 +77,23 @@ export interface ParcelItem {
   quantity: number;
 }
 
-/** A parcel to price or book. Sizes are optional at the courier, so each may be null. */
-export interface ParcelToShip {
+/** A parcel to price. Sizes are optional at the courier, so each may be null. A price needs no names or phones, and `orderRef` only names the parcel in the answer. */
+export interface ParcelToPrice {
   orderRef: string;
-  sender: CourierContact;
-  recipient: CourierContact;
-  returnTo: CourierContact;
+  sender: CourierPlace;
+  recipient: CourierPlace;
   weightG: number;
   lengthMm: number | null;
   widthMm: number | null;
   heightMm: number | null;
   declaredValueSen: number;
+}
+
+/** A parcel to book. */
+export interface ParcelToShip extends ParcelToPrice {
+  sender: CourierContact;
+  recipient: CourierContact;
+  returnTo: CourierContact;
   items: ParcelItem[];
 }
 
@@ -222,7 +232,7 @@ export interface Courier {
   readonly limits: CourierLimits;
   readonly statuses: ReadonlyMap<string, StatusMeaning>;
   pickupSlots(): Promise<Answer<PickupSlot[]>>;
-  estimateFees(parcels: ParcelToShip[]): Promise<ParcelResult<Answer<number>>[]>;
+  estimateFees(parcels: ParcelToPrice[]): Promise<ParcelResult<Answer<number>>[]>;
   createOrders(orders: CourierOrder[]): Promise<ParcelResult<ActionResult<BookedParcel>>[]>;
   findOrders(by: FindBy, ids: string[]): Promise<ParcelResult<Answer<FoundParcel | null>>[]>;
   cancelOrders(trackingNos: string[]): Promise<ParcelResult<ActionResult<null>>[]>;

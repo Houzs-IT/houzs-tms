@@ -107,6 +107,7 @@ describe('GET /api/tms/parcels', () => {
               billedWeightG: 2000,
               feeEstimateSen: 950,
               feeActualSen: 1100,
+              isFeeHigh: false,
               lastError: null,
             },
           ],
