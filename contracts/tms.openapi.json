@@ -779,6 +779,47 @@
         }
       }
     },
+    "/parcels/labels": {
+      "post": {
+        "operationId": "printLabels",
+        "summary": "Get the AWB labels of up to 100 parcels",
+        "tags": ["Parcels"],
+        "description": "For printing and printing again; nothing is changed or recorded. One press can give several files, because a file holds the labels of one courier and at most 30 of them. Open each file in the browser's print dialog, and show staff every parcel in notPrinted with its message. An id sent twice is printed once. Needs Courier view or Courier manage.",
+        "parameters": [
+          { "name": "X-Company-Id", "in": "header", "required": false, "description": "Company ID or code (D9).", "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrintLabelsRequest" }, "example": { "doIds": ["6f1c2a3e-0000-4000-8000-000000000001", "6f1c2a3e-0000-4000-8000-000000000002"] } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The labels that could be printed, and why the others could not. files is empty when none could.",
+            "content": { "application/json": {
+              "schema": { "$ref": "#/components/schemas/PrintLabelsResult" },
+              "example": {
+                "files": [{ "courier": "SPX", "contentType": "application/pdf", "base64": "JVBERi0xLjQK", "doIds": ["6f1c2a3e-0000-4000-8000-000000000001"] }],
+                "notPrinted": [{ "doId": "6f1c2a3e-0000-4000-8000-000000000002", "doNumber": "DO-2612-0043", "message": "This parcel is cancelled, so it has no label." }]
+              }
+            } }
+          },
+          "400": {
+            "description": "No ids, more than 100, an id that is not valid, or no company is picked.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "invalid_body", "message": "Send 1 to 100 parcels at a time." } } }
+          },
+          "401": { "$ref": "#/components/responses/SessionExpired" },
+          "403": {
+            "description": "No access to the company, or neither Courier view nor Courier manage (D10).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "forbidden", "message": "You do not have access to courier shipments." } } }
+          },
+          "500": { "$ref": "#/components/responses/ServerError" },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "database_not_configured", "message": "Courier is not available yet, please contact IT." } } }
+          }
+        }
+      }
+    },
     "/parcels/book": {
       "post": {
         "operationId": "bookParcels",
@@ -1763,6 +1804,28 @@
               }
             }
           }
+        }
+      },
+      "PrintLabelsRequest": {
+        "type": "object",
+        "required": ["doIds"],
+        "properties": { "doIds": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "format": "uuid" } } }
+      },
+      "PrintLabelsResult": {
+        "type": "object",
+        "required": ["files", "notPrinted"],
+        "properties": {
+          "files": { "type": "array", "items": { "type": "object", "required": ["courier", "contentType", "base64", "doIds"], "properties": {
+            "courier": { "type": "string", "enum": ["SPX"] },
+            "contentType": { "type": "string", "description": "application/pdf for SPX." },
+            "base64": { "type": "string", "contentEncoding": "base64", "description": "The file itself." },
+            "doIds": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "The parcels whose labels are in this file, in the order asked." }
+          } } },
+          "notPrinted": { "type": "array", "items": { "type": "object", "required": ["doId", "doNumber", "message"], "properties": {
+            "doId": { "type": "string", "format": "uuid" },
+            "doNumber": { "type": ["string", "null"], "description": "Null when the company has no such postage DO." },
+            "message": { "type": "string", "description": "Words for staff." }
+          } } }
         }
       },
       "BookParcelsRequest": {
