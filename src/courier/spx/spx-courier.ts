@@ -18,11 +18,12 @@ import {
   type PushReading,
   type PushRequest,
 } from '../courier';
+import { chunksOf } from '../../chunks';
 import { isRecord, recordsIn, textOf, type JsonRecord } from '../json';
 import { parcelProblems } from '../parcel-problems';
 import { SpxClient, type SpxAccount, type SpxReply } from './client';
 import { SpxErrorCode, dataFailure, refusalFrom, systemFailure, type SpxRefusal } from './errors';
-import { SPX_BATCH_SIZE, SPX_LABEL_BATCH_SIZE, SPX_LIMITS } from './limits';
+import { SPX_BATCH_SIZE, SPX_LIMITS } from './limits';
 import { actualFeeFrom, feeCheckFields, feeEstimateFrom, foundParcelFrom, orderFields, slotsFrom, type SpxSlot } from './orders';
 import { readSpxPush } from './push';
 import { SPX_CODES_BEFORE_PICKUP, SPX_STATUSES } from './statuses';
@@ -31,7 +32,7 @@ const PDF_START = '%PDF-';
 
 const SLOT_GONE = dataFailure('This pickup time is no longer available. Pick another slot.');
 const DUPLICATE_REF = systemFailure('The courier already has an order with this reference.', null);
-const TOO_MANY_LABELS = dataFailure(`SPX prints at most ${String(SPX_LABEL_BATCH_SIZE)} labels at a time. Print this one in the next batch.`);
+const TOO_MANY_LABELS = dataFailure(`SPX prints at most ${String(SPX_LIMITS.maxLabelsPerFile)} labels at a time. Print this one in the next batch.`);
 
 const ok = <T>(value: T): { outcome: Outcome.OK; value: T } => ({ outcome: Outcome.OK, value });
 
@@ -46,10 +47,6 @@ const unreadable = (rawReply: unknown) => systemFailure("SPX's answer could not 
 const listIn = (reply: SpxReply, field: string): unknown => (isRecord(reply.data) ? reply.data[field] : null);
 
 const keyedBy = (field: string, entries: JsonRecord[]) => new Map(entries.map((entry) => [textOf(entry[field]), entry]));
-
-function chunksOf<T>(items: T[], size: number): T[][] {
-  return Array.from({ length: Math.ceil(items.length / size) }, (_unused, index) => items.slice(index * size, (index + 1) * size));
-}
 
 type SpxAnswer = { entry: JsonRecord } | { refusal: SpxRefusal };
 
@@ -153,8 +150,8 @@ export class SpxCourier implements Courier {
 
   async labels(trackingNos: string[]): Promise<Labels> {
     const wanted = [...new Set(trackingNos)];
-    const batch = wanted.slice(0, SPX_LABEL_BATCH_SIZE);
-    const failures = wanted.slice(SPX_LABEL_BATCH_SIZE).map((trackingNo) => ({ trackingNo, failure: TOO_MANY_LABELS }));
+    const batch = wanted.slice(0, SPX_LIMITS.maxLabelsPerFile);
+    const failures = wanted.slice(SPX_LIMITS.maxLabelsPerFile).map((trackingNo) => ({ trackingNo, failure: TOO_MANY_LABELS }));
     if (batch.length === 0) return { file: null, failures };
     const reply = await this.#client.post('batch_get_shipping_label', { tracking_no_list: batch });
     const refused = keyedBy('tracking_no', recordsIn(listIn(reply, 'fail_list')));
