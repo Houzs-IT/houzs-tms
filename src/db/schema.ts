@@ -20,6 +20,12 @@ export enum DeliveryType {
   POSTAGE = 'POSTAGE',
 }
 
+/** Whether WhatsApp took a message. One that is still to be sent is FAILED too. */
+export enum WhatsappSendStatus {
+  SENT = 'SENT',
+  FAILED = 'FAILED',
+}
+
 /** How an attempt to create a courier order ended. It starts as NOT_SURE, and without an error message it is still running or was cut off. */
 export enum AttemptOutcome {
   OK = 'OK',
@@ -46,6 +52,7 @@ const courierStatus = tms.enum('courier_status', CourierStatus);
 const courierErrorKind = tms.enum('courier_error_kind', CourierErrorKind);
 
 const attemptOutcome = tms.enum('courier_attempt_outcome', AttemptOutcome);
+const whatsappSendStatus = tms.enum('whatsapp_send_status', WhatsappSendStatus);
 const eventSource = tms.enum('courier_event_source', EventSource);
 
 const instant = (name: string) => timestamp(name, { withTimezone: true });
@@ -161,13 +168,19 @@ export const parcelTurns = tms.table('parcel_turns', {
   expiresAt: instant('expires_at').notNull(),
 });
 
-/** Every AWB scan of one of our parcels, also one that did not pack it (D4). The columns of the WhatsApp to the delivery man are left out until it is sent (D18). */
+/** Every AWB scan of one of our parcels, also one that did not pack it (D4). The scan that packed it also holds the WhatsApp to the delivery man (D18): `whatsappNextTryAt` is set while it is still to be sent. */
 export const scanLog = tms.table('courier_scan_log', {
   id: uuid('id').primaryKey().defaultRandom(),
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
   deliveryOrderId: uuid('delivery_order_id').notNull(),
   warehouseId: uuid('warehouse_id').notNull(),
   scannedBy: bigint('scanned_by', { mode: 'number' }).notNull(),
+  whatsappPhone: text('whatsapp_phone'),
+  whatsappMessageId: text('whatsapp_message_id'),
+  whatsappStatus: whatsappSendStatus('whatsapp_status'),
+  whatsappError: text('whatsapp_error'),
+  whatsappSentAt: instant('whatsapp_sent_at'),
+  whatsappNextTryAt: instant('whatsapp_next_try_at'),
   createdAt: instant('created_at').notNull().defaultNow(),
 });
 

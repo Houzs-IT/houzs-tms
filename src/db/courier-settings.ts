@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { WarehouseSettings } from '../routes/settings-body';
 import type { CompanyDatabase } from './client';
 import { courierSettings } from './schema';
@@ -7,6 +7,17 @@ export type CourierSettingsRow = typeof courierSettings.$inferSelect;
 
 export function findCourierSettings(db: CompanyDatabase, companyId: number): Promise<CourierSettingsRow[]> {
   return db.select().from(courierSettings).where(eq(courierSettings.companyId, companyId)).prepare('courier_settings').execute();
+}
+
+/** The settings of one warehouse, or null when nobody filled them in. */
+export async function findWarehouseSettings(db: CompanyDatabase, companyId: number, warehouseId: string): Promise<CourierSettingsRow | null> {
+  const [row] = await db
+    .select()
+    .from(courierSettings)
+    .where(and(eq(courierSettings.companyId, companyId), eq(courierSettings.warehouseId, warehouseId)))
+    .prepare('warehouse_settings')
+    .execute();
+  return row ?? null;
 }
 
 /** Saves one warehouse's settings over whatever was there. The last save wins. */

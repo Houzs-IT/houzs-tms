@@ -712,7 +712,8 @@
                       "statusAt": "2026-12-28T01:00:00.000Z",
                       "pickupSlot": { "start": "2026-12-29T01:00:00.000Z", "end": "2026-12-29T04:00:00.000Z" },
                       "packedAt": null,
-                      "packedByUserId": null
+                      "packedByUserId": null,
+                      "whatsapp": null
                     }
                   ],
                   "packed": []
@@ -757,7 +758,7 @@
         "operationId": "scanParcel",
         "summary": "Mark a parcel packed by scanning its AWB",
         "tags": ["Parcels"],
-        "description": "Send what the scanner read, or what staff typed. Every scan that is understood answers 200; read the result and show the message. The stock never moves here. Safe to repeat: a parcel is packed once. Needs Load or Courier manage.",
+        "description": "Send what the scanner read, or what staff typed. Every scan that is understood answers 200; read the result and show the message. The stock never moves here. Safe to repeat: a parcel is packed once, and its WhatsApp to the delivery man is sent once. Needs Load or Courier manage.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -801,9 +802,14 @@
                     "statusAt": "2026-12-29T01:43:00.000Z",
                     "pickupSlot": { "start": "2026-12-29T01:00:00.000Z", "end": "2026-12-29T04:00:00.000Z" },
                     "packedAt": "2026-12-29T01:43:00.000Z",
-                    "packedByUserId": 42
+                    "packedByUserId": 42,
+                    "whatsapp": { "status": "SENT", "sentAt": "2026-12-29T01:43:02.000Z" }
                   },
-                  "otherWarehouse": null
+                  "otherWarehouse": null,
+                  "whatsapp": {
+                    "message": "WhatsApp sent to the SPX delivery man at 09:43.",
+                    "sentText": "1 SPX parcel is packed and ready to collect, Tue 29 Dec, 09:00 - 12:00."
+                  }
                 }
               }
             }
@@ -1494,7 +1500,8 @@
           "statusAt",
           "pickupSlot",
           "packedAt",
-          "packedByUserId"
+          "packedByUserId",
+          "whatsapp"
         ],
         "properties": {
           "doId": { "type": "string", "format": "uuid" },
@@ -1543,6 +1550,15 @@
           "packedByUserId": {
             "type": ["integer", "null"],
             "description": "Who scanned it then, as the ERP's user id. The TMS does not know names."
+          },
+          "whatsapp": {
+            "type": ["object", "null"],
+            "required": ["status", "sentAt"],
+            "properties": {
+              "status": { "type": "string", "enum": ["SENT", "FAILED"] },
+              "sentAt": { "type": ["string", "null"], "format": "date-time", "description": "Null while it is not sent." }
+            },
+            "description": "The WhatsApp to the courier's delivery man. SENT: show \"SPX told 09:43\" with sentAt; WhatsApp took it, which does not say he read it. FAILED: not sent; the TMS tries again by itself every 15 minutes until the courier collects the parcel. Null when none is needed: not packed yet, no delivery man in the settings, or WhatsApp is switched off."
           }
         }
       },
@@ -1582,7 +1598,7 @@
       },
       "ScanResult": {
         "type": "object",
-        "required": ["result", "message", "parcel", "otherWarehouse"],
+        "required": ["result", "message", "parcel", "otherWarehouse", "whatsapp"],
         "properties": {
           "result": {
             "type": "string",
@@ -1603,6 +1619,15 @@
               "name": { "type": ["string", "null"] }
             },
             "description": "Set when the parcel belongs to another warehouse than the one picked; show whose it is. code and name are null when the ERP gave no answer."
+          },
+          "whatsapp": {
+            "type": ["object", "null"],
+            "required": ["message", "sentText"],
+            "properties": {
+              "message": { "type": "string", "description": "Words for staff." },
+              "sentText": { "type": ["string", "null"], "description": "The message as the delivery man reads it. Null when it is not sent, or when Connect did not give it." }
+            },
+            "description": "What this scan sent. Show it red when parcel.whatsapp.status is FAILED; staff need not scan again. Null when this scan sent none."
           }
         }
       },
