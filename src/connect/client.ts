@@ -58,6 +58,7 @@ export class ConnectClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-connect-key': this.#key },
         body: JSON.stringify(body),
+        redirect: 'manual',
         signal: AbortSignal.timeout(REPLY_TIMEOUT_MS),
       });
       return readAnswer(response.status, parsedJson(await response.text()));

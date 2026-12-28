@@ -39,8 +39,9 @@ One message to the courier's delivery man for each parcel that is packed. Attrib
 `ok` is true only when WhatsApp gave a message id, false when it refused (with the `reason`), and null when it did not answer.
 
 3. Never send the same `requestId` twice. When it was sent already, answer the same `sends` again. A request that WhatsApp refused is tried again.
+4. Fill each message from the `attributes` of its own request only, never from what is saved on the contact. Several requests for one number can arrive at the same moment, and each carries another tracking number.
 
-Do not set `CONNECT_KEY` before all three are live. Without `sends` the TMS counts a message as not sent and tries again every 15 minutes, so the delivery man would get the same message many times.
+Do not set `CONNECT_KEY` before all four are live. Without `sends` the TMS counts a message as not sent and tries again every 15 minutes, so the delivery man would get the same message many times.
 
 ## What the TMS does with the answer
 

@@ -10,6 +10,12 @@ export interface WhatsappState {
   sentAt: Date | null;
 }
 
+/** A scan whose WhatsApp is still to be sent. */
+export interface WaitingWhatsapp {
+  scanId: string;
+  doId: string;
+}
+
 /** Notes that this scan needs a WhatsApp, and leaves the first try to whoever notes it. The timer tries it after 5 minutes if that never ends. */
 export async function askForWhatsapp(db: CompanyDatabase, companyId: number, scanId: string): Promise<void> {
   await db
@@ -20,13 +26,12 @@ export async function askForWhatsapp(db: CompanyDatabase, companyId: number, sca
     .execute();
 }
 
-/** The scans whose WhatsApp may be tried now, the oldest first. */
-export function findWaitingWhatsapps(db: CompanyDatabase, companyId: number): Promise<{ scanId: string; doId: string }[]> {
+/** The scans whose WhatsApp may be tried now. */
+export function findWaitingWhatsapps(db: CompanyDatabase, companyId: number): Promise<WaitingWhatsapp[]> {
   return db
     .select({ scanId: scanLog.id, doId: scanLog.deliveryOrderId })
     .from(scanLog)
     .where(and(eq(scanLog.companyId, companyId), sql`${scanLog.whatsappNextTryAt} <= now()`))
-    .orderBy(asc(scanLog.createdAt))
     .prepare('waiting_whatsapps')
     .execute();
 }
@@ -44,12 +49,12 @@ export async function takeWhatsappTry(db: CompanyDatabase, companyId: number, sc
 }
 
 /** Stops trying, because the parcel is not waiting for the courier any more. */
-export async function stopWhatsapps(db: CompanyDatabase, companyId: number, scanIds: string[]): Promise<void> {
+export async function stopWhatsapp(db: CompanyDatabase, companyId: number, scanId: string): Promise<void> {
   await db
     .update(scanLog)
     .set({ whatsappNextTryAt: null })
-    .where(and(eq(scanLog.companyId, companyId), inArray(scanLog.id, scanIds)))
-    .prepare('stop_whatsapps')
+    .where(and(eq(scanLog.companyId, companyId), eq(scanLog.id, scanId)))
+    .prepare('stop_whatsapp')
     .execute();
 }
 

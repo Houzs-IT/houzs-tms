@@ -2,11 +2,13 @@ import { ConnectFlow, type ConnectClient } from '../connect/client';
 import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
 import { clockOf, shortSlotWords } from '../courier/malaysia-time';
 import { phoneDigits } from '../courier/parcel-problems';
-import type { InCompany } from '../db/client';
-import { findDeliveryOrders, type DeliveryOrderRow } from '../db/courier-orders';
+import type { CompanyDatabase, InCompany } from '../db/client';
+import type { DeliveryOrderRow } from '../db/courier-orders';
 import { findWarehouseSettings, type CourierSettingsRow } from '../db/courier-settings';
-import { findWaitingWhatsapps, saveWhatsappFailed, saveWhatsappSent, stopWhatsapps, takeWhatsappTry } from '../db/scan-whatsapps';
+import { lockParcel } from '../db/packing';
+import { findWaitingWhatsapps, saveWhatsappFailed, saveWhatsappSent, stopWhatsapp, takeWhatsappTry, type WaitingWhatsapp } from '../db/scan-whatsapps';
 import { findStatusEvents } from '../db/status-events';
+import { shuffled } from '../shuffled';
 import { ScanOutcome, refusalOf } from './scan-parcel';
 
 /** Who sends, and for which company. */
@@ -63,31 +65,25 @@ export const toldWords = (told: Told, row: DeliveryOrderRow): string =>
     ? `WhatsApp sent to the ${courierName(row)} delivery man at ${clockOf(told.sentAt)}.`
     : `WhatsApp not sent yet. The TMS keeps trying until ${courierName(row)} collects the parcel.`;
 
-const SENDS_AGAIN: ReadonlySet<ScanOutcome | null> = new Set([null, ScanOutcome.ALREADY_PACKED]);
+async function takeTry(db: CompanyDatabase, companyId: number, { scanId, doId }: WaitingWhatsapp): Promise<DeliveryOrderRow | null> {
+  const row = await lockParcel(db, companyId, doId);
+  const refusal = row === null ? null : refusalOf(row, await findStatusEvents(db, companyId, [doId]));
+  if (refusal?.result === ScanOutcome.CANCEL_ASKED) return null;
+  if (row === null || (refusal !== null && refusal.result !== ScanOutcome.ALREADY_PACKED)) {
+    await stopWhatsapp(db, companyId, scanId);
+    return null;
+  }
+  return (await takeWhatsappTry(db, companyId, scanId)) ? row : null;
+}
 
 /**
- * Tries the WhatsApps again that were not sent, until the courier collects the parcel or it is cancelled (owner, 2026-12-28).
- * One that staff asked to cancel waits until the courier has answered. When Connect gives no answer, the rest wait for the next run.
+ * Tries the WhatsApps again that were not sent, until the courier collects the parcel or it is cancelled (owner, 2026-12-28). It looks at each parcel again just before it sends.
+ * One that staff asked to cancel waits until the courier has answered. When Connect gives no answer, the rest wait for the next run, in another order.
  */
 export async function sendWaitingWhatsapps(teller: Teller): Promise<void> {
   const { inCompany, companyId } = teller;
-  const waiting = await inCompany((db) => findWaitingWhatsapps(db, companyId));
-  if (waiting.length === 0) return;
-  const doIds = waiting.map(({ doId }) => doId);
-  const { rows, events } = await inCompany(async (db) => ({ rows: await findDeliveryOrders(db, companyId, doIds), events: await findStatusEvents(db, companyId, doIds) }));
-  const rowOf = new Map(rows.map((row) => [row.id, row]));
-  const eventsOf = Map.groupBy(events, ({ deliveryOrderId }) => deliveryOrderId);
-  const toStop: string[] = [];
-  const toSend: { scanId: string; row: DeliveryOrderRow }[] = [];
-  for (const { scanId, doId } of waiting) {
-    const row = rowOf.get(doId);
-    const refusal = row === undefined ? ScanOutcome.CANCELLED : (refusalOf(row, eventsOf.get(doId) ?? [])?.result ?? null);
-    if (row !== undefined && SENDS_AGAIN.has(refusal)) toSend.push({ scanId, row });
-    else if (refusal !== ScanOutcome.CANCEL_ASKED) toStop.push(scanId);
-  }
-  if (toStop.length > 0) await inCompany((db) => stopWhatsapps(db, companyId, toStop));
-  for (const { scanId, row } of toSend) {
-    if (!(await inCompany((db) => takeWhatsappTry(db, companyId, scanId)))) continue;
-    if ((await tellDeliveryMan(teller, scanId, row)).result === TellResult.NO_ANSWER) return;
+  for (const waiting of shuffled(await inCompany((db) => findWaitingWhatsapps(db, companyId)))) {
+    const row = await inCompany((db) => takeTry(db, companyId, waiting));
+    if (row !== null && (await tellDeliveryMan(teller, waiting.scanId, row)).result === TellResult.NO_ANSWER) return;
   }
 }

@@ -27,7 +27,8 @@ interface Sent {
 }
 
 const sent: Sent[] = [];
-let answer: () => Response | Promise<Response>;
+let answer: (request: Sent) => Response | Promise<Response>;
+let redirects: (string | undefined)[] = [];
 const took = () => Response.json({ ok: true, sends: [{ ok: true, messageId: 'wamid.1', text: 'Hi, 1 parcel is ready.' }] });
 const refused = () => Response.json({ ok: true, sends: [{ ok: false, messageId: null, text: null, reason: 'Number is not on WhatsApp' }] });
 const down = () => Promise.reject(new Error('connection lost'));
@@ -45,11 +46,14 @@ const SENT = { whatsapp_status: 'SENT', whatsapp_message_id: 'wamid.1', whatsapp
 beforeEach(async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   sent.length = 0;
+  redirects = [];
   answer = took;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const request = new Request(input, init);
-    sent.push({ url: request.url, key: request.headers.get('x-connect-key'), body: await request.json() });
-    return answer();
+    const one: Sent = { url: request.url, key: request.headers.get('x-connect-key'), body: await request.json() };
+    sent.push(one);
+    redirects.push(init?.redirect);
+    return answer(one);
   });
   await resetTables();
   await owner`INSERT INTO tms.settings (company_id, last_status_check_at) VALUES (1, now())`;
@@ -129,12 +133,14 @@ describe('the WhatsApp to the delivery man on a scan (D18)', () => {
     ['Connect does not take the key', () => Response.json({ ok: false, error: 'unauthorized' }, { status: 401 }), '401: unauthorized'],
     ['Connect only says ok', () => Response.json({ ok: true, triggered: ['Courier Parcel Packed'], runs: ['1'] }), 'did not say'],
     ['Connect does not know what became of it', () => Response.json({ ok: true, sends: [{ ok: null, messageId: 'wamid.1' }] }), 'did not say'],
+    ['Connect sends it to another address', () => new Response(null, { status: 302, headers: { Location: 'https://other.test' } }), 'did not say'],
     ['the answer is not JSON', () => new Response('<html>', { status: 200 }), 'did not say'],
   ])('packs it and says the WhatsApp is not sent yet when %s', async (_label, reply, reason) => {
     answer = reply;
     await addDraft(DO_1, BOOKED);
     expect((await scan()).json).toMatchObject({ result: 'PACKED', whatsapp: NOT_SENT_YET, parcel: { status: 'PACKED', whatsapp: { status: 'FAILED', sentAt: null } } });
     expect(await logs()).toMatchObject([{ ...WAITING, whatsapp_error: expect.stringContaining(reason) as string }]);
+    expect(redirects).toEqual(['manual']);
   });
 });
 
@@ -218,6 +224,36 @@ describe('the timer sends what was not sent (owner, 2026-12-28)', () => {
     await runTimer();
     expect(sent).toHaveLength(1);
     expect(await logs()).toMatchObject([WAITING, WAITING]);
+  });
+
+  const addSecond = async () => {
+    await addDraft(DO_2, { ...BOOKED, courier_order_ref: 'DO-2', courier_tracking_no: 'SPXMY000000000002' });
+    answer = refused;
+    await scan({ trackingNo: 'SPXMY000000000002' });
+    await makeDue();
+    sent.length = 0;
+  };
+
+  it('never lets one message that always fails keep the others waiting for good', async () => {
+    await failedScan();
+    await addSecond();
+    answer = ({ body }) => (body.attributes['tracking_no'] === SPX_NO ? new Response('', { status: 500 }) : took());
+    let next = 1;
+    vi.spyOn(Math, 'random').mockImplementation(() => (next /= 2));
+    await runTimer();
+    expect(await logs()).toMatchObject([WAITING, SENT]);
+  });
+
+  it('looks at each parcel again just before it sends', async () => {
+    await failedScan();
+    await addSecond();
+    answer = async () => {
+      await owner`UPDATE scm.delivery_orders SET status = 'CANCELLED'`;
+      return took();
+    };
+    await runTimer();
+    expect(sent).toHaveLength(1);
+    expect((await logs()).filter((log) => log['whatsapp_next_try_at'] !== null)).toEqual([]);
   });
 
   it('sends nothing while Connect is switched off, and goes on when it is back', async () => {
