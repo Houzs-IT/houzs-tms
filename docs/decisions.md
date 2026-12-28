@@ -65,7 +65,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_create_attempts` | every create attempt: order ref, who, when, outcome, error, the request sent (D16), the courier's reply, when it answered, when IT was told |
 | `tms.booking_jobs` | one row per press of the booking button: who, what was asked, the result of each DO, when it finished (D24). No customer data |
 | `tms.parcel_turns` | who is working on a DO now, and until when (D24). Deleted when done |
-| `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id and result |
+| `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id, result, when it was sent and when it may be tried next |
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
 | `tms.tracking_link_sends` | every tracking link WhatsApp to a customer: number, message id and result (D18) |
@@ -293,7 +293,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - The TMS sends the tracking link to the customer at pickup, once per SO (D21), and the parcel note to the delivery man on each scan. It calls Connect directly, with no ERP step.
 - TMS Cloudflare secrets for the Connect URL and key. Unset means no send, which is the off switch. Every send is logged in `tms`.
-- Connect needs one change: accept the TMS key and the two message types.
+- Connect needs one change: accept the TMS key and the two message types. It must also say whether WhatsApp took the message, and never send the same request twice. `docs/connect-contract.md` holds the call.
+- The WhatsApp to the delivery man (spx-15, owner, 2026-12-28):
+  - The scan that packs a parcel sends one, to the delivery man of the warehouse where the courier collects it. A second scan sends none.
+  - When it cannot be sent, the parcel is packed all the same and the phone shows it red. The TMS tries again by itself every 15 minutes, until the courier collects the parcel or it is cancelled, also after the pickup time. Nobody has to scan again.
+  - Sent means that WhatsApp took the message, not that he read it.
+  - A scan while there is no delivery man, or while WhatsApp is switched off, never sends one later.
+  - The phone does not show his number, because only the people of the settings may see it (D10).
 - Fact checked: the ERP's own "Delivery Completed" WhatsApp fires only with real proof of delivery (signature, photo or GPS), so endpoint 6 does not trigger it.
 
 ## Running

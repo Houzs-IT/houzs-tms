@@ -1,8 +1,10 @@
+import { connectClientFrom, type ConnectBindings } from '../connect/client';
 import { findLostJobs, type BookingJobRow } from '../db/booking-jobs';
 import { findCompanySettings } from '../db/company-settings';
 import { findDeliveryOrders, findUnfinishedDoIds } from '../db/courier-orders';
 import { findLeftPushIds } from '../db/courier-pushes';
 import { ErpCalls } from '../erp/calls';
+import { sendWaitingWhatsapps } from '../packing/tell-delivery-man';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
 import { shuffled } from '../shuffled';
@@ -15,7 +17,7 @@ import { SystemActor, bookingContextFor, type BookingBindings, type BookingConte
 import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
 
 /** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in (D19). */
-export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings {
+export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings, ConnectBindings {
   COMPANIES: Company[];
 }
 
@@ -57,10 +59,16 @@ async function workOnLeftPushes({ inCompany, companyId, companyCode }: BookingCo
   for (const pushId of shuffled(await inCompany((db) => findLeftPushIds(db, companyId)))) await workOnMessage(bindings, { companyId, companyCode, pushId }, calls);
 }
 
+async function tellDeliveryMen({ inCompany, companyId, companyCode }: BookingContext, { bindings }: Run): Promise<void> {
+  const connect = connectClientFrom(bindings);
+  if (connect !== null) await sendWaitingWhatsapps({ inCompany, companyId, companyCode, connect });
+}
+
 async function followParcels(context: BookingContext, run: Run): Promise<void> {
   const { companyCode } = context;
   await logFailure(companyCode, () => workOnLeftPushes(context, run));
   await logFailure(companyCode, () => checkStatuses(context));
+  await logFailure(companyCode, () => tellDeliveryMen(context, run));
   await logFailure(companyCode, () => finishParcels(context));
   await ringStatusBells(context, null);
 }
@@ -79,7 +87,7 @@ async function startLostJobs(context: BookingContext, run: Run): Promise<void> {
 }
 
 /**
- * One run of the timer (D19): works on the courier's messages the queue lost, asks the courier for new statuses when it is time, finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over. It rings the bells that are still open.
+ * One run of the timer (D19): works on the courier's messages the queue lost, asks the courier for new statuses when it is time, finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over. It rings the bells that are still open, and sends the WhatsApps to the delivery man that were not sent (D18).
  * The order is a new one in every run, so work that uses up the calls each time never keeps the rest waiting for good.
  * A DO that someone is working on is left for the next run, and so is what this run has no calls to the ERP left for. What fails is logged and does not stop the rest.
  */

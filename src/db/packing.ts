@@ -60,6 +60,8 @@ export async function savePacked(db: CompanyDatabase, companyId: number, { doId,
 }
 
 /** Records one scan. */
-export async function saveScan(db: CompanyDatabase, companyId: number, { doId, warehouseId, scannedBy }: { doId: string; warehouseId: string; scannedBy: number }): Promise<void> {
-  await db.insert(scanLog).values({ companyId, deliveryOrderId: doId, warehouseId, scannedBy }).prepare('save_scan').execute();
+export async function saveScan(db: CompanyDatabase, companyId: number, { doId, warehouseId, scannedBy }: { doId: string; warehouseId: string; scannedBy: number }): Promise<string> {
+  const id = crypto.randomUUID();
+  await db.insert(scanLog).values({ id, companyId, deliveryOrderId: doId, warehouseId, scannedBy }).prepare('save_scan').execute();
+  return id;
 }
