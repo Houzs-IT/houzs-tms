@@ -22,6 +22,7 @@ const NOT_FIXED_BY_A_NEW_PASS: ReadonlySet<PassRefusal> = new Set([PassRefusal.O
 const ERP_RESTRICTED_ORIGINS: ReadonlyMap<string, { error: AuthErrorCode; message: string }> = new Map([
   ['field', { error: AuthErrorCode.FIELD_SESSION_SCOPE, message: 'A crew PIN sign-in cannot open courier screens.' }],
   ['password_change', { error: AuthErrorCode.PASSWORD_CHANGE_REQUIRED, message: 'Please choose a new password before continuing.' }],
+  ['pos_ai', { error: AuthErrorCode.POS_AI_SESSION_SCOPE, message: 'An AI connector sign-in cannot open courier screens.' }],
 ]);
 
 /** D7, D8, D9, D10: a signed-in user with a current ERP pass, acting for a company in the pass, with the access `need` asks for. */
