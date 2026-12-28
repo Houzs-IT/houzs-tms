@@ -10,6 +10,7 @@ const PARCEL = {
   courierStatus: deliveryOrders.courierStatus,
   courierStatusCode: deliveryOrders.courierStatusCode,
   courierStatusAt: deliveryOrders.courierStatusAt,
+  packedAt: deliveryOrders.packedAt,
   bookedAt: deliveryOrders.bookedAt,
   etaFrom: deliveryOrders.etaFrom,
   etaTo: deliveryOrders.etaTo,

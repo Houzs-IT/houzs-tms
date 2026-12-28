@@ -142,6 +142,11 @@ describe('GET /api/tms/parcels', () => {
     expect(places(await list('?status=delivered'))).toEqual([['DO-3', 2, 2]]);
   });
 
+  it('gives the time of the scan as the time of Packed', async () => {
+    await add({ do_number: 'DO-1', courier_status: 'PACKED', courier_status_at: '2026-12-22T01:00:00Z', courier_packed_at: '2026-12-22T03:00:00Z' });
+    expect((await list('')).salesOrders[0]?.parcels[0]).toMatchObject({ statusLabel: 'Packed', statusAt: '2026-12-22T03:00:00.000Z' });
+  });
+
   it('filters by several statuses, and by parcels not booked yet', async () => {
     await add({ do_number: 'DO-1', so_doc_no: 'SO-1' });
     await add({ do_number: 'DO-2', so_doc_no: 'SO-2', courier_status: 'BOOKED' });

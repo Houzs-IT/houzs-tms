@@ -3,7 +3,7 @@ import { CourierNeed } from '../auth/access';
 import { requireCourierAccess, type AuthBindings, type AuthVariables } from '../auth/middleware';
 import { shownCourier } from '../courier/company-couriers';
 import { CourierStatus } from '../courier/courier';
-import { statusLabel } from '../courier/status-label';
+import { statusLabel, statusTime } from '../courier/status-label';
 import { inCompany, type DatabaseBindings } from '../db/client';
 import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcels';
 import { DoStatus } from '../db/schema';
@@ -40,7 +40,7 @@ function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
     trackingNo: row.trackingNo,
     status: row.courierStatus,
     statusLabel: labelFor(row),
-    statusAt: row.courierStatusAt,
+    statusAt: statusTime(row),
     needsAttention: needsAttention(row),
     bookedAt: row.bookedAt,
     pickupSlot: row.pickupSlotStart === null || row.pickupSlotEnd === null ? null : { start: row.pickupSlotStart, end: row.pickupSlotEnd },

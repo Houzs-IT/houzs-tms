@@ -106,6 +106,7 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
 - An older status, by the courier's time, is kept as a record and never replaces a newer one on the DO (owner, 2026-12-24).
   - A cancel always counts, whatever its time (owner, 2026-12-24).
+  - PACKED is ours. The scan never changes the courier's code or time on the DO, so a later courier status replaces PACKED just as it replaces BOOKED, also a pickup from before a late scan. When the courier says BOOKED again, a parcel that was scanned stays PACKED. Staff see the time of the scan as the time of PACKED (owner, 2026-12-28).
   - When the courier does not say when, the status time on the DO stays empty. The TMS never fills in its own time, so a later status is never held back (owner, 2026-12-24). Such a status replaces only BOOKED, or another one without a time, and is not kept as a record, because a record needs a time. When the ERP must hear it, the DO shows that the ERP is behind until the ERP has it.
 - Whether the courier has collected a parcel is read from all its statuses, because the last code can be one we do not know (owner, 2026-12-24).
 - "The ERP has it" and "its alerts and messages are sent" are recorded apart. The ERP step closes only the statuses it was told of; one that arrives meanwhile stays open (owner, 2026-12-24).
@@ -434,6 +435,15 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - When the courier fails with a SYSTEM failure, the ERP's bell tells IT, at most once a day for each company and courier (endpoint 8, `CREATE_FAILED`). A DATA failure rings no one. A bell that does not ring never holds back the labels.
   - The TMS splits the press by courier and then by 30, and asks each parcel's own courier (`courier_code`). 45 parcels of one courier are two files, so the print dialog opens twice. The files are not joined into one.
   - It is not recorded who printed what, or when. The TMS only knows that a file was fetched, not that paper came out. The scan that makes a parcel PACKED is the record, and printing again does no harm.
+- Scanning AWBs (spx-14, owner, 2026-12-28) is `POST /api/tms/parcels/scan` with the tracking number and the warehouse the person works in. `GET /api/tms/parcels/to-pack` lists the parcels the courier has not collected, by all their statuses, as D5 says. `contracts/tms.openapi.json` holds the fields.
+  - A waiting parcel becomes PACKED, with who scanned it first and when. The stock never moves, and no ERP status changes.
+  - A second scan only says when the parcel was packed. Every scan of one of our parcels is a row in `tms.courier_scan_log`, also one that packs nothing.
+  - A cancelled parcel is not packed, and neither is one that staff asked to cancel while the courier has not answered. Staff read that they must not give it to the courier.
+  - A parcel the courier has already collected stays as it is. A barcode that is not one of the company's parcels changes nothing.
+  - A parcel that the courier has but the ERP has not confirmed can be packed. After a failed pickup the scan is recorded and the DO stays red.
+  - The ERP does not record where a person works, so staff pick the warehouse once and the phone remembers it. A parcel of another warehouse is packed too, and staff read where the courier collects it and that it does not belong with the parcels here.
+  - The page shows how many are left now, never a total for the day, because new orders come in all day. A parcel nobody scanned on an earlier day stays in the list.
+  - Both answers show the customer's name and the goods, and no phone, address or price. They open without the ERP, which they wait 3 seconds for.
 - Review of PR 6 (owner, 2026-12-22):
   - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff see "not sure" only when that look-up has no answer either.
   - A phone number with an extra 0 is refused, not corrected.

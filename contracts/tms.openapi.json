@@ -665,6 +665,190 @@
         }
       }
     },
+    "/parcels/to-pack": {
+      "get": {
+        "operationId": "listParcelsToPack",
+        "summary": "List the parcels in the warehouse that the courier has not collected",
+        "tags": ["Parcels"],
+        "description": "For the scan page on the phone. Show how many are in toPack as \"3 left to pack\". New orders come in during the day, so never show a total for the day, and ask again after each scan, when the list opens, and every minute while the page is open. A parcel that is cancelled, or that staff asked to cancel, is not in the list. It opens without the ERP. Needs Load or Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "warehouseId",
+            "in": "query",
+            "required": false,
+            "description": "Only the parcels of this warehouse. Every warehouse when left out. The phone remembers which one the person picked.",
+            "schema": { "type": "string", "format": "uuid" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The parcels, the earliest pickup first, whatever day that is.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ParcelsToPack" },
+                "example": {
+                  "warehouses": [{ "id": "8a2b4c6d-0000-4000-8000-000000000003", "code": "KL", "name": "KL Warehouse" }],
+                  "toPack": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "doNumber": "DO-2612-0042",
+                      "soNumbers": ["SO-2612-0061"],
+                      "parcelNo": 1,
+                      "parcelCount": 2,
+                      "customerName": "Test Customer",
+                      "items": [{ "name": "Cushion cover", "quantity": 2 }],
+                      "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                      "courier": "SPX",
+                      "trackingNo": "SPXMY000000000001",
+                      "status": "BOOKED",
+                      "statusLabel": "Pending Pickup",
+                      "statusAt": "2026-12-28T01:00:00.000Z",
+                      "pickupSlot": { "start": "2026-12-29T01:00:00.000Z", "end": "2026-12-29T04:00:00.000Z" },
+                      "packedAt": null,
+                      "packedByUserId": null
+                    }
+                  ],
+                  "packed": []
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The warehouse id is not valid, or no company is picked.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "invalid_query", "message": "The warehouse id is not valid." }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SessionExpired" },
+          "403": {
+            "description": "No access to the company, or neither Load nor Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "forbidden", "message": "You do not have access to courier shipments." }
+              }
+            }
+          },
+          "500": { "$ref": "#/components/responses/ServerError" },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "database_not_configured", "message": "Courier is not available yet, please contact IT." }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/parcels/scan": {
+      "post": {
+        "operationId": "scanParcel",
+        "summary": "Mark a parcel packed by scanning its AWB",
+        "tags": ["Parcels"],
+        "description": "Send what the scanner read, or what staff typed. Every scan that is understood answers 200; read the result and show the message. The stock never moves here. Safe to repeat: a parcel is packed once. Needs Load or Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ScanRequest" },
+              "example": { "trackingNo": "SPXMY000000000001", "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the scan found.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ScanResult" },
+                "example": {
+                  "result": "PACKED",
+                  "message": "Packed. Put it with the parcels for pickup.",
+                  "parcel": {
+                    "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                    "doNumber": "DO-2612-0042",
+                    "soNumbers": ["SO-2612-0061"],
+                    "parcelNo": 1,
+                    "parcelCount": 2,
+                    "customerName": "Test Customer",
+                    "items": [{ "name": "Cushion cover", "quantity": 2 }],
+                    "warehouseId": "8a2b4c6d-0000-4000-8000-000000000003",
+                    "courier": "SPX",
+                    "trackingNo": "SPXMY000000000001",
+                    "status": "PACKED",
+                    "statusLabel": "Packed",
+                    "statusAt": "2026-12-29T01:43:00.000Z",
+                    "pickupSlot": { "start": "2026-12-29T01:00:00.000Z", "end": "2026-12-29T04:00:00.000Z" },
+                    "packedAt": "2026-12-29T01:43:00.000Z",
+                    "packedByUserId": 42
+                  },
+                  "otherWarehouse": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No tracking number or no warehouse, or no company is picked.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "invalid_body", "message": "Pick your warehouse first." }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/SessionExpired" },
+          "403": {
+            "description": "No access to the company, or neither Load nor Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "forbidden", "message": "You do not have access to courier shipments." }
+              }
+            }
+          },
+          "404": {
+            "description": "The company has no such warehouse. Nothing changed; let the person pick again.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "warehouse_not_found", "message": "Your warehouse was not found. Please pick it again." }
+              }
+            }
+          },
+          "500": { "$ref": "#/components/responses/ServerError" },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "database_not_configured", "message": "Courier is not available yet, please contact IT." }
+              }
+            }
+          }
+        }
+      }
+    },
     "/parcels/book": {
       "post": {
         "operationId": "bookParcels",
@@ -1071,7 +1255,7 @@
           "statusAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When the courier gave this status. Null without a status, or when the courier did not say when."
+            "description": "When the courier gave this status, or for PACKED when the AWB was scanned. Null without a status, or when the courier did not say when."
           },
           "needsAttention": {
             "type": "boolean",
@@ -1289,6 +1473,136 @@
                 }
               }
             }
+          }
+        }
+      },
+      "ParcelToPack": {
+        "type": "object",
+        "required": [
+          "doId",
+          "doNumber",
+          "soNumbers",
+          "parcelNo",
+          "parcelCount",
+          "customerName",
+          "items",
+          "warehouseId",
+          "courier",
+          "trackingNo",
+          "status",
+          "statusLabel",
+          "statusAt",
+          "pickupSlot",
+          "packedAt",
+          "packedByUserId"
+        ],
+        "properties": {
+          "doId": { "type": "string", "format": "uuid" },
+          "doNumber": { "type": "string" },
+          "soNumbers": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "description": "Every SO this parcel has goods of. Only the SO on its DO when the ERP gave no answer."
+          },
+          "parcelNo": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "Its place among the SO's parcels, by DO number. Null for a cancelled DO."
+          },
+          "parcelCount": { "type": "integer", "minimum": 0, "description": "How many parcels the SO has, cancelled DOs not counted." },
+          "customerName": { "type": "string" },
+          "items": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "required": ["name", "quantity"],
+              "properties": { "name": { "type": "string" }, "quantity": { "type": "number" } }
+            },
+            "description": "The goods in the parcel. Null when the ERP gave no answer."
+          },
+          "warehouseId": { "type": ["string", "null"], "format": "uuid", "description": "The warehouse on the DO." },
+          "courier": { "type": ["string", "null"], "enum": ["SPX", null] },
+          "trackingNo": { "type": ["string", "null"] },
+          "status": {
+            "type": ["string", "null"],
+            "enum": ["BOOKED", "PACKED", "IN_TRANSIT", "DELIVERING", "DELIVERED", "PROBLEM", "CANCELLED", null]
+          },
+          "statusLabel": { "type": ["string", "null"], "description": "The words to show." },
+          "statusAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the parcel got this status. Null when the courier did not say when."
+          },
+          "pickupSlot": { "oneOf": [{ "$ref": "#/components/schemas/PickupSlot" }, { "type": "null" }] },
+          "packedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When its AWB was scanned first. Null while it is not packed."
+          },
+          "packedByUserId": {
+            "type": ["integer", "null"],
+            "description": "Who scanned it then, as the ERP's user id. The TMS does not know names."
+          }
+        }
+      },
+      "ParcelsToPack": {
+        "type": "object",
+        "required": ["warehouses", "toPack", "packed"],
+        "properties": {
+          "warehouses": {
+            "type": ["array", "null"],
+            "items": { "$ref": "#/components/schemas/PackingWarehouse" },
+            "description": "The company's active warehouses, to pick from. Null when the ERP gave no answer."
+          },
+          "toPack": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ParcelToPack" },
+            "description": "Not scanned yet. Its length is how many are left."
+          },
+          "packed": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ParcelToPack" },
+            "description": "Scanned, and still in the warehouse."
+          }
+        }
+      },
+      "PackingWarehouse": {
+        "type": "object",
+        "required": ["id", "code", "name"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "code": { "type": "string" }, "name": { "type": "string" } }
+      },
+      "ScanRequest": {
+        "type": "object",
+        "required": ["trackingNo", "warehouseId"],
+        "properties": {
+          "trackingNo": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "warehouseId": { "type": "string", "format": "uuid", "description": "The warehouse the person picked on the phone." }
+        }
+      },
+      "ScanResult": {
+        "type": "object",
+        "required": ["result", "message", "parcel", "otherWarehouse"],
+        "properties": {
+          "result": {
+            "type": "string",
+            "enum": ["PACKED", "ALREADY_PACKED", "CANCELLED", "CANCEL_ASKED", "COLLECTED", "NOT_FOUND"],
+            "description": "PACKED: it is packed now. After a failed pickup the scan is kept too, but the status stays PROBLEM. ALREADY_PACKED: it was scanned before; nothing changed. CANCELLED and CANCEL_ASKED: do not give it to the courier; show it red. COLLECTED: the courier has it already; nothing changed. NOT_FOUND: not a parcel of this company; show it red."
+          },
+          "message": { "type": "string", "description": "Words for staff." },
+          "parcel": {
+            "oneOf": [{ "$ref": "#/components/schemas/ParcelToPack" }, { "type": "null" }],
+            "description": "Null only for NOT_FOUND."
+          },
+          "otherWarehouse": {
+            "type": ["object", "null"],
+            "required": ["id", "code", "name"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "code": { "type": ["string", "null"] },
+              "name": { "type": ["string", "null"] }
+            },
+            "description": "Set when the parcel belongs to another warehouse than the one picked; show whose it is. code and name are null when the ERP gave no answer."
           }
         }
       },
