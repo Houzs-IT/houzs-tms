@@ -87,6 +87,17 @@ describe("the courier's own fee messages (spx-17)", () => {
     expect(await fees(DO_1)).toEqual({ estimate: 1000, actual: 900, billed: 2000 });
   });
 
+  it.each([
+    ['the weight rounds to 0 g', { latest_shipping_fee: 11.5, latest_chargeable_weight: 0.0004 }, { actual: 1150, billed: null }],
+    ['the fee rounds to 0 sen', { latest_shipping_fee: 0.004, latest_chargeable_weight: 2 }, { actual: null, billed: null }],
+    ['the fee is too large to keep', { latest_shipping_fee: 30_000_000 }, { actual: null, billed: null }],
+  ])('keeps the status of a message when %s', async (_label, fields, shown) => {
+    await addDraft(DO_1, COLLECTED);
+    await receive({ status_code: '2006', timestamp: Date.UTC(2026, 11, 21) / 1_000, ...fields });
+    expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'DELIVERING' });
+    expect(await fees(DO_1)).toEqual({ estimate: 1000, ...shown });
+  });
+
   it('never lets an older message that is worked on later replace a newer fee', async () => {
     await addDraft(DO_1, COLLECTED);
     const older = await pushFee({ latest_shipping_fee: 9 });
@@ -128,6 +139,12 @@ describe('a fee over 20% above the estimate (spx-17)', () => {
     const { json } = await call('GET', '/parcels', { erp });
     expect(erp.alerts()).toHaveLength(isHigh ? 1 : 0);
     expect(json).toMatchObject({ salesOrders: [{ parcels: [{ isFeeHigh: isHigh, needsAttention: false }] }] });
+  });
+
+  it('says the exact percentage', async () => {
+    await addDraft(DO_1, { ...COLLECTED, courier_fee_estimate_sen: 500, courier_fee_actual_sen: 605 });
+    quiet();
+    expect((await runTimer()).alerts()).toMatchObject([{ body: expect.stringContaining('so it is 21% more.') as string }]);
   });
 
   it('rings again on the next run after a bell that did not ring', async () => {
@@ -189,6 +206,15 @@ describe('asking for the fees that never came (spx-17)', () => {
     expect((await runTimer()).alerts()).toHaveLength(1);
   });
 
+  it('leaves the fee to a message that came before the courier was asked and still waits', async () => {
+    await add(DO_1, {});
+    await owner`INSERT INTO tms.courier_pushes (company_id, courier_code, order_ref, tracking_no, fee_actual_sen, raw) VALUES (1, 'FAKE', 'HC-DO-1', 'T-1', 900, '{}')`;
+    const asked = courierSays(CHARGED);
+    await runTimer();
+    expect(asked).toHaveBeenCalledOnce();
+    expect(await fees(DO_1)).toMatchObject({ actual: null });
+  });
+
   it('never replaces a fee that a message brought while the courier was asked', async () => {
     await add(DO_1, {});
     vi.spyOn(FakeCourier.prototype, 'actualFees').mockImplementation(async (ids) => {
@@ -238,6 +264,17 @@ describe('the estimate before booking (spx-17)', () => {
     const { json } = await ask(Array.from({ length: 20 }, () => parcel(FakePostcode.COURIER_DOWN)));
     expect(asked).toHaveBeenCalledOnce();
     expect(json['estimates']).toEqual(Array.from({ length: 20 }, () => ({ feeSen: null, problem: 'The courier cannot be reached.' })));
+  });
+
+  it('goes on after one failure of the courier among parcels that are wrong themselves, and stops after six', async () => {
+    quiet();
+    const asked = vi.spyOn(FakeCourier.prototype, 'estimateFees');
+    const badGroup = [...Array.from({ length: 5 }, () => parcel('1')), parcel(FakePostcode.COURIER_DOWN)];
+    const { json } = await ask([...badGroup, parcel(), ...Array.from({ length: 5 }, () => parcel('1')), ...Array.from({ length: 6 }, () => badGroup).flat(), parcel()]);
+    const estimates = json['estimates'] as unknown[];
+    expect(estimates[6]).toEqual({ feeSen: 950, problem: null });
+    expect(asked).toHaveBeenCalledTimes(8);
+    expect(estimates.at(-1)).toEqual({ feeSen: null, problem: 'The courier cannot be reached.' });
   });
 
   it('goes on after six parcels that are wrong themselves', async () => {

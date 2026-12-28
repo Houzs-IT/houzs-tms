@@ -19,12 +19,13 @@ export interface FeeEstimate {
 }
 
 const PARCELS_AT_ONCE = 6;
+const FAILURES_BEFORE_STOPPING = 6;
 
 const without = (problem: string): FeeEstimate => ({ feeSen: null, problem });
 
 /**
  * Asks the courier for the fee of each parcel, in the order given. It books nothing and saves nothing, and a parcel without an answer can still be booked (spx-17).
- * When the courier itself fails and prices none of a group of six, the parcels after it are not asked, so staff do not wait for each of them to time out.
+ * When the courier itself fails for six parcels and prices none in between, the parcels after them are not asked, so staff do not wait for each of them to time out.
  */
 export async function estimateFees({ inCompany, companyId, companyCode }: BookingContext, courier: Courier, parcels: ParcelToEstimate[]): Promise<FeeEstimate[]> {
   const settings = new Map((await inCompany((db) => findCourierSettings(db, companyId))).map((row) => [row.warehouseId, row]));
@@ -35,10 +36,11 @@ export async function estimateFees({ inCompany, companyId, companyCode }: Bookin
     return sender === undefined ? [] : [{ orderRef: String(index), sender: { address: sender.senderAddress, postcode: sender.senderPostcode }, recipient, weightG, lengthMm, widthMm, heightMm, declaredValueSen }];
   });
   const failures = new Set<string>();
-  let courierIsDown: string | null = null;
+  let downInARow: string[] = [];
   for (const group of chunksOf(toPrice, PARCELS_AT_ONCE)) {
-    if (courierIsDown !== null) {
-      for (const { orderRef } of group) estimates[Number(orderRef)] = without(courierIsDown);
+    const lastFailure = downInARow.at(-1);
+    if (lastFailure !== undefined && downInARow.length >= FAILURES_BEFORE_STOPPING) {
+      for (const { orderRef } of group) estimates[Number(orderRef)] = without(lastFailure);
       continue;
     }
     const results = await courier.estimateFees(group);
@@ -48,7 +50,7 @@ export async function estimateFees({ inCompany, companyId, companyCode }: Bookin
       if (result.outcome === Outcome.FAILED && result.failure.kind === CourierErrorKind.SYSTEM) down.push(result.failure.message);
     }
     for (const message of down) failures.add(message);
-    if (results.every(({ result }) => result.outcome === Outcome.FAILED)) courierIsDown = down[0] ?? null;
+    downInARow = results.some(({ result }) => result.outcome === Outcome.OK) ? [] : [...downInARow, ...down];
   }
   if (failures.size > 0) console.error({ event: 'fee-estimate-failed', company: companyCode, courier: courier.code, reasons: [...failures] });
   return estimates;

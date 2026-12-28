@@ -458,7 +458,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - Both answers show the customer's name and the goods, and no phone, address or price. They open without the ERP, which they wait 3 seconds for.
 - Fees (spx-17, owner, 2026-12-28). They are shown and stored only: never posted to accounts, and never charged to the customer.
   - `POST /api/tms/parcels/fee-estimates` gives the courier's estimate for up to 100 parcels before their drafts exist, so the ERP's page sends the customer's address and postcode, and no name or phone. `contracts/tms.openapi.json` holds the fields. It saves nothing. The estimate on the DO is the one the courier gives when it makes the order.
-  - A parcel without an estimate shows why, and can still be booked. When the courier prices none of six parcels, the rest are not asked, so staff do not wait for each one.
+  - A parcel without an estimate shows why, and can still be booked. When the courier itself fails for six parcels and prices none in between, the rest are not asked, so staff do not wait for each one.
   - The actual fee and the billed weight come with the courier's messages. The newest message counts, also when the courier changes the fee later.
   - For a collected parcel without a fee, the status check (D19) also asks the courier, delivered parcels too. It stops 30 days after it first asked. A fee that came is not asked for again.
   - A fee over 20% above the estimate is red, and the bell rings once for each DO (endpoint 8, `COURIER_PROBLEM`). Exactly 20% is not over. A lower fee is never red. Without an estimate, or with an estimate of 0, nothing is compared.
@@ -519,6 +519,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's pages do not name the unit of the expected delivery days (`edd_min`, `edd_max`). The TMS reads them as Unix seconds, like the other times. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
+| Does SPX send a message a second time when it got no answer, and is the time in a fee message that of the fee? The TMS takes the fee of the message it received last, so a late repeat could bring an old fee back. | test when the SPX key arrives (spx-21) |
 | SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |

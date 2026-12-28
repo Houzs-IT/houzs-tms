@@ -54,12 +54,24 @@ export async function saveFeeOfPush(db: CompanyDatabase, companyId: number, doId
     .execute();
 }
 
-/** Shows on the DO the fee the courier gave when it was asked. A message that came in the meantime is newer, so its fee stays. */
+/** Shows on the DO the fee the courier gave when it was asked. A message's fee stays, and while a message with a fee waits to be worked on, the DO gets that one. */
 export async function saveFoundFee(db: CompanyDatabase, companyId: number, doId: string, fee: ActualFee): Promise<void> {
+  const waiting = db
+    .select({ id: courierPushes.id })
+    .from(courierPushes)
+    .where(
+      and(
+        eq(courierPushes.companyId, companyId),
+        eq(courierPushes.courier, deliveryOrders.courier),
+        eq(courierPushes.trackingNo, deliveryOrders.trackingNo),
+        isNotNull(courierPushes.feeActualSen),
+        isNull(courierPushes.processedAt),
+      ),
+    );
   await db
     .update(deliveryOrders)
     .set(feeColumns(fee))
-    .where(and(eq(deliveryOrders.companyId, companyId), isPostageDo(doId), isNull(deliveryOrders.feeActualSen)))
+    .where(and(eq(deliveryOrders.companyId, companyId), isPostageDo(doId), isNull(deliveryOrders.feeActualSen), notExists(waiting)))
     .prepare('save_found_fee')
     .execute();
 }

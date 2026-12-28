@@ -112,11 +112,14 @@ export function feeEstimateFrom(order: JsonRecord): number | null {
   return ringgit === null ? null : senFrom(ringgit);
 }
 
-/** The charged fee, or null while it is missing or 0, which is how SPX says "not charged yet". A missing or 0 weight does not hide the fee. */
+const LARGEST_KEPT = 2_147_483_647;
+
+const wholeAboveZero = (whole: number): number | null => (whole > 0 && whole <= LARGEST_KEPT ? whole : null);
+
+/** The charged fee, or null while it is missing or 0, which is how SPX says "not charged yet". A missing or 0 weight does not hide the fee. A number that rounds to 0 or is too large to keep counts as missing. */
 export function actualFeeFrom(ringgit: unknown, kilograms: unknown): ActualFee | null {
-  const fee = numberOf(ringgit) ?? 0;
-  const weight = numberOf(kilograms) ?? 0;
-  return fee > 0 ? { feeSen: senFrom(fee), billedWeightG: weight > 0 ? gramsFrom(weight) : null } : null;
+  const feeSen = wholeAboveZero(senFrom(numberOf(ringgit) ?? 0));
+  return feeSen === null ? null : { feeSen, billedWeightG: wholeAboveZero(gramsFrom(numberOf(kilograms) ?? 0)) };
 }
 
 /** One status from a webhook message or a route entry, or null when its code is missing or its time is not one in Unix seconds. */
