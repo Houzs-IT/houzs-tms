@@ -339,6 +339,26 @@ export async function saveUnfinished(db: CompanyDatabase, companyId: number, doI
     .execute();
 }
 
+/** Saves that staff want this order cancelled, before the courier hears it. The DO shows `notSure` until the courier answers. */
+export async function askToCancel(db: CompanyDatabase, companyId: number, asked: { doId: string; by: number; reason: string; notSure: string }): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set({ cancelledBy: asked.by, cancelReason: asked.reason, ...errorColumns(CourierErrorKind.SYSTEM, asked.notSure) })
+    .where(oneOf(companyId, asked.doId))
+    .prepare('ask_to_cancel')
+    .execute();
+}
+
+/** Forgets that staff wanted this order cancelled, because the courier does not do it. The DO shows why until staff know it. */
+export async function forgetCancel(db: CompanyDatabase, companyId: number, doId: string, why: string): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set({ cancelledBy: null, cancelReason: null, ...errorColumns(CourierErrorKind.SYSTEM, why) })
+    .where(oneOf(companyId, doId))
+    .prepare('forget_cancel')
+    .execute();
+}
+
 /** Saves that the courier order is cancelled, and why. `by` is null when the TMS did it by itself. */
 export async function saveCancelled(db: CompanyDatabase, companyId: number, cancelled: { doId: string; by: number | null; reason: string }): Promise<void> {
   await db

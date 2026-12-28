@@ -69,7 +69,8 @@ const DECLINED_STATUSES: ReadonlySet<number> = new Set([404, 409]);
 const STILL_RUNNING = 'idempotency_in_flight';
 const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 const NOT_FOUND_IN_COMPANY = 'not_found_in_company';
-const MAX_REASON_LENGTH = 500;
+/** The longest cancel reason the ERP takes. */
+export const MAX_REASON_LENGTH = 500;
 const MAX_ALERT_LENGTH = 2_000;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
