@@ -48,7 +48,9 @@ Before the first run:
 1. The ERP's TMS branch is on staging. It brings the `delivery_type` column (D20) and the entrypoint that the TMS calls (D12). Another ERP branch on staging takes the entrypoint away again.
 2. Both staging queues exist.
 3. The GitHub environment `staging`, limited to the `main` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
-4. The Worker's own secrets `SESSION_SIGNING_KEY` and `TMS_SERVICE_TOKEN` are set, with the same values as on the staging ERP: `npx wrangler secret put <NAME> --env staging`.
+4. Two secrets have the same value on the staging TMS and on the staging ERP. Set them with `npx wrangler secret put <NAME> --env staging`, once in each repo:
+   - `TMS_SERVICE_TOKEN` is new. Make a long random value and set it on both.
+   - `SESSION_SIGNING_KEY` is the ERP's own. Cloudflare does not show it again, so if nobody kept it, set a new one on both.
 
 After the first run the owner gives `tms_app` a password and makes its Hyperdrive config, with query caching off (D13, D22). Its id goes in `wrangler.jsonc` as `HYPERDRIVE`. Until then every endpoint that needs the database answers 503.
 
