@@ -5,7 +5,7 @@ import { CourierErrorKind, Outcome, type CourierFailure } from '../src/courier/c
 import { FakeCourier } from '../src/courier/fake/fake-courier';
 import worker from '../src/index';
 import { COMPANY_2990, HOUZS } from '../test/auth/passes';
-import { DO_1, HYPERDRIVE, KL, STAGING, TRACKING_NO, addAttempt, addCourierOrder, addDraft, addUncertain, book, call, erpWith, noAnswer, owner, problem, queue, resetTables, savedDo, type Erp } from './booking-helpers';
+import { DO_1, DO_2, HYPERDRIVE, KL, STAGING, TRACKING_NO, addAttempt, addCourierOrder, addDraft, addUncertain, book, call, erpWith, noAnswer, owner, problem, queue, resetTables, savedDo, type Erp } from './booking-helpers';
 
 const REASON = 'The customer changed the address.';
 const NOT_SURE = 'SPX has not confirmed the cancel yet. The TMS will try again by itself.';
@@ -339,6 +339,56 @@ describe('POST /api/tms/parcels/{doId}/cancel', () => {
     await runTimer(erp);
     expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_cancelled_by: '42', courier_last_error_kind: null });
     expect(erp.alerts()).toEqual([]);
+  });
+
+  describe('when the ERP does not accept the cancel', () => {
+    const HAS_INVOICE = 'This delivery order has a Sales Invoice. Cancel the invoice first.';
+    const REFUSED_BY_ERP = `The courier order is cancelled, but the ERP did not accept that. ${HAS_INVOICE}`;
+    const refuse = () => problem(409, 'has_downstream', HAS_INVOICE);
+    const alert = { kind: 'COURIER_PROBLEM', doId: DO_1, title: 'Parcel DO-1: not cancelled in the ERP', body: REFUSED_BY_ERP, dedupeKey: `COURIER_PROBLEM:${DO_1}:NOT_CANCELLED_IN_ERP` };
+
+    beforeEach(async () => {
+      await addDraft(DO_1, BOOKED);
+      await addCourierOrder('DO-1', 'PENDING_PICKUP');
+    });
+
+    it('says why, and cancels the DO once the ERP takes it', async () => {
+      const erp = erpWith({ cancel: refuse });
+      expect((await cancel(erp)).json).toMatchObject({ result: 'PENDING', message: REFUSED_BY_ERP });
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_status: 'CANCELLED', courier_last_error_msg: REFUSED_BY_ERP });
+      expect(erp.alerts()).toEqual([]);
+      erp.rules.cancel = null;
+      expect((await cancel(erp)).json).toMatchObject({ result: 'CANCELLED', message: null });
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED', courier_cancel_reason: REASON, courier_cancelled_by: '42', courier_last_error_kind: null });
+    });
+
+    it('rings staff when nobody waits for the answer, and keeps the reason while the ERP does not answer', async () => {
+      const erp = erpWith({ cancel: noAnswer });
+      await cancel(erp);
+      erp.rules.cancel = refuse;
+      await runTimer(erp);
+      expect(erp.alerts()).toEqual([alert]);
+      erp.rules.cancel = noAnswer;
+      await runTimer(erp);
+      expect(erp.alerts()).toEqual([alert]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'LOADED', courier_last_error_msg: REFUSED_BY_ERP });
+    });
+  });
+
+  it('keeps its turns while the ERP is slow to fail one cancel after another', async () => {
+    const waiting = { ...BOOKED, courier_status: 'CANCELLED', courier_cancelled_at: '2026-12-24T01:00:00.000Z', courier_cancel_reason: REASON, courier_last_error_kind: 'SYSTEM', courier_last_error_msg: NOT_IN_ERP };
+    await addDraft(DO_1, waiting);
+    await addDraft(DO_2, { ...waiting, do_number: 'DO-2', courier_order_ref: 'DO-2', courier_tracking_no: 'TEST000000000002' });
+    const secondsLeft: number[] = [];
+    const slowFailure = async () => {
+      const [turn] = await owner`SELECT min(extract(epoch FROM expires_at - now()))::int AS seconds FROM tms.parcel_turns`;
+      secondsLeft.push(turn?.['seconds'] as number);
+      await owner`UPDATE tms.parcel_turns SET expires_at = now() + interval '20 seconds'`;
+      return noAnswer();
+    };
+    await runTimer(erpWith({ cancel: slowFailure }));
+    expect(secondsLeft).toHaveLength(2);
+    expect(Math.min(...secondsLeft)).toBeGreaterThan(200);
   });
 
   it('refuses while someone else works on the parcel, and saves nothing', async () => {

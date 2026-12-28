@@ -4,6 +4,14 @@ import type { DeliveryOrderRow } from '../db/courier-orders';
 /** What a DO shows after staff cancelled its courier order, until the ERP knows it too. */
 export const CANCEL_NOT_IN_ERP = 'The courier order is cancelled, but the ERP is not updated yet. The TMS will try again by itself.';
 
+const START_OF_NOT_ACCEPTED = 'The courier order is cancelled, but the ERP did not accept that. ';
+
+/** What a DO shows instead when the ERP says why it does not cancel the DO. */
+export const cancelNotAccepted = (why: string): string => `${START_OF_NOT_ACCEPTED}${why}`;
+
+/** Whether the text on a DO says so. It stays there until the ERP cancels the DO or gives another reason (D19). */
+export const isCancelNotAccepted = (text: string | null): text is string => text?.startsWith(START_OF_NOT_ACCEPTED) === true;
+
 /** What a DO shows from the moment staff press Cancel until the courier says yes or no. */
 export const cancelNotSure = (courierName: string): string => `${courierName} has not confirmed the cancel yet. The TMS will try again by itself.`;
 
@@ -40,5 +48,6 @@ export function withoutNotCancelled(text: string | null): string | null {
 /** Whether staff asked to cancel and the courier has not answered yet. */
 export const isCancelAsked = ({ cancelReason, cancelledAt }: DeliveryOrderRow): boolean => cancelReason !== null && cancelledAt === null;
 
-/** Whether a cancel that staff asked for is not finished: the courier has not answered, or the ERP or IT does not know the answer. */
-export const isCancelOpen = (row: DeliveryOrderRow): boolean => isCancelAsked(row) || row.lastErrorMessage === CANCEL_NOT_IN_ERP || isItToldOfCancel(row.lastErrorMessage);
+/** Whether a cancel that staff asked for is not finished: the courier has not answered, or the ERP or IT does not know the answer, or the ERP does not accept it. */
+export const isCancelOpen = (row: DeliveryOrderRow): boolean =>
+  isCancelAsked(row) || row.lastErrorMessage === CANCEL_NOT_IN_ERP || isCancelNotAccepted(row.lastErrorMessage) || isItToldOfCancel(row.lastErrorMessage);

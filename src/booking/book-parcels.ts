@@ -43,7 +43,20 @@ import { ErpFailure, type ErpAlert, type ErpDecision } from '../erp/client';
 import { NOT_AVAILABLE, errorForLog } from '../routes/errors';
 import { adoptOrder, latestStatus, saveFoundStatus, wasCollected } from './adopt';
 import { BEING_BOOKED, BOOKED_AGAIN, BookingOutcome, type BookingResult } from './booking-result';
-import { CANCEL_NOT_IN_ERP, cancelHasProblem, cancelNotSure, isCancelAsked, isCancelOpen, isItToldOfCancel, isNotCancelled, notCancelled, readNotCancelled, withoutNotCancelled } from './cancel-words';
+import {
+  CANCEL_NOT_IN_ERP,
+  cancelHasProblem,
+  cancelNotAccepted,
+  cancelNotSure,
+  isCancelAsked,
+  isCancelNotAccepted,
+  isCancelOpen,
+  isItToldOfCancel,
+  isNotCancelled,
+  notCancelled,
+  readNotCancelled,
+  withoutNotCancelled,
+} from './cancel-words';
 import type { BookingContext } from './context';
 import { isNote, noteFor } from './note';
 import { orderFrom } from './order-from';
@@ -703,10 +716,12 @@ class Booking {
       const isItTold = isItToldOfCancel(row.lastErrorMessage);
       if (isDone) {
         const reason = row.cancelReason ?? ORDER_WAS_CANCELLED;
-        await inCompany(async (db) => {
-          if (isCancelAsked(row)) await saveCancelled(db, companyId, { doId, by: row.cancelledBy, reason });
-          if (!isItTold) await saveUnfinished(db, companyId, [doId], CANCEL_NOT_IN_ERP);
-        });
+        if (isCancelAsked(row)) {
+          await inCompany(async (db) => {
+            await saveCancelled(db, companyId, { doId, by: row.cancelledBy, reason });
+            if (!isItTold) await saveUnfinished(db, companyId, [doId], CANCEL_NOT_IN_ERP);
+          });
+        }
         forErp.push({ doId, start: () => this.#finishAskedCancel(row, reason) });
       } else if (isGone || problem?.isRefused === true) {
         const why = isGone ? `${name} has already collected it.` : (problem?.text ?? '');
@@ -759,11 +774,16 @@ class Booking {
       await this.#tellItCourierAnswered(row, 'cancelled');
       await inCompany((db) => saveUnfinished(db, companyId, [row.id], CANCEL_NOT_IN_ERP));
     }
-    if ((await erp.cancelDo(row.id, reason)).ok) {
+    const answer = await erp.cancelDo(row.id, reason);
+    if (answer.ok) {
       await inCompany((db) => clearErrors(db, companyId, [row.id]));
       this.#verdicts.set(row.id, cancelled(reason));
+    } else if (answer.failure === ErpFailure.DECLINED) {
+      const text = cancelNotAccepted(answer.message);
+      await this.#leaveUnfinished(row, text);
+      this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: text });
     } else {
-      this.#verdicts.set(row.id, erpPending(CANCEL_NOT_IN_ERP));
+      await this.#leaveUnfinished(row, isCancelNotAccepted(row.lastErrorMessage) ? row.lastErrorMessage : CANCEL_NOT_IN_ERP);
     }
   }
 

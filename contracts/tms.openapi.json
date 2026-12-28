@@ -1951,7 +1951,7 @@
           "result": {
             "type": "string",
             "enum": ["CANCELLED", "NOT_CANCELLED", "PENDING"],
-            "description": "CANCELLED: the courier order and the DO are cancelled. NOT_CANCELLED: the courier refused or already collected it; the DO goes on. PENDING: the courier or the ERP has not answered; the row is red and the TMS goes on by itself (D19)."
+            "description": "CANCELLED: the courier order and the DO are cancelled. NOT_CANCELLED: the courier refused or already collected it; the DO goes on. PENDING: the courier or the ERP has not answered, or the courier order is cancelled but the ERP refuses to cancel the DO, and the message says why; the row is red and the TMS goes on by itself (D19)."
           },
           "message": { "type": ["string", "null"], "description": "Words for staff, one point on each line. Null when cancelled." }
         }
