@@ -25,6 +25,10 @@
     {
       "name": "Parcels",
       "description": "The courier steps of postage DOs."
+    },
+    {
+      "name": "Tracking links",
+      "description": "The address of an SO's tracking page (D21)."
     }
   ],
   "paths": {
@@ -35,7 +39,7 @@
         "tags": [
           "Parcels"
         ],
-        "description": "For the Delivery tracking block on the SO page. The ERP checks first that the person may see the SO. A DO without a tracking number, or that is not a postage DO of the company, is left out. The answer holds nothing about the customer.",
+        "description": "For the Delivery tracking block on the SO page, and the parcels on the customer's tracking page (D21). Staff see statusLabel, customers only customerLabel, and a cancelled parcel is not shown to them. The ERP checks first that the person may see the SO. A DO without a tracking number, or that is not a postage DO of the company, is left out. The answer holds nothing about the customer.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -85,6 +89,7 @@
                       "trackingNo": "SPXMY000000000001",
                       "status": "IN_TRANSIT",
                       "statusLabel": "In Transit",
+                      "customerLabel": "On the way",
                       "statusAt": "2026-12-29T02:10:00.000Z",
                       "bookedAt": "2026-12-28T03:15:00.000Z",
                       "expectedDelivery": {
@@ -95,11 +100,13 @@
                         {
                           "status": "BOOKED",
                           "statusLabel": "Pending Pickup",
+                          "customerLabel": "Preparing",
                           "at": "2026-12-28T03:15:00.000Z"
                         },
                         {
                           "status": "IN_TRANSIT",
                           "statusLabel": "In Transit",
+                          "customerLabel": "On the way",
                           "at": "2026-12-29T02:10:00.000Z"
                         }
                       ]
@@ -119,6 +126,215 @@
                 "example": {
                   "error": "invalid_query",
                   "message": "ids must be 1 to 20 delivery order ids with commas between them."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong, or not set in the TMS yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad_service_token",
+                  "message": "The service token is missing or wrong."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS has no database yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracking-links": {
+      "get": {
+        "operationId": "getTrackingLink",
+        "summary": "Which SO a tracking link is for",
+        "tags": [
+          "Tracking links"
+        ],
+        "description": "For the customer's tracking page, which the ERP serves without a sign-in. The code from the address decides the company and the SO; never take them from the customer. The ERP then finds the SO's DOs itself, asks /parcel-steps about the postage ones, and adds the lorry ones. It stops showing the page 30 days after everything is delivered. Limit how often one visitor may ask.",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "description": "The code in the address of the page.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "q3J8vN2xT0aBcD4eFgH5iw"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The SO.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingLinkOwner"
+                },
+                "example": {
+                  "companyId": 1,
+                  "soNumber": "HC-SO-2612-107"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong, or not set in the TMS yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad_service_token",
+                  "message": "The service token is missing or wrong."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The code is wrong or revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "unknown_link",
+                  "message": "This tracking link is not valid."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS has no database yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "giveTrackingLink",
+        "summary": "An SO's tracking link",
+        "tags": [
+          "Tracking links"
+        ],
+        "description": "For the lorry's Driver Info message. Gives the SO's working link, and makes it when there is none. Safe to repeat: the code stays the same. The TMS does not check that the SO exists. A company that the TMS does not work for yet gets no link.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": true,
+            "description": "The company's id. Not its code.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "example": "1"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "soNumber"
+                ],
+                "properties": {
+                  "soNumber": {
+                    "type": "string",
+                    "description": "The SO's whole number."
+                  }
+                }
+              },
+              "example": {
+                "soNumber": "HC-SO-2612-107"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingLink"
+                },
+                "example": {
+                  "soNumber": "HC-SO-2612-107",
+                  "code": "q3J8vN2xT0aBcD4eFgH5iw"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The SO number is not valid (invalid_body), or the company is not valid or the TMS does not work for it yet (invalid_query).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "soNumber must be a whole SO number."
                 }
               }
             }
@@ -231,6 +447,7 @@
         "required": [
           "status",
           "statusLabel",
+          "customerLabel",
           "at"
         ],
         "properties": {
@@ -240,6 +457,10 @@
           "statusLabel": {
             "type": "string",
             "description": "The words to show."
+          },
+          "customerLabel": {
+            "type": "string",
+            "description": "The words a customer may see."
           },
           "at": {
             "type": "string",
@@ -255,6 +476,7 @@
           "trackingNo",
           "status",
           "statusLabel",
+          "customerLabel",
           "statusAt",
           "bookedAt",
           "expectedDelivery",
@@ -295,6 +517,13 @@
               "null"
             ],
             "description": "The words to show for it."
+          },
+          "customerLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words a customer may see. They never say what went wrong."
           },
           "statusAt": {
             "type": [
@@ -343,6 +572,37 @@
             "items": {
               "$ref": "#/components/schemas/Parcel"
             }
+          }
+        }
+      },
+      "TrackingLinkOwner": {
+        "type": "object",
+        "required": [
+          "companyId",
+          "soNumber"
+        ],
+        "properties": {
+          "companyId": {
+            "type": "integer"
+          },
+          "soNumber": {
+            "type": "string"
+          }
+        }
+      },
+      "TrackingLink": {
+        "type": "object",
+        "required": [
+          "soNumber",
+          "code"
+        ],
+        "properties": {
+          "soNumber": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "22 characters. The page's address is the ERP's own page address with /code after it."
           }
         }
       }

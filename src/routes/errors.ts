@@ -12,6 +12,7 @@ export enum ApiErrorCode {
   PARCEL_BUSY = 'parcel_busy',
   BAD_SIGNATURE = 'bad_signature',
   BAD_SERVICE_TOKEN = 'bad_service_token',
+  UNKNOWN_LINK = 'unknown_link',
   NOT_FOUND = 'not_found',
   PARCELS_REFUSED = 'parcels_refused',
   DATABASE_NOT_CONFIGURED = 'database_not_configured',

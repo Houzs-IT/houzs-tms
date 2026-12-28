@@ -1,7 +1,7 @@
 import { ConnectFlow, type ConnectClient } from '../connect/client';
 import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
 import { clockOf, shortSlotWords } from '../courier/malaysia-time';
-import { phoneDigits } from '../courier/parcel-problems';
+import { whatsappNumber } from '../courier/parcel-problems';
 import type { CompanyDatabase, InCompany } from '../db/client';
 import type { DeliveryOrderRow } from '../db/courier-orders';
 import { findWarehouseSettings, type CourierSettingsRow } from '../db/courier-settings';
@@ -30,8 +30,6 @@ export enum TellResult {
 export type Told = { result: TellResult.SENT; sentAt: Date; text: string | null } | { result: TellResult.NOT_SENT | TellResult.NO_ANSWER };
 
 const courierName = ({ courier }: DeliveryOrderRow): string => (courier === null ? 'courier' : COURIER_NAMES[shownCourier(courier)]);
-
-const whatsappNumber = (phone: string): string => phoneDigits(phone).replace(/^0/, '60');
 
 const attributesOf = (row: DeliveryOrderRow, { senderName, senderAddress, senderPostcode }: CourierSettingsRow, companyCode: string): Record<string, string> => ({
   company_code: companyCode,

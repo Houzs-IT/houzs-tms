@@ -49,6 +49,8 @@ Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), an
 | `TMS_SERVICE_TOKEN` | Calling the internal ERP endpoints (D12) | the ERP endpoints PR |
 | `CONNECT_URL`, `CONNECT_KEY` | Sending WhatsApp through Houzs Connect (D18). While either is not set, none is sent. Set them only when Connect meets `docs/connect-contract.md` | the delivery man WhatsApp PR |
 
+`TRACKING_PAGE_URL` is not a secret but a setting in `wrangler.jsonc`: the address of the ERP's tracking page for customers. While it is not set, no tracking link is sent (D21). Set it only when that page is live.
+
 The Worker also reads the ERP's KV namespace `SESSION_CACHE` (the sign-out list, D8). It never writes to it.
 
 The SPX login and the SPX webhook secret are named in the PRs that first use them.

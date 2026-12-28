@@ -68,7 +68,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id, result, when it was sent and when it may be tried next |
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
-| `tms.tracking_link_sends` | every tracking link WhatsApp to a customer: number, message id and result (D18) |
+| `tms.tracking_link_sends` | one row per SO of a collected parcel, with the tracking link WhatsApp to the customer: number, message id, result, when it was sent and when it may be tried next (D18) |
 | `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
@@ -148,7 +148,7 @@ When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 - Signed-in user: list postage DOs, pickup slots, fee estimate, create orders, cancel, batch AWB, AWB scan, mark picked up (later), settings, and the fake courier tester (only where SPX is simulated, never in production).
 - Courier signature: the webhook.
 - No caller: the cron jobs.
-- Random code: the public tracking page.
+- Random code: the public tracking page. The ERP serves it and asks the TMS behind it, so the TMS has no public endpoint for it (owner, 2026-12-28, D21).
 - Convert to postage (spx-22) is an ERP endpoint.
 
 ### D8. The TMS checks the pass locally, with no ERP call
@@ -361,13 +361,19 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 ### D21. Tracking links
 
 - `tms.tracking_links`: `id`, `company_id`, `so_doc_no` (the ERP's SO key), `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
-- Created the first time an SO gets a tracking number. A revoked link stops working, and a new code can be issued.
+- Created the first time somebody needs it: when the first parcel is collected, or when the ERP asks for it (changed 2026-12-28). Only for a company in `COMPANIES`, because the page finds the company through that list. A revoked link stops working, and a new code can be issued.
 - A parcel with goods of several SOs (owner, 2026-12-23):
   - Its SOs come from `soNumbers` of endpoint 1 (D15), never from `so_doc_no` on the DO, which names one SO at most.
   - Each of its SOs has its own link and gets its own WhatsApp, so such a parcel can send several.
-  - Each SO is sent its link once only, however many parcels it has. Only a message that Connect accepted counts. After a failed one, the TMS sends again when the SO's next parcel is picked up.
+  - Each SO is sent its link once only, however many parcels it has. Only a message that WhatsApp took counts. After a failed one the TMS sends again by itself every 15 minutes, until the SO's collected parcels are delivered (owner, 2026-12-28; before, it waited for the SO's next parcel). It does not send while the parcel is in trouble.
   - When a link is revoked and gets a new code, the TMS does not send the new link by itself. Staff decide.
   - Each SO's page shows every item in the parcel. An item of another SO is marked with that SO's number. An item that comes from no SO is shown without a mark.
+- One page for each SO, with its lorry deliveries and its parcels (owner, 2026-12-28):
+  - The page is the ERP's. It asks only the ERP, and the ERP asks the TMS over the service binding whose link it is (`contracts/tms-internal.openapi.json`) and takes the parcels from `parcel-steps`. The lorry part is the ERP's own.
+  - A parcel in trouble shows "Delivery delayed. Our staff will contact you.", never what went wrong. Staff see the real status as before.
+  - The link stops working 30 days after everything on the SO is delivered. The ERP decides that, because only it knows about the lorry.
+  - The ERP puts the same link in the lorry's Driver Info message.
+  - The link to the customer goes out on the 15-minute timer (D19), and only while `TRACKING_PAGE_URL` is set.
 - The page shows the SO number, item names, parcel count, each parcel's status and tracking number, and dates. No name, phone, address or price.
 
 ### D24. One interface for every courier, and a fake courier (owner, 2026-12-22)
@@ -498,7 +504,6 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | WhatsApp template approval for the two message types | Connect team (already noted in spx-15) |
 | `houzs-connect` is a public repo and handles customer WhatsApp | whoever owns it |
 | Last typed weight and size per item: ERP or TMS? | owner, when spx-01 is split |
-| spx-16 says one tracking page per SO covers lorry deliveries too. D21 and endpoint 2 cover parcels only. Does the TMS page also show the SO's lorry DOs (endpoint 2 returns all its DOs), or does the ERP keep a page of its own? | owner, before spx-16 |
 | SPX's fee check lists city and state as required, but its create call works them out from the postcode. D4's sender settings hold neither. Does the fee check work without them? | test when the SPX key arrives (spx-21) |
 | SPX's create call contradicts itself on the customer's state and city: its table makes them mandatory, its note asks to leave them out, and its example sends them empty. The adapter leaves them out. Does SPX accept that? | test first when the SPX key arrives (spx-21) |
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |

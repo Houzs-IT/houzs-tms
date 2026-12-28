@@ -8,6 +8,9 @@ export function phoneDigits(phone: string): string {
   return phone.replace(/[\s()+-]/g, '');
 }
 
+/** A Malaysian number as WhatsApp wants it, starting with 60. */
+export const whatsappNumber = (phone: string): string => phoneDigits(phone).replace(/^0/, '60');
+
 /** What is wrong with a name and phone number. */
 export function personProblems(who: string, person: Pick<CourierContact, 'name' | 'phone'>, limits: Pick<CourierLimits, 'maxNameLength'>): string[] {
   const problems: string[] = [];
