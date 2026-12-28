@@ -222,7 +222,7 @@ The TMS checks in this order, from the pass only:
 
 - A new `TMS_SERVICE_TOKEN` Cloudflare secret in both Workers. The ERP maps it to a TMS-only identity that can reach only `/internal/tms/*`.
 - A Cloudflare service binding carries the calls, so these endpoints are not reachable from outside.
-- In the TMS the binding is named `HOUZS_ERP`, so it is not mixed up with another ERP (owner, 2026-12-23), and points at the ERP's `TmsInternalEntrypoint`. It and `TMS_SERVICE_TOKEN` are added once the ERP side is on its `main`. Until then the endpoints that need the ERP answer 503 "Courier is not available yet, please contact IT."
+- In the TMS the binding is named `HOUZS_ERP`, so it is not mixed up with another ERP (owner, 2026-12-23), and points at the ERP's `TmsInternalEntrypoint`. On production, it and `TMS_SERVICE_TOKEN` are added once the ERP side is on its `main`. Staging has them earlier, so the whole flow can be tried before anything goes live (owner, 2026-12-28). The ERP's TMS branch must be on staging before the TMS and stay there: a staging deploy of another ERP branch takes the entrypoint away, and the TMS's calls to the ERP then fail. Until they are there, the endpoints that need the ERP answer 503 "Courier is not available yet, please contact IT."
 - The ERP records "done by TMS" plus the user who acted, passed along by the TMS.
 
 ## Boundaries with the ERP
