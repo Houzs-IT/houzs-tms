@@ -27,7 +27,7 @@ export const noAnswer = () => problem(500, 'load_failed', 'x');
 export interface ErpRules {
   lines: ((doIds: string[]) => Response) | null;
   confirm: ((doIds: string[]) => Response | null | Promise<Response | null>) | null;
-  cancel: (() => Response | null) | null;
+  cancel: (() => Response | null | Promise<Response | null>) | null;
   shipped: (() => Response | null | Promise<null>) | null;
   drafts: (() => Response) | null;
   alert: (() => Response | Promise<Response>) | null;
@@ -59,7 +59,7 @@ export function erpWith(rules: Partial<ErpRules>) {
       return Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: true, refusal: null })) });
     }
     if (path.endsWith('/cancel')) {
-      const answer = current.cancel?.() ?? null;
+      const answer = (await current.cancel?.()) ?? null;
       if (answer !== null) return answer;
       const doId = path.split('/')[2] ?? '';
       await owner`UPDATE scm.delivery_orders SET status = 'CANCELLED' WHERE id = ${doId}`;

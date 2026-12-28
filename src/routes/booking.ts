@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
 import { bookingContextFor, type BookingContext } from '../booking/context';
+import { CancelRefusal, cancelParcel } from '../booking/cancel-parcel';
 import { queueBookingJob, runBookingJob, WhenBusy, type BookingQueueBindings } from '../booking/jobs';
 import { tellIt } from '../booking/tell-it';
 import { COURIER_NAMES, SHOWN_COURIERS, type CourierBindings, type ShownCourier } from '../courier/company-couriers';
@@ -14,7 +15,7 @@ import { lockDeliveryOrders, saveParcelDetails } from '../db/courier-orders';
 import { findCourierSettings } from '../db/courier-settings';
 import { ErpCalls } from '../erp/calls';
 import { ErpFailure, isUuid, type ErpDraft } from '../erp/client';
-import { parcelProblem, readBooking, readNewParcels, type NewParcel } from './booking-body';
+import { parcelProblem, readBooking, readCancel, readNewParcels, type NewParcel } from './booking-body';
 import { erpFailureJson, type ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE, errorForLog } from './errors';
 
@@ -33,6 +34,13 @@ function contextForNewOrders(c: Context<BookingEnv>): BookingContext | { missing
   const context = contextOf(c);
   return 'missing' in context || context.couriers.active.length > 0 ? context : { missing: ApiErrorCode.COURIER_NOT_AVAILABLE };
 }
+
+const CANCEL_REFUSALS = {
+  [CancelRefusal.NOT_FOUND]: { status: 404, error: ApiErrorCode.PARCEL_NOT_FOUND, message: 'This delivery order was not found.' },
+  [CancelRefusal.NO_COURIER_ORDER]: { status: 409, error: ApiErrorCode.NO_COURIER_ORDER, message: 'This parcel has no courier order. Cancel the delivery order in the ERP.' },
+  [CancelRefusal.ORDER_NOT_CONFIRMED]: { status: 409, error: ApiErrorCode.PARCEL_BUSY, message: 'The courier has not confirmed this order yet. Please try again in a few minutes.' },
+  [CancelRefusal.BUSY]: { status: 409, error: ApiErrorCode.PARCEL_BUSY, message: 'Someone else is working on this parcel. Please try again in a moment.' },
+} as const;
 
 const jobJson = ({ id, finishedAt, results }: Pick<BookingJobRow, 'id' | 'finishedAt' | 'results'>) => ({ jobId: id, finishedAt, parcels: results ?? [] });
 
@@ -120,6 +128,19 @@ bookingRoutes.post('/parcels/book', requireCourierAccess(CourierNeed.MANAGE), as
   const running = runBookingJob(context, jobId, WhenBusy.SAY_SO);
   waitUntil(running.catch(() => null));
   return c.json(jobJson((await running) ?? { id: jobId, finishedAt: null, results: null }));
+});
+
+bookingRoutes.post('/parcels/cancel', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
+  const context = contextOf(c);
+  if ('missing' in context) return c.json({ error: context.missing, message: NOT_AVAILABLE }, 503);
+  const reading = readCancel(parsedJson(await c.req.text()));
+  if ('problem' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problem }, 400);
+  const running = cancelParcel(context, { ...reading, userId: c.get('user').uid });
+  waitUntil(running.catch(() => null));
+  const answer = await running;
+  if (!('refusal' in answer)) return c.json(answer);
+  const { status, error, message } = CANCEL_REFUSALS[answer.refusal];
+  return c.json({ error, message }, status);
 });
 
 bookingRoutes.get('/parcels/bookings/:jobId', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
