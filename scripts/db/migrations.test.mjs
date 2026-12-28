@@ -309,12 +309,13 @@ describe('what the tables refuse', () => {
     await assert.rejects(setRef(second, 'R'.repeat(32)), CHECK_FAILED);
   });
 
-  it('the same status of a parcel twice, whichever way it arrived (D4)', async () => {
-    const receive = (source) => sql`
+  it('the same status of a parcel at the same time twice, whichever way it arrived (D4)', async () => {
+    const receive = (source, occurredAt) => sql`
       INSERT INTO tms.courier_status_events (company_id, delivery_order_id, courier_code, tracking_no, status_code, occurred_at, received_at, source, raw)
-      VALUES (${HOUZS}, ${first}, 'FAKE', 'T1', 'PICKED_UP', now(), now(), ${source}, '{}')`;
-    await receive('WEBHOOK');
-    await assert.rejects(receive('HOURLY_CHECK'), DUPLICATE);
+      VALUES (${HOUZS}, ${first}, 'FAKE', 'T1', 'ON_HOLD', ${occurredAt}, now(), ${source}, '{}')`;
+    await receive('WEBHOOK', '2026-12-26T01:00:00Z');
+    await assert.rejects(receive('HOURLY_CHECK', '2026-12-26T01:00:00Z'), DUPLICATE);
+    await receive('HOURLY_CHECK', '2026-12-28T01:00:00Z');
   });
 
   it('a second working tracking link for an SO, until the first is revoked (D21)', async () => {

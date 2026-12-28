@@ -8,6 +8,7 @@ export enum ApiErrorCode {
   PARCEL_NOT_FOUND = 'parcel_not_found',
   NO_COURIER_ORDER = 'no_courier_order',
   PARCEL_BUSY = 'parcel_busy',
+  BAD_SIGNATURE = 'bad_signature',
   PARCELS_REFUSED = 'parcels_refused',
   DATABASE_NOT_CONFIGURED = 'database_not_configured',
   ERP_NOT_CONFIGURED = 'erp_not_configured',

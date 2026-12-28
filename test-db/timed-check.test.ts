@@ -13,6 +13,7 @@ import {
   HYPERDRIVE,
   NOT_YET,
   STAGING,
+  WATCHED,
   TRACKING_NO,
   addAttempt,
   addCourierOrder,
@@ -59,7 +60,9 @@ const rungForNobody = () => Response.json({ sent: false, alreadySent: false });
 const goodsGone = (doIds: string[]) => Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, confirmed: false, refusal: { error: 'over_remaining', message: NO_PILLOW } })) });
 
 const runTimer = (erp: Erp, settings: object = {}) =>
-  worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [HOUZS], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
+  worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [WATCHED], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
+
+const checkedJustNow = () => owner`INSERT INTO tms.settings (company_id, last_status_check_at) VALUES (1, now())`;
 
 const takeTurn = (doId: string) => owner`INSERT INTO tms.parcel_turns (company_id, delivery_order_id, holder, expires_at) VALUES (1, ${doId}, gen_random_uuid(), now() + interval '1 minute')`;
 
@@ -266,7 +269,8 @@ describe('the timed check finishes what stopped half way (D19)', () => {
     expect(await savedDo(last)).toMatchObject({ courier_last_error_msg: reason });
   });
 
-  it('asks nothing about parcels that are finished, that are plain drafts, or that only a person can solve', async () => {
+  it('asks nothing about parcels that are finished, that are plain drafts, or that only a person can solve, until the next status check', async () => {
+    await checkedJustNow();
     await addDraft(DO_1, { ...WITH_TRACKING, status: 'LOADED' });
     await addDraft(DO_2, { courier_last_error_kind: 'DATA', courier_last_error_msg: 'x' });
     await addDraft(DO_3, { ...WITH_TRACKING, courier_order_ref: 'DO-3', courier_tracking_no: 'TEST000000000003', status: 'CANCELLED', courier_status: 'IN_TRANSIT', ...RED, courier_last_error_msg: CONTACT_COURIER });
@@ -309,6 +313,7 @@ describe('the timed check finishes what stopped half way (D19)', () => {
 
   it('logs a parcel that fails each time, and still finishes the ones beside it', async () => {
     const second = 'TEST000000000002';
+    await checkedJustNow();
     await addDraft(DO_1, { ...WITH_TRACKING, ...RED });
     await addDraft(DO_2, { ...WITH_TRACKING, courier_order_ref: 'DO-2', courier_tracking_no: second, ...RED });
     await addCourierOrder('DO-2', 'PENDING_PICKUP');
@@ -930,7 +935,7 @@ describe('a booking that fails each time (D19)', () => {
     const { jobId } = await pressTwo(30);
     await runTimer(erpWith({}));
     expect((await jobOf(jobId)).finishedAt).toBeNull();
-    await owner`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${HOUZS.id}, 30)`;
+    await owner`INSERT INTO tms.settings (company_id, booking_retry_minutes) VALUES (${HOUZS.id}, 30) ON CONFLICT (company_id) DO UPDATE SET booking_retry_minutes = 30`;
     await runTimer(erpWith({}));
     expect((await jobOf(jobId)).finishedAt).not.toBeNull();
   });

@@ -5,7 +5,15 @@ import { unstable_readConfig } from 'wrangler';
 const configOf = (env) => unstable_readConfig({ config: 'wrangler.jsonc', env }, { hideWarnings: true });
 
 for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
-  const { triggers, vars } = configOf(env);
+  const { triggers, vars, queues } = configOf(env);
+
+  describe(`the queues on ${name} (D24)`, () => {
+    it('are the bookings and the courier messages, and what is put in is also taken out', () => {
+      const suffix = env === undefined ? '' : `-${env}`;
+      assert.deepEqual(queues.producers.map(({ binding, queue }) => [binding, queue]), [['BOOKING_QUEUE', `houzs-tms-booking${suffix}`], ['STATUS_QUEUE', `houzs-tms-status${suffix}`]]);
+      assert.deepEqual(queues.consumers.map(({ queue }) => queue), queues.producers.map(({ queue }) => queue));
+    });
+  });
 
   describe(`the timed check on ${name} (D19)`, () => {
     it('runs every 15 minutes', () => {
@@ -22,6 +30,12 @@ for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
       const { length } = vars.COMPANIES;
       assert.equal(new Set(vars.COMPANIES.map(({ id }) => id)).size, length);
       assert.equal(new Set(vars.COMPANIES.map(({ code }) => code)).size, length);
+    });
+
+    it('knows whose DO it is by the start of the number, and no start can be mistaken for another', () => {
+      const starts = vars.COMPANIES.map(({ doNumberStart }) => doNumberStart);
+      assert.ok(starts.every((start) => /^[A-Z0-9]+-$/.test(start)));
+      assert.deepEqual(starts.filter((start, place) => starts.some((other, otherPlace) => place !== otherPlace && other.startsWith(start))), []);
     });
   });
 }

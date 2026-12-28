@@ -60,7 +60,8 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 
 | Table | Holds |
 | --- | --- |
-| `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time (the ERP has it), notified time (its alerts and messages are sent). Unique on courier, tracking number and raw code. |
+| `tms.courier_status_events` | every status received: courier, tracking number, raw code, our status, occurred and received times, source, raw payload, processed time (the ERP has it), notified time (its alerts and messages are sent). Unique on courier, tracking number, raw code and occurred time. |
+| `tms.courier_pushes` | each message of the courier's webhook, from the moment it is answered: DO number, tracking number, raw code, our status, times, expected days, raw payload, processed time (D24) |
 | `tms.courier_create_attempts` | every create attempt: order ref, who, when, outcome, error, the request sent (D16), the courier's reply, when it answered, when IT was told |
 | `tms.booking_jobs` | one row per press of the booking button: who, what was asked, the result of each DO, when it finished (D24). No customer data |
 | `tms.parcel_turns` | who is working on a DO now, and until when (D24). Deleted when done |
@@ -72,7 +73,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -90,10 +91,15 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | 2006 | DELIVERING | |
 | 4001 | DELIVERED | ERP delivered call |
 | 3001, 5001, 5002, 5003, 6001, 6002, 6003 | PROBLEM | red, one bell alert per DO per code |
-| 7001 | CANCELLED | |
+| 7001 | CANCELLED | ERP cancel call |
 | unknown | unchanged | stored, IT alerted once |
 
 Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
+
+- The same status twice is kept twice, so staff see every step (owner, 2026-12-28). The bell still rings once for each DO and code, and the ERP is still told once.
+  - A bell that did not ring is tried again by the timer. A problem whose bell has not rung when the parcel is delivered or cancelled rings no more.
+  - IT hears once for each company about a code nobody knows, whichever DO brings it.
+- The DO shows the days between which the courier expects to deliver, as Malaysian days. A message about an older status never replaces them, and neither does a courier that does not say.
 
 - An older status, by the courier's time, is kept as a record and never replaces a newer one on the DO (owner, 2026-12-24).
   - A cancel always counts, whatever its time (owner, 2026-12-24).
@@ -172,7 +178,9 @@ Two position capabilities decide, beside `scm.do.load` in the ERP's Roles & Perm
 The TMS checks in this order, from the pass only:
 
 1. `*` passes.
-2. Sales staff are refused, even if ticked, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking on the ERP's DO pages (owner, 2026-12-21).
+2. Sales staff are refused, even if ticked, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking in the ERP, on the SO page, in the "Delivery tracking" block that already shows their lorry deliveries (owner, 2026-12-28).
+   - They see the status, each step with its time, the expected delivery days and the tracking number. There is no map for a courier.
+   - The ERP's server asks the TMS for the steps, with a key of its own, `ERP_SERVICE_TOKEN`. The ERP checks whose SO it is (owner, 2026-12-28). The endpoint comes in its own PR.
 3. Staff need SCM access: `scm.access`, or any SCM page granted.
 4. The capability in the table.
 
@@ -288,7 +296,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 ### D19. Hourly status check, as a setting
 
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
-- Each check asks only about parcels not yet DELIVERED or CANCELLED.
+- Each company sets the interval itself, from 15 minutes to 24 hours, with `statusCheckMinutes` (owner, 2026-12-28). A check counts as due 5 minutes early, because the cron never fires at the exact second.
+- Each check asks only about parcels not yet DELIVERED or CANCELLED. A DO that someone is working on is left for the next check.
 - Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
   - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
   - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
@@ -310,7 +319,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
     - What staff asked for last is taken from their last press, also when that booking never reached the courier.
     - A DO that the TMS cancelled is not red while the bell cannot ring. D5 stays as it is (owner, 2026-12-24).
   - A cancelled DO whose parcel the courier has already collected says "Please contact the courier" once, and is then left out, because only a person can solve that.
-- The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is added to `COMPANIES` with the webhook. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
+- The webhook finds the company by the start of the DO number that SPX sends back: `HC-` for HOUZS, `2990-` for 2990. The start is in `COMPANIES`. A number with an unknown start is logged, and the TMS never guesses the company (owner, 2026-12-24).
 - Staff cancel a parcel with `POST /api/tms/parcels/cancel` and a reason of at most 500 characters (owner, 2026-12-24).
   - One DO at a time, answered at once, without the queue. It cannot be undone: the courier has no way back and refuses a used order ref, so staff make a new parcel. The screen asks staff to confirm.
   - A packed parcel that the courier has not collected can be cancelled. A draft that was never sent to the courier is cancelled in the ERP. While the courier has not said whether it has the order, or someone else is working on the DO, staff try again later.
@@ -388,7 +397,12 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - One at a time (owner, 2026-12-24). Everything that touches the same courier order takes turns: staff's button, the webhook and the check of D19. Different DOs run at the same time.
   - `tms.parcel_turns` holds who is working on a DO. The turn ends after 5 minutes, is extended at every step and is deleted when the work is done. Every save first checks that the turn is still its own.
   - A DO that is taken is tried again later, and nothing is lost. No order of arrival is promised.
-  - The webhook saves its message, answers 200, and then works from a queue under the same turns. It comes in its own PR.
+  - The webhook saves its message, answers 200, and then works from a queue under the same turns (owner, 2026-12-28).
+    - The address is `/api/tms/webhooks/spx`, and the queue is `houzs-tms-status`, with `-staging` behind it on staging. The queue only says which message to work on.
+    - A signed message that cannot be read, or that belongs to no company, gets its 200 too and is logged. A wrong signature gets 401, and nothing of it is kept.
+    - When the queue does not take the message, it is worked on right away. What is still open after 15 minutes is done by the timer (D19).
+    - For a message about a DO whose create reply was lost, the TMS first asks the courier for the order. A message about another tracking number than the DO has is logged and put aside.
+    - The ERP records these calls as `system:webhook`.
   - Several DOs are always locked in the order of their ids, so two people never block each other.
 - Booking in the background (owner, 2026-12-23):
   - `POST /api/tms/parcels/book` saves a job, puts it in a Cloudflare Queue and answers at once. The screen asks `GET /api/tms/parcels/bookings/{jobId}` every few seconds until it is finished.
@@ -461,7 +475,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's create call contradicts itself on the customer's state and city: its table makes them mandatory, its note asks to leave them out, and its example sends them empty. The adapter leaves them out. Does SPX accept that? | test first when the SPX key arrives (spx-21) |
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
 | SPX's Update Order page says the pickup time and sender can change until pickup. Its older flowchart is stricter: those only until the pickup is assigned, after the pickup only COD and the customer's phone and at most 3 times, and nothing once the parcel has reached the destination branch. SPX also does not say whether a postcode or the parcel value can change, or whether the return address and COD survive a change. | test when the SPX key arrives, before the TMS can change an order |
-| SPX stops sending webhook messages after repeated refusals. The webhook endpoint must answer 200 within 3 seconds, also for a signed message it cannot read. | when the webhook endpoint is built (spx-20) |
+| SPX's pages do not name the unit of the expected delivery days (`edd_min`, `edd_max`). The TMS reads them as Unix seconds, like the other times. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |

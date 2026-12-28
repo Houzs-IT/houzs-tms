@@ -203,9 +203,9 @@ describe('SPX answers that leave a doubt', () => {
   });
 });
 
-describe('SPX history, fees and labels', () => {
-  const tracked = (fields: Record<string, unknown>) => reply(0, { orders: [{ order_id: 'REF-1', tracking_no: 'T1', ...fields }], fail_list: [] });
+const tracked = (fields: Record<string, unknown>) => reply(0, { orders: [{ order_id: 'REF-1', tracking_no: 'T1', ...fields }], fail_list: [] });
 
+describe('SPX history, fees and labels', () => {
   async function historyOf(fields: Record<string, unknown>) {
     const { spx, courier } = setUp();
     spx.replies.set('batch_search_order', tracked(fields));
@@ -301,11 +301,24 @@ describe('SPX history, fees and labels', () => {
 });
 
 describe('SPX webhook', () => {
+  it.each([
+    ['both days, in Malaysian time', { edd_min: 1_798_041_600, edd_max: 1_798_300_800 }, { from: '2026-12-24', to: '2026-12-27' }],
+    ['one day as both', { edd_max: 1_798_041_600 }, { from: '2026-12-24', to: '2026-12-24' }],
+    ['no day it cannot read', { edd_min: 1_798_041_600_000, edd_max: 0 }, null],
+    ['no days that are the wrong way round', { edd_min: 1_798_300_800, edd_max: 1_798_041_600 }, null],
+  ])('reads when SPX expects to deliver: %s', async (_label, days, expected) => {
+    const push = signedPush({ order_id: 'REF-1', tracking_no: 'T1', status_code: '2001', timestamp: 100, ...days });
+    expect(await setUp().courier.readStatusPush(push)).toMatchObject({ push: { expected } });
+    const { spx, courier } = setUp();
+    spx.replies.set('batch_search_order', tracked({ status_code: '2001', edd_info: days }));
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))).toMatchObject({ expected });
+  });
+
   it('reads a fee message, which has no status', async () => {
     const push = signedPush({ order_id: 'REF-1', tracking_no: 'T1', timestamp: 100, latest_shipping_fee: 17, latest_chargeable_weight: 4.34 });
     expect(await setUp().courier.readStatusPush(push)).toEqual({
       outcome: PushOutcome.ACCEPTED,
-      push: { orderRef: 'REF-1', trackingNo: 'T1', update: null, actualFee: { feeSen: 1_700, billedWeightG: 4_340 } },
+      push: { orderRef: 'REF-1', trackingNo: 'T1', update: null, expected: null, actualFee: { feeSen: 1_700, billedWeightG: 4_340 } },
     });
   });
 
@@ -313,7 +326,7 @@ describe('SPX webhook', () => {
     const push = signedPush({ tracking_no: 'SPXVN04927934604C', order_id: 'ET20241226000OL', timestamp: 1745578552, latest_shipping_fee: 100 });
     expect(await setUp().courier.readStatusPush(push)).toEqual({
       outcome: PushOutcome.ACCEPTED,
-      push: { orderRef: 'ET20241226000OL', trackingNo: 'SPXVN04927934604C', update: null, actualFee: { feeSen: 10_000, billedWeightG: null } },
+      push: { orderRef: 'ET20241226000OL', trackingNo: 'SPXVN04927934604C', update: null, expected: null, actualFee: { feeSen: 10_000, billedWeightG: null } },
     });
   });
 

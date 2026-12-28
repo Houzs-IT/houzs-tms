@@ -1,4 +1,4 @@
-import type { ActualFee, BookedDetails, FoundParcel, FoundStatus, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
+import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
 import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
 import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
@@ -127,6 +127,20 @@ export function statusFrom(entry: JsonRecord): StatusUpdate | null {
   return { status: SPX_STATUSES.get(statusCode)?.status ?? null, statusCode, occurredAt: new Date(seconds * 1_000), raw: entry };
 }
 
+function dayFrom(seconds: unknown): string | null {
+  const time = numberOf(seconds) ?? 0;
+  return time > 0 && time <= LATEST_UNIX_SECONDS ? malaysiaDate(new Date(time * 1_000)) : null;
+}
+
+/** When SPX expects to deliver, from `edd_min` and `edd_max`. One of them alone counts for both. Null when it names no day we can read. */
+export function expectedDeliveryFrom(fields: JsonRecord): ExpectedDelivery | null {
+  const earliest = dayFrom(fields['edd_min']);
+  const latest = dayFrom(fields['edd_max']);
+  const from = earliest ?? latest;
+  const to = latest ?? earliest;
+  return from === null || to === null || from > to ? null : { from, to };
+}
+
 function bookedDetails(order: JsonRecord): BookedDetails {
   const fulfillment = isRecord(order['fulfillment_info']) ? order['fulfillment_info'] : {};
   const parcel = isRecord(order['parcel_info']) ? order['parcel_info'] : {};
@@ -152,18 +166,19 @@ export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
   const currentCode = textOf(order['status_code']);
   if (orderRef === null || trackingNo === null || currentCode === null) return null;
   const booked = bookedDetails(order);
+  const expected = expectedDeliveryFrom(isRecord(order['edd_info']) ? order['edd_info'] : {});
   const isCurrent = (update: StatusUpdate) => Number(update.statusCode === currentCode);
   const routes = recordsIn(order['routes'])
     .map((route) => statusFrom(route))
     .filter((update) => update !== null)
     .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b));
   const last = routes.at(-1);
-  if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, history: routes };
+  if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, expected, history: routes };
   const current: FoundStatus = {
     status: SPX_STATUSES.get(currentCode)?.status ?? null,
     statusCode: currentCode,
     occurredAt: last?.occurredAt ?? null,
     raw: { status: order['status'], status_code: order['status_code'] },
   };
-  return { orderRef, trackingNo, booked, history: [...routes, current] };
+  return { orderRef, trackingNo, booked, expected, history: [...routes, current] };
 }

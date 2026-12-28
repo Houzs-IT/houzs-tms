@@ -4,7 +4,7 @@ import { isCollected } from '../courier/status-label';
 import type { CompanyDatabase } from '../db/client';
 import { closeAttempts, findUncertainAttempts, saveBooked, type ExistingOrder, type SavedOrderDetails, type UncertainAttempt } from '../db/courier-orders';
 import type { EventSource, SentOrder } from '../db/schema';
-import { saveLatestStatus, saveStatusEvents } from '../db/status-events';
+import { saveExpectedDelivery, saveLatestStatus, saveStatusEvents } from '../db/status-events';
 
 /** The latest status we know the meaning of, under the courier's latest code (D5). */
 export function latestStatus({ history }: FoundParcel): { status: CourierStatus; statusCode: string | null; statusAt: Date | null } {
@@ -57,6 +57,7 @@ export async function adoptOrder(
   const maker = attempts.length === 1 ? attempts[0] : attempts.find(({ request }) => isMakerKnown && request === makers[0]);
   const order: ExistingOrder = { trackingNo, ...latestStatus(found), bookedAt: history[0]?.occurredAt ?? new Date(), feeEstimateSen: null };
   await saveBooked(db, companyId, { doId, attemptId: maker?.id ?? null, order, reply: null, erpNotUpdated, details: detailsToKeep(found, makers) });
+  await saveExpectedDelivery(db, companyId, doId, { expected: found.expected, statusAt: null });
   await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history, needsErp: wasCollected(courier, found), source });
   const others = attempts.filter(({ id }) => id !== maker?.id).map(({ id }) => id);
   if (others.length > 0) await closeAttempts(db, companyId, others, 'The courier has an order from another attempt, or did not say which attempt made it.');
@@ -68,6 +69,9 @@ export async function saveFoundStatus(
   companyId: number,
   { doId, courier, found, source }: { doId: string; courier: CourierCode; found: FoundParcel; source: EventSource },
 ): Promise<void> {
-  await saveLatestStatus(db, companyId, doId, latestStatus(found));
-  await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp: wasCollected(courier, found), source });
+  const latest = latestStatus(found);
+  const needsErp = latest.status === CourierStatus.CANCELLED || wasCollected(courier, found);
+  await saveLatestStatus(db, companyId, doId, latest);
+  await saveExpectedDelivery(db, companyId, doId, { expected: found.expected, statusAt: latest.statusAt });
+  await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp, source });
 }

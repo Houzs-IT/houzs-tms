@@ -14,12 +14,16 @@ export interface WarehouseSettings {
   deliveryMan: DeliveryMan | null;
 }
 
-/** What a company sets for itself. `bookingRetryMinutes` is how long the TMS keeps trying a booking that fails each time (D19). */
+/** What a company sets for itself. `statusCheckMinutes` is how often the TMS asks the courier about open parcels, and `bookingRetryMinutes` is how long the TMS keeps trying a booking that fails each time (D19). */
 export interface CompanySettings {
+  statusCheckMinutes: number;
   bookingRetryMinutes: number;
 }
 
 const RETRY_MINUTES = { least: 30, most: 24 * 60 };
+const CHECK_MINUTES = { least: 15, most: 24 * 60 };
+
+const isMinutes = (value: unknown, { least, most }: { least: number; most: number }): value is number => typeof value === 'number' && Number.isInteger(value) && value >= least && value <= most;
 
 function textsIn<Field extends string>(value: unknown, fields: readonly Field[]): Record<Field, string> | null {
   if (!isRecord(value)) return null;
@@ -30,9 +34,16 @@ function textsIn<Field extends string>(value: unknown, fields: readonly Field[])
 
 /** Reads and checks the body that saves the company's settings. */
 export function readCompanySettings(body: unknown): { settings: CompanySettings } | { problems: string[] } {
-  const minutes: unknown = isRecord(body) ? body['bookingRetryMinutes'] : null;
-  const isAllowed = typeof minutes === 'number' && Number.isInteger(minutes) && minutes >= RETRY_MINUTES.least && minutes <= RETRY_MINUTES.most;
-  return isAllowed ? { settings: { bookingRetryMinutes: minutes } } : { problems: ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.'] };
+  const { statusCheckMinutes, bookingRetryMinutes } = isRecord(body) ? body : {};
+  const isCheckAllowed = isMinutes(statusCheckMinutes, CHECK_MINUTES);
+  const isRetryAllowed = isMinutes(bookingRetryMinutes, RETRY_MINUTES);
+  if (isCheckAllowed && isRetryAllowed) return { settings: { statusCheckMinutes, bookingRetryMinutes } };
+  return {
+    problems: [
+      ...(isCheckAllowed ? [] : ['The time between two status checks must be 15 minutes to 24 hours, in whole minutes.']),
+      ...(isRetryAllowed ? [] : ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.']),
+    ],
+  };
 }
 
 /** Reads and checks the body of a save. `deliveryMan` must be given, null for none, so leaving it out cannot remove one by accident. */

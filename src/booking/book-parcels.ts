@@ -57,7 +57,7 @@ import {
   readNotCancelled,
   withoutNotCancelled,
 } from './cancel-words';
-import type { BookingContext } from './context';
+import { SystemActor, type BookingContext } from './context';
 import { isNote, noteFor } from './note';
 import { orderFrom } from './order-from';
 import { tellIt } from './tell-it';
@@ -175,6 +175,8 @@ function groupByCourier(rows: DeliveryOrderRow[]): Map<CourierCode, DeliveryOrde
   return groups;
 }
 
+const SOURCE_OF: Record<SystemActor, EventSource> = { [SystemActor.CRON]: EventSource.HOURLY_CHECK, [SystemActor.WEBHOOK]: EventSource.WEBHOOK };
+
 const isOfParcel = (row: DeliveryOrderRow, event: StatusEventRow) => event.deliveryOrderId === row.id && event.trackingNo === row.trackingNo;
 
 const hasCollected = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
@@ -224,7 +226,7 @@ class Booking {
     this.#request = request;
     this.#answer = answer;
     this.#doIds = request.parcels.map(({ doId }) => doId);
-    this.#source = typeof context.actor === 'number' ? EventSource.MANUAL : EventSource.HOURLY_CHECK;
+    this.#source = typeof context.actor === 'number' ? EventSource.MANUAL : SOURCE_OF[context.actor];
   }
 
   async run(): Promise<string[]> {
@@ -615,8 +617,20 @@ class Booking {
     }));
   }
 
+  async #erpHas(events: StatusEventRow[]): Promise<void> {
+    const { inCompany, companyId } = this.#context;
+    const open = events.filter(({ processedAt }) => processedAt === null).map(({ id }) => id);
+    if (open.length > 0) await inCompany((db) => markEventsProcessed(db, companyId, open));
+  }
+
+  async #leaveRefusedCancel(row: DeliveryOrderRow, message: string): Promise<void> {
+    const text = cancelNotAccepted(message);
+    await this.#leaveUnfinished(row, text);
+    this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: text });
+  }
+
   async #ship(row: DeliveryOrderRow, ofParcel: StatusEventRow[], callsToKeep: number): Promise<void> {
-    const { inCompany, companyId, erp } = this.#context;
+    const { erp } = this.#context;
     if (!erp.hasRoomFor(CALLS_TO_SHIP + callsToKeep)) {
       this.#noCallsLeft.add(row.id);
       return;
@@ -626,13 +640,7 @@ class Booking {
     const deliveredAt = ofParcel.find(({ status }) => status === CourierStatus.DELIVERED)?.occurredAt ?? (row.courierStatus === CourierStatus.DELIVERED ? now : null);
     const answer = await this.#tellErpOfShipping(row.id, pickedUpAt, deliveredAt);
     if (answer.ok) {
-      await inCompany((db) =>
-        markEventsProcessed(
-          db,
-          companyId,
-          ofParcel.map(({ id }) => id),
-        ),
-      );
+      await this.#erpHas(ofParcel);
       await this.#close([row]);
     } else if (answer.failure === ErpFailure.DECLINED && row.courier !== null) {
       await this.#leaveUnfinished(row, `${nameOf(row.courier)} has collected this parcel, but the ERP did not accept that. ${answer.message}`);
@@ -774,14 +782,14 @@ class Booking {
       await this.#tellItCourierAnswered(row, 'cancelled');
       await inCompany((db) => saveUnfinished(db, companyId, [row.id], CANCEL_NOT_IN_ERP));
     }
+    const events = await this.#eventsOf([row]);
     const answer = await erp.cancelDo(row.id, reason);
     if (answer.ok) {
+      await this.#erpHas(events.filter((event) => isOfParcel(row, event)));
       await inCompany((db) => clearErrors(db, companyId, [row.id]));
       this.#verdicts.set(row.id, cancelled(reason));
     } else if (answer.failure === ErpFailure.DECLINED) {
-      const text = cancelNotAccepted(answer.message);
-      await this.#leaveUnfinished(row, text);
-      this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: text });
+      await this.#leaveRefusedCancel(row, answer.message);
     } else {
       await this.#leaveUnfinished(row, isCancelNotAccepted(row.lastErrorMessage) ? row.lastErrorMessage : CANCEL_NOT_IN_ERP);
     }
@@ -815,10 +823,13 @@ class Booking {
         this.#noCallsLeft.add(row.id);
         continue;
       }
-      if (row.doStatus !== DoStatus.CANCELLED && !(await erp.cancelDo(row.id, reason)).ok) {
-        await this.#leaveUnfinished(row, `${reason} The courier order is cancelled, but the ERP is not updated yet. The TMS will try again by itself.`);
+      const answer = row.doStatus === DoStatus.CANCELLED ? null : await erp.cancelDo(row.id, reason);
+      if (answer?.ok === false) {
+        if (answer.failure === ErpFailure.DECLINED) await this.#leaveRefusedCancel(row, answer.message);
+        else await this.#leaveUnfinished(row, `${reason} The courier order is cancelled, but the ERP is not updated yet. The TMS will try again by itself.`);
         continue;
       }
+      await this.#erpHas(events.filter((event) => isOfParcel(row, event)));
       if (isNews) this.#addNews(row, { about: 'CANCELLED', title: 'cancelled', body: `${reason} The TMS cancelled this parcel by itself.`, rest: null });
       else await inCompany((db) => clearErrors(db, companyId, [row.id]));
       this.#verdicts.set(row.id, cancelled(reason));

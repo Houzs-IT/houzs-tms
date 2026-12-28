@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
 import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, statusEvents, type SentOrder } from './schema';
@@ -42,6 +42,43 @@ export function findDeliveryOrders(db: CompanyDatabase, companyId: number, doIds
     .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), inArray(deliveryOrders.id, doIds)))
     .prepare('delivery_orders_by_id')
     .execute();
+}
+
+/** The DO this courier order was made for, or null. The order ref is the DO number, and the DO keeps it while the courier may have an order (D17). */
+export async function findDoOfOrder(db: CompanyDatabase, companyId: number, { courier, orderRef }: { courier: CourierCode; orderRef: string }): Promise<DeliveryOrderRow | null> {
+  const [row] = await db
+    .select()
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), eq(deliveryOrders.courier, courier), eq(deliveryOrders.courierOrderRef, orderRef)))
+    .prepare('do_of_order')
+    .execute();
+  return row ?? null;
+}
+
+/** A parcel the courier has and has not finished. */
+export interface OpenParcel {
+  doId: string;
+  courier: CourierCode;
+  trackingNo: string;
+}
+
+/** Every parcel of the company that is not delivered or cancelled at the courier (D19). */
+export async function findOpenParcels(db: CompanyDatabase, companyId: number): Promise<OpenParcel[]> {
+  const rows = await db
+    .select({ doId: deliveryOrders.id, courier: deliveryOrders.courier, trackingNo: deliveryOrders.trackingNo })
+    .from(deliveryOrders)
+    .where(
+      and(
+        eq(deliveryOrders.companyId, companyId),
+        eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE),
+        isNotNull(deliveryOrders.trackingNo),
+        notInArray(deliveryOrders.courierStatus, [CourierStatus.DELIVERED, CourierStatus.CANCELLED]),
+      ),
+    )
+    .orderBy(asc(deliveryOrders.id))
+    .prepare('open_parcels')
+    .execute();
+  return rows.flatMap(({ doId, courier, trackingNo }) => (courier === null || trackingNo === null ? [] : [{ doId, courier, trackingNo }]));
 }
 
 /** What a cancelled DO shows once the courier turns out to have collected its parcel. Only a person can solve that. */

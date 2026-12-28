@@ -12,6 +12,8 @@ export const { HYPERDRIVE } = env as unknown as { HYPERDRIVE: { connectionString
 export const owner = postgres(TEST_OWNER_DATABASE, { max: 1, prepare: false, fetch_types: false });
 
 export const STAGING = { ACTIVE_COURIERS: { HOUZS: ['SPX'] }, SIMULATED_COURIERS: ['SPX'] };
+/** The company the timer and the webhook work for. */
+export const WATCHED = { ...HOUZS, doNumberStart: 'HC-' };
 export const KL = '8a2b4c6d-0000-4000-8000-000000000003';
 export const DO_1 = '6f1c2a3e-0000-4000-8000-000000000001';
 export const DO_2 = '6f1c2a3e-0000-4000-8000-000000000002';
@@ -243,7 +245,7 @@ export const addCourierOrder = (orderRef: string, ...statusCodes: string[]) => o
   VALUES (1, ${orderRef}, ${TRACKING_NO}, '50000', 1500, 1500, ${owner.json(statusCodes.map((statusCode, day) => ({ statusCode, occurredAt: MADE_AT.replace('20T', `${String(20 + day)}T`) })))})`;
 
 export async function resetTables(): Promise<void> {
-  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.settings`;
+  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.courier_pushes, tms.settings`;
   queued.length = 0;
   await owner`
     INSERT INTO tms.courier_settings (company_id, warehouse_id, sender_name, sender_phone, sender_address, sender_postcode)

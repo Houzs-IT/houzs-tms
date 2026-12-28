@@ -170,24 +170,32 @@ describe('PUT /api/tms/settings/warehouses/{warehouseId}', () => {
 describe('/api/tms/settings/company', () => {
   const COMPANY_PATH = '/api/tms/settings/company';
   const companySettings = async (companyId: number) => (await call('GET', COMPANY_PATH, null, erpUp(), companyId)).json();
-  const saveMinutes = (bookingRetryMinutes: unknown) => call('PUT', COMPANY_PATH, { bookingRetryMinutes }, erpUp(), HOUZS.id);
+  const saveSettings = (body: object) => call('PUT', COMPANY_PATH, body, erpUp(), HOUZS.id);
+  const saveMinutes = (bookingRetryMinutes: unknown) => saveSettings({ statusCheckMinutes: 60, bookingRetryMinutes });
 
   it('gives an hour while nobody has chosen, without asking the ERP', async () => {
     const erp = erpDown();
-    expect(await (await call('GET', COMPANY_PATH, null, erp, HOUZS.id)).json()).toEqual({ bookingRetryMinutes: 60, updatedAt: null });
+    expect(await (await call('GET', COMPANY_PATH, null, erp, HOUZS.id)).json()).toEqual({ statusCheckMinutes: 60, bookingRetryMinutes: 60, updatedAt: null });
     expect(erp.requests).toHaveLength(0);
   });
 
   it('saves what the company chose, records who did it, and leaves the other company alone', async () => {
     const response = await saveMinutes(30);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ bookingRetryMinutes: 30, updatedAt: expect.any(String) as unknown });
+    expect(await response.json()).toEqual({ statusCheckMinutes: 60, bookingRetryMinutes: 30, updatedAt: expect.any(String) as unknown });
     await saveMinutes(120);
     expect(await companySettings(HOUZS.id)).toMatchObject({ bookingRetryMinutes: 120 });
-    expect(await companySettings(COMPANY_2990.id)).toEqual({ bookingRetryMinutes: 60, updatedAt: null });
+    expect(await companySettings(COMPANY_2990.id)).toEqual({ statusCheckMinutes: 60, bookingRetryMinutes: 60, updatedAt: null });
     expect(await owner`SELECT company_id, booking_retry_minutes, status_check_minutes, updated_by FROM tms.settings`).toEqual([
       { company_id: '1', booking_retry_minutes: 120, status_check_minutes: 60, updated_by: '42' },
     ]);
+  });
+
+  it('saves how often the courier is asked, and says nothing was saved while only the timer has been here (D19)', async () => {
+    await owner`INSERT INTO tms.settings (company_id, last_status_check_at) VALUES (1, now())`;
+    expect(await companySettings(HOUZS.id)).toEqual({ statusCheckMinutes: 60, bookingRetryMinutes: 60, updatedAt: null });
+    expect(await (await saveSettings({ statusCheckMinutes: 15, bookingRetryMinutes: 60 })).json()).toEqual({ statusCheckMinutes: 15, bookingRetryMinutes: 60, updatedAt: expect.any(String) as unknown });
+    expect(await owner`SELECT last_status_check_at FROM tms.settings`).toEqual([{ last_status_check_at: expect.any(Date) as unknown }]);
   });
 
   it('saves nothing for a time that is not allowed', async () => {
@@ -200,9 +208,12 @@ describe('/api/tms/settings/company', () => {
   it('has exactly the fields and the limits of the contract', async () => {
     const { CompanySettings, CompanySettingsChange } = spec.components.schemas;
     expect(Object.keys((await companySettings(HOUZS.id)) as object).toSorted()).toEqual(CompanySettings.required.toSorted());
-    const { minimum, maximum } = CompanySettingsChange.properties.bookingRetryMinutes;
-    const statuses = await Promise.all([minimum - 1, minimum, maximum, maximum + 1].map(async (minutes) => (await saveMinutes(minutes)).status));
-    expect(statuses).toEqual([400, 200, 200, 400]);
+    expect(CompanySettingsChange.required.toSorted()).toEqual(['bookingRetryMinutes', 'statusCheckMinutes']);
+    for (const field of ['statusCheckMinutes', 'bookingRetryMinutes'] as const) {
+      const { minimum, maximum } = CompanySettingsChange.properties[field];
+      const statuses = await Promise.all([minimum - 1, minimum, maximum, maximum + 1].map(async (minutes) => (await saveSettings({ statusCheckMinutes: 60, bookingRetryMinutes: 60, [field]: minutes })).status));
+      expect(statuses).toEqual([400, 200, 200, 400]);
+    }
   });
 });
 

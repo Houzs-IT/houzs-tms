@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import { CourierStatus, type CourierCode, type FoundStatus } from '../courier/courier';
+import { and, asc, eq, exists, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import { CourierStatus, type CourierCode, type ExpectedDelivery, type FoundStatus } from '../courier/courier';
 import type { CompanyDatabase } from './client';
 import { deliveryOrders, statusEvents, type EventSource } from './schema';
 
@@ -75,5 +76,78 @@ export async function saveLatestStatus(
     .set({ courierStatus: latest.status, courierStatusCode: latest.statusCode, courierStatusAt: latest.statusAt })
     .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.id, doId), latest.status === CourierStatus.CANCELLED ? undefined : isNotNewer))
     .prepare('save_latest_status')
+    .execute();
+}
+
+/** Shows on the DO when the courier expects to deliver. A message about an older status than the DO has changes nothing, and neither does a courier that does not say. */
+export async function saveExpectedDelivery(db: CompanyDatabase, companyId: number, doId: string, { expected, statusAt }: { expected: ExpectedDelivery | null; statusAt: Date | null }): Promise<void> {
+  if (expected === null) return;
+  const isNotOlder = statusAt === null ? undefined : or(isNull(deliveryOrders.courierStatusAt), lte(deliveryOrders.courierStatusAt, statusAt));
+  await db
+    .update(deliveryOrders)
+    .set({ etaFrom: expected.from, etaTo: expected.to })
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.id, doId), isNotOlder))
+    .prepare('save_expected_delivery')
+    .execute();
+}
+
+/** A status that somebody must hear about: a problem, or a code nobody knows. `isHeard` is true when the bell has rung for it before (D5). */
+export interface StatusToTell {
+  id: string;
+  doId: string;
+  doNumber: string;
+  soNumber: string | null;
+  courier: CourierCode;
+  status: CourierStatus | null;
+  statusCode: string;
+  occurredAt: Date;
+  isHeard: boolean;
+}
+
+/** The statuses whose bell has not rung yet, oldest first. `doIds` is null for the whole company. A problem counts once for each DO and code, a code nobody knows once for the company. The problems of a parcel that is delivered or cancelled by now are over. */
+export function findStatusesToTell(db: CompanyDatabase, companyId: number, doIds: string[] | null): Promise<StatusToTell[]> {
+  const earlier = alias(statusEvents, 'earlier');
+  const isAboutTheSame = and(
+    eq(earlier.companyId, companyId),
+    eq(earlier.courier, statusEvents.courier),
+    eq(earlier.statusCode, statusEvents.statusCode),
+    or(isNull(statusEvents.status), eq(earlier.deliveryOrderId, statusEvents.deliveryOrderId)),
+    sql`${earlier.notifiedAt} IS NOT NULL`,
+  );
+  const heard = db.select({ id: earlier.id }).from(earlier).where(isAboutTheSame);
+  return db
+    .select({
+      id: statusEvents.id,
+      doId: deliveryOrders.id,
+      doNumber: deliveryOrders.doNumber,
+      soNumber: deliveryOrders.soNumber,
+      courier: statusEvents.courier,
+      status: statusEvents.status,
+      statusCode: statusEvents.statusCode,
+      occurredAt: statusEvents.occurredAt,
+      isHeard: sql<boolean>`${exists(heard)}`,
+    })
+    .from(statusEvents)
+    .innerJoin(deliveryOrders, and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.id, statusEvents.deliveryOrderId)))
+    .where(
+      and(
+        eq(statusEvents.companyId, companyId),
+        isNull(statusEvents.notifiedAt),
+        or(isNull(statusEvents.status), and(eq(statusEvents.status, CourierStatus.PROBLEM), notInArray(deliveryOrders.courierStatus, [CourierStatus.DELIVERED, CourierStatus.CANCELLED]))),
+        doIds === null ? undefined : inArray(statusEvents.deliveryOrderId, doIds),
+      ),
+    )
+    .orderBy(asc(statusEvents.occurredAt))
+    .prepare('statuses_to_tell')
+    .execute();
+}
+
+/** Marks that somebody has the bell of this status. */
+export async function markEventNotified(db: CompanyDatabase, companyId: number, eventId: string): Promise<void> {
+  await db
+    .update(statusEvents)
+    .set({ notifiedAt: sql`now()` })
+    .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.id, eventId)))
+    .prepare('mark_event_notified')
     .execute();
 }

@@ -1,7 +1,8 @@
-import { CourierCode, type Courier } from './courier';
+import { CourierCode, type Courier, type PushReading, type PushRequest } from './courier';
 import { FakeCourier } from './fake/fake-courier';
 import type { FakeOrderStore } from './fake/store';
 import { spxAccountFrom, type SpxSettings } from './spx/account';
+import { readSpxPush } from './spx/push';
 import { SpxCourier } from './spx/spx-courier';
 
 /** A courier staff may see. They never see the fake one (D24). */
@@ -22,6 +23,12 @@ export const SHOWN_COURIERS: ShownCourier[] = [CourierCode.SPX];
 // shortcut: the fake stands in for SPX only, store which courier it plays when a second one is simulated
 /** The courier staff see for a stored one. */
 export const shownCourier = (code: CourierCode): ShownCourier => (code === CourierCode.FAKE ? CourierCode.SPX : code);
+
+/** Reads a message to our webhook before anybody knows whose parcel it is about. Null when the courier's login is not set up. */
+export async function readCourierPush(bindings: SpxSettings, request: PushRequest): Promise<PushReading | null> {
+  const settings = spxAccountFrom(bindings);
+  return 'missing' in settings ? null : readSpxPush(request, settings.account);
+}
 
 /** The couriers one company may use. One per request, because SPX's request limit is counted per adapter. */
 export class CompanyCouriers {
@@ -51,7 +58,7 @@ export class CompanyCouriers {
   #newAdapter(code: CourierCode): Courier | null {
     const now = () => new Date();
     if (code === CourierCode.FAKE) {
-      // shortcut: nothing reads the fake courier's pushes yet, use a stored secret when the webhook is built (spx-13)
+      // shortcut: nothing reads the fake courier's signed pushes, use a stored secret when something must
       return new FakeCourier({ store: this.#fakeOrders, now, pushSecret: crypto.randomUUID() });
     }
     const settings = spxAccountFrom(this.#bindings);
