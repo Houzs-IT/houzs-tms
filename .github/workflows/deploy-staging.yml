@@ -1,0 +1,47 @@
+name: Deploy (staging)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  STAGING_DATABASE_PROJECT: minnapsemfzjmtvnnvdd
+  STAGING_HEALTH_URL: https://houzs-tms-staging.houzs-erp.workers.dev/api/tms/health
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build the staging Worker without sending it
+        run: npx wrangler deploy --env staging --dry-run
+      - name: Refuse any database but staging
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+        run: node scripts/check-staging-database.mjs
+      - name: Run the migrations that have not run yet
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          NODE_OPTIONS: --dns-result-order=ipv4first
+        run: npm run migrate
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --env staging
+      - name: Check that the Worker answers
+        run: curl --fail --silent --show-error --max-time 15 --retry 10 --retry-delay 3 --retry-all-errors "$STAGING_HEALTH_URL"

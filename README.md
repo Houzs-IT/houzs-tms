@@ -33,10 +33,24 @@ Migrations are hand-written SQL in `migrations/`. `npm run test:db` tests them o
 | --- | --- | --- |
 | Worker | `houzs-tms` | `houzs-tms-staging` (`wrangler --env staging`) |
 | Booking queue | `houzs-tms-booking` | `houzs-tms-booking-staging` |
+| Status queue | `houzs-tms-status` | `houzs-tms-status-staging` |
 
 The queues must exist before the first deploy: `npx wrangler queues create <name>`.
 
 A timer runs every 15 minutes and finishes bookings that stopped half way (D19). It works for the companies in `COMPANIES` in `wrangler.jsonc`. An empty list switches it off. A booking that fails each time is given up after an hour, or after the time the company chose with `PUT /api/tms/settings/company`.
+
+## Deploy to staging
+
+Run the workflow `Deploy (staging)` by hand in GitHub Actions, on `main`. It runs the new migrations on the staging database, then deploys `houzs-tms-staging`, then checks that it answers. It never touches production: it refuses a database that is not the staging one, and it only deploys the staging Worker.
+
+Before the first run:
+
+1. The ERP's `delivery_type` migration has run on the staging database (D20).
+2. Both staging queues exist.
+3. The GitHub environment `staging`, limited to the `main` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
+4. The Worker's own secrets are set: `npx wrangler secret put <NAME> --env staging`.
+
+After the first run the owner gives `tms_app` a password and makes its Hyperdrive config, with query caching off (D13, D22). Its id goes in `wrangler.jsonc` as `HYPERDRIVE`. Until then every endpoint that needs the database answers 503.
 
 ## Secrets
 
@@ -46,6 +60,7 @@ Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), an
 | --- | --- | --- |
 | `SESSION_SIGNING_KEY` | Checking the ERP session pass (D8) | the auth PR |
 | `MIGRATION_DATABASE_URL` | Running migrations (D20, D22). A GitHub secret, not a Cloudflare one | the staging deploy PR |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Deploying the Worker (D22). GitHub secrets, not Cloudflare ones | the staging deploy PR |
 | `TMS_SERVICE_TOKEN` | Calling the internal ERP endpoints (D12) | the ERP endpoints PR |
 | `CONNECT_URL`, `CONNECT_KEY` | Sending WhatsApp through Houzs Connect (D18). While either is not set, none is sent. Set them only when Connect meets `docs/connect-contract.md` | the delivery man WhatsApp PR |
 

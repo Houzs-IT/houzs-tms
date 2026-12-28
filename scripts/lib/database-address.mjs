@@ -1,5 +1,6 @@
 const ADDRESS = /^postgres(?:ql)?:\/\/([^\s:@/?#]+):([^\s@/?#]+)@([^\s:@/?#,]+)(?::(\d{1,5}))?\/([^\s@/?#]+)(?:\?[^\s@#]*)?$/;
 const LOOPBACK = new Set(['localhost', '127.0.0.1']);
+const SUPABASE_POOLER = '.pooler.supabase.com';
 const TEST_HOST = '127.0.0.1';
 const TEST_DATABASE = 'houzs_tms_test';
 
@@ -24,6 +25,13 @@ export function databaseOptions(address) {
   if (texts === null) return null;
   const [username, password, database] = texts;
   return { host, port: Number(port ?? 5432), username, password, database, ssl: LOOPBACK.has(host) ? false : 'require' };
+}
+
+/** Whether the address is the Supabase pooler of this project. Only what the client connects with counts, never the password or what comes after `?`. */
+export function isPoolerOf(address, project) {
+  const options = databaseOptions(address);
+  if (options === null || project === '') return false;
+  return options.host.endsWith(SUPABASE_POOLER) && options.username.split('.').slice(1).join('.') === project;
 }
 
 /** The options for the database tests, which drop whole schemas: only their own database is accepted. */
