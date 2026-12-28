@@ -1,7 +1,7 @@
 import { isCancelAsked } from '../booking/cancel-words';
 import { hasCollected } from '../booking/has-collected';
 import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
-import { CourierStatus } from '../courier/courier';
+import { CourierStatus, type CourierCode } from '../courier/courier';
 import { timeWords } from '../courier/malaysia-time';
 import type { CompanyDatabase, InCompany } from '../db/client';
 import type { DeliveryOrderRow } from '../db/courier-orders';
@@ -33,8 +33,14 @@ export interface Scanned {
   message: string;
 }
 
+const nameOf = (courier: CourierCode | null): string => (courier === null ? 'The courier' : COURIER_NAMES[shownCourier(courier)]);
+
+/** What staff read when they pack a parcel of another warehouse. `warehouseName` is null when the ERP gave no answer. */
+export const packedElsewhere = (courier: CourierCode | null, warehouseName: string | null): string =>
+  `Packed. ${nameOf(courier)} collects it at ${warehouseName ?? 'another warehouse'}, so do not put it with the parcels here.`;
+
 function refusalOf(row: DeliveryOrderRow, events: StatusEventRow[]): Omit<Scanned, 'row'> | null {
-  const name = row.courier === null ? 'The courier' : COURIER_NAMES[shownCourier(row.courier)];
+  const name = nameOf(row.courier);
   if (row.doStatus === DoStatus.CANCELLED || row.courierStatus === CourierStatus.CANCELLED) {
     return { result: ScanOutcome.CANCELLED, message: `Do not give this parcel to ${name}. It is cancelled. Put it aside and tell Purchasing.` };
   }

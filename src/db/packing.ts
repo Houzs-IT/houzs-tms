@@ -14,10 +14,10 @@ export async function findParcelByTrackingNo(db: CompanyDatabase, companyId: num
 }
 
 /**
- * The parcels the courier has an order for and has not collected, the earliest pickup first, whatever day that is.
+ * The parcels whose DO shows that they wait for the courier, the earliest pickup first, whatever day that is.
  * One that is cancelled, or that staff asked to cancel, is left out. `warehouseId` is null for every warehouse.
  */
-export function findUncollectedParcels(db: CompanyDatabase, companyId: number, warehouseId: string | null): Promise<ParcelRow[]> {
+export function findWaitingParcels(db: CompanyDatabase, companyId: number, warehouseId: string | null): Promise<ParcelRow[]> {
   const parcels = companyParcels(db, companyId);
   const pickupFailed = codesOfProblem(ProblemStatus.PICKUP_FAILED).map(({ courier, statusCodes }) => and(eq(parcels.courier, courier), inArray(parcels.courierStatusCode, statusCodes)));
   return db
@@ -33,7 +33,7 @@ export function findUncollectedParcels(db: CompanyDatabase, companyId: number, w
       ),
     )
     .orderBy(asc(parcels.pickupSlotStart), asc(parcels.doNumber))
-    .prepare('uncollected_parcels')
+    .prepare('waiting_parcels')
     .execute();
 }
 

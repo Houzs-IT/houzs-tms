@@ -43,6 +43,7 @@ describe('POST /api/tms/parcels/scan', () => {
       200,
       {
         result: 'PACKED',
+        message: 'Packed. Put it with the parcels for pickup.',
         otherWarehouse: null,
         parcel: { doId: DO_1, doNumber: 'DO-1', soNumbers: ['SO-1'], parcelNo: 1, parcelCount: 1, customerName: 'Test Customer', items: [{ name: 'Pillow', quantity: 2 }], courier: 'SPX', trackingNo: SPX_NO, status: 'PACKED', statusLabel: 'Packed', packedByUserId: 42 },
       },
@@ -88,13 +89,15 @@ describe('POST /api/tms/parcels/scan', () => {
     expect(await savedDo(DO_1)).toEqual(before);
   });
 
-  it('knows from an earlier step that SPX collected it', async () => {
-    await addDraft(DO_1, BOOKED);
+  it('knows from an earlier step that SPX collected it, and the list knows it too', async () => {
+    await addDraft(DO_1, { ...BOOKED, ...FAILED_PICKUP });
+    await addDraft(DO_2, booked(2, FAILED_PICKUP));
     await owner`
       INSERT INTO tms.courier_status_events (company_id, delivery_order_id, courier_code, tracking_no, status_code, courier_status, occurred_at, received_at, source, raw)
-      VALUES (1, ${DO_1}, 'SPX', ${SPX_NO}, '2001', 'IN_TRANSIT', '2026-12-21T01:00:00Z', now(), 'WEBHOOK', '{}')`;
+      VALUES (1, ${DO_1}, 'SPX', ${SPX_NO}, '2001', 'IN_TRANSIT', '2026-12-21T00:00:00Z', now(), 'WEBHOOK', '{}')`;
     expect((await scan(erpWith({}))).json).toMatchObject({ result: 'COLLECTED' });
-    expect(await packedColumns()).toEqual({ status: 'BOOKED', at: null, by: null });
+    expect(await packedColumns()).toEqual({ status: 'PROBLEM', at: null, by: null });
+    expect(doIdsIn((await toPack(erpWith({}))).json['toPack'])).toEqual([DO_2]);
   });
 
   it('writes down the scan after a failed pickup, and the parcel stays red', async () => {
@@ -121,7 +124,11 @@ describe('POST /api/tms/parcels/scan', () => {
 
   it('packs a parcel of another warehouse too, and says whose it is', async () => {
     await addDraft(DO_1, BOOKED);
-    expect((await scan(erpWith({}), SPX_NO, { warehouseId: PG.toUpperCase() })).json).toMatchObject({ result: 'PACKED', otherWarehouse: { id: KL, code: 'KL', name: 'KL Warehouse' } });
+    expect((await scan(erpWith({}), SPX_NO, { warehouseId: PG.toUpperCase() })).json).toMatchObject({
+      result: 'PACKED',
+      message: 'Packed. SPX collects it at KL Warehouse, so do not put it with the parcels here.',
+      otherWarehouse: { id: KL, code: 'KL', name: 'KL Warehouse' },
+    });
     expect(await scans()).toMatchObject([{ warehouse_id: PG }]);
   });
 
@@ -134,7 +141,12 @@ describe('POST /api/tms/parcels/scan', () => {
   it('packs without the ERP, and leaves out what only the ERP knows', async () => {
     await addDraft(DO_1, { ...BOOKED, so_doc_no: 'SO-9' });
     const erp = erpWith({ lines: noAnswer, warehouses: noAnswer });
-    expect((await scan(erp, SPX_NO, { warehouseId: PG })).json).toMatchObject({ result: 'PACKED', otherWarehouse: { id: KL, code: null, name: null }, parcel: { items: null, soNumbers: ['SO-9'] } });
+    expect((await scan(erp, SPX_NO, { warehouseId: PG })).json).toMatchObject({
+      result: 'PACKED',
+      message: 'Packed. SPX collects it at another warehouse, so do not put it with the parcels here.',
+      otherWarehouse: { id: KL, code: null, name: null },
+      parcel: { items: null, soNumbers: ['SO-9'] },
+    });
   });
 
   it('is for Load or Courier manage only', async () => {
