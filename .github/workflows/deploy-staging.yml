@@ -32,14 +32,7 @@ jobs:
       - name: Refuse any database but staging
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
-        run: |
-          case "$MIGRATION_DATABASE_URL" in
-            *"$STAGING_DATABASE_PROJECT"*) ;;
-            *)
-              echo "::error::MIGRATION_DATABASE_URL is not set, or is not the staging database. Nothing was changed."
-              exit 1
-              ;;
-          esac
+        run: node scripts/check-staging-database.mjs
       - name: Run the migrations that have not run yet
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}

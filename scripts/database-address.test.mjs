@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { describe, it } from 'node:test';
-import { databaseOptions, testDatabaseOptions } from './lib/database-address.mjs';
+import { databaseOptions, isPoolerOf, testDatabaseOptions } from './lib/database-address.mjs';
 
 const SSL_REQUEST = 80_877_103;
 const NOT_VALID = 'MIGRATION_DATABASE_URL is not valid. Special characters in the password must be percent-encoded.\n';
@@ -141,5 +142,50 @@ describe('the guard of the database tests', () => {
     }
     server.close();
     assert.equal(connections, 0);
+  });
+});
+
+describe('the staging deploy only changes the staging database (D22)', () => {
+  const STAGING = 'stagingproject';
+  const pooler = 'aws-1-ap-southeast-1.pooler.supabase.com';
+  const stagingAddress = `postgres://postgres.${STAGING}:secret@${pooler}:5432/postgres`;
+  const refused = {
+    'production with the staging project after the ?': `postgres://postgres.production:secret@${pooler}:5432/postgres?application_name=${STAGING}`,
+    'production with the staging project in the password': `postgres://postgres.production:${STAGING}@${pooler}:5432/postgres`,
+    'production with the staging project as the database name': `postgres://postgres.production:secret@${pooler}:5432/${STAGING}`,
+    'a project whose name only starts the same': `postgres://postgres.${STAGING}2:secret@${pooler}:5432/postgres`,
+    'the direct address, which GitHub cannot reach': `postgres://postgres:secret@db.${STAGING}.supabase.co:5432/postgres`,
+    'another host': `postgres://postgres.${STAGING}:secret@pooler.supabase.com.example.com:5432/postgres`,
+    'no address': '',
+  };
+
+  it('accepts the pooler of the staging project, in both modes', () => {
+    assert.equal(isPoolerOf(stagingAddress, STAGING), true);
+    assert.equal(isPoolerOf(stagingAddress.replace(':5432', ':6543'), STAGING), true);
+  });
+
+  for (const [name, address] of Object.entries(refused)) {
+    it(`refuses ${name}`, () => {
+      assert.equal(isPoolerOf(address, STAGING), false);
+    });
+  }
+
+  it('refuses everything while no project is named', () => {
+    assert.equal(isPoolerOf(`postgres://postgres:secret@${pooler}:5432/postgres`, ''), false);
+  });
+
+  it('stops the workflow before the migrations, and never prints the address', async () => {
+    const check = (address) => runScript(['scripts/check-staging-database.mjs'], { MIGRATION_DATABASE_URL: address, STAGING_DATABASE_PROJECT: STAGING });
+    const [good, bad] = await Promise.all([check(stagingAddress), check(refused['production with the staging project after the ?'])]);
+    assert.equal(good.exitCode, 0);
+    assert.equal(bad.exitCode, 1);
+    assert.match(bad.stderr, /Nothing was changed/);
+    assert.doesNotMatch(good.stdout + good.stderr + bad.stdout + bad.stderr, /secret|production/);
+
+    const workflow = readFileSync('.github/workflows/deploy-staging.yml', 'utf8');
+    const checked = workflow.indexOf('run: node scripts/check-staging-database.mjs');
+    assert.ok(checked > 0 && checked < workflow.indexOf('run: npm run migrate'));
+    const deploys = workflow.match(/wrangler deploy.*/g);
+    assert.ok(deploys.length > 0 && deploys.every((line) => line.includes('--env staging')));
   });
 });
