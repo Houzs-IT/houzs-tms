@@ -784,13 +784,13 @@
         "operationId": "printLabels",
         "summary": "Get the AWB labels of up to 100 parcels",
         "tags": ["Parcels"],
-        "description": "For printing and printing again; nothing is changed or recorded. One press can give several files, because a file holds the labels of one courier and at most 30 of them. Open each file in the browser's print dialog, and show staff every parcel in notPrinted with its message. An id sent twice is printed once. Needs Courier view or Courier manage.",
+        "description": "For printing and printing again; nothing is changed or recorded. One press can give several files, because a file holds the labels of one courier and at most 30 of them. Open each file in the browser's print dialog, and show staff every parcel in notPrinted with its message. Where canPrintAnyway is true, also ask staff whether to print it anyway; on yes, send only those ids again with printAnyway true. An id sent twice is printed once. Needs Courier view or Courier manage.",
         "parameters": [
           { "name": "X-Company-Id", "in": "header", "required": false, "description": "Company ID or code (D9).", "schema": { "type": "string" } }
         ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrintLabelsRequest" }, "example": { "doIds": ["6f1c2a3e-0000-4000-8000-000000000001", "6f1c2a3e-0000-4000-8000-000000000002"] } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PrintLabelsRequest" }, "example": { "doIds": ["6f1c2a3e-0000-4000-8000-000000000001", "6f1c2a3e-0000-4000-8000-000000000002"], "printAnyway": false } } }
         },
         "responses": {
           "200": {
@@ -799,12 +799,12 @@
               "schema": { "$ref": "#/components/schemas/PrintLabelsResult" },
               "example": {
                 "files": [{ "courier": "SPX", "contentType": "application/pdf", "base64": "JVBERi0xLjQK", "doIds": ["6f1c2a3e-0000-4000-8000-000000000001"] }],
-                "notPrinted": [{ "doId": "6f1c2a3e-0000-4000-8000-000000000002", "doNumber": "DO-2612-0043", "message": "This parcel is cancelled, so it has no label." }]
+                "notPrinted": [{ "doId": "6f1c2a3e-0000-4000-8000-000000000002", "doNumber": "DO-2612-0043", "message": "This parcel is cancelled, so it has no label.", "canPrintAnyway": false }]
               }
             } }
           },
           "400": {
-            "description": "No ids, more than 100, an id that is not valid, or no company is picked.",
+            "description": "No ids, more than 100, an id that is not valid, no printAnyway, or no company is picked.",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" }, "example": { "error": "invalid_body", "message": "Send 1 to 100 parcels at a time." } } }
           },
           "401": { "$ref": "#/components/responses/SessionExpired" },
@@ -1808,8 +1808,11 @@
       },
       "PrintLabelsRequest": {
         "type": "object",
-        "required": ["doIds"],
-        "properties": { "doIds": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "format": "uuid" } } }
+        "required": ["doIds", "printAnyway"],
+        "properties": {
+          "doIds": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "format": "uuid" } },
+          "printAnyway": { "type": "boolean", "description": "False on the first press. True once staff chose to print parcels the ERP has not confirmed." }
+        }
       },
       "PrintLabelsResult": {
         "type": "object",
@@ -1821,10 +1824,11 @@
             "base64": { "type": "string", "contentEncoding": "base64", "description": "The file itself." },
             "doIds": { "type": "array", "items": { "type": "string", "format": "uuid" }, "description": "The parcels whose labels are in this file, in the order asked." }
           } } },
-          "notPrinted": { "type": "array", "items": { "type": "object", "required": ["doId", "doNumber", "message"], "properties": {
+          "notPrinted": { "type": "array", "items": { "type": "object", "required": ["doId", "doNumber", "message", "canPrintAnyway"], "properties": {
             "doId": { "type": "string", "format": "uuid" },
             "doNumber": { "type": ["string", "null"], "description": "Null when the company has no such postage DO." },
-            "message": { "type": "string", "description": "Words for staff." }
+            "message": { "type": "string", "description": "Words for staff." },
+            "canPrintAnyway": { "type": "boolean", "description": "True when the courier has the order but the ERP has not confirmed it, so the parcel may still be cancelled. Staff decide." }
           } } }
         }
       },

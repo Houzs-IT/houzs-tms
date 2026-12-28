@@ -3,13 +3,16 @@ import { Hono } from 'hono';
 import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
 import { chunksOf } from '../chunks';
-import { CompanyCouriers, shownCourier, type CourierBindings } from '../courier/company-couriers';
+import { COURIER_NAMES, CompanyCouriers, shownCourier, type CourierBindings, type ShownCourier } from '../courier/company-couriers';
 import { CourierErrorKind, CourierStatus, type Courier, type CourierCode, type Labels } from '../courier/courier';
 import { parsedJson } from '../courier/json';
+import { malaysiaDate } from '../courier/malaysia-time';
 import { companyDatabase } from '../db/client';
 import { findDeliveryOrders, type DeliveryOrderRow } from '../db/courier-orders';
 import { PostgresFakeOrderStore } from '../db/fake-courier-store';
 import { DoStatus } from '../db/schema';
+import { ErpCalls } from '../erp/calls';
+import { erpClientFrom, type ErpClient } from '../erp/client';
 import type { ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readLabelRequest } from './labels-body';
@@ -24,13 +27,27 @@ interface BookedDo {
   courier: CourierCode;
 }
 
-function bookedDo(row: DeliveryOrderRow | undefined): BookedDo | { reason: string } {
-  if (row === undefined) return { reason: 'This delivery order was not found.' };
+interface NoLabel {
+  reason: string;
+  canPrintAnyway: boolean;
+}
+
+const noLabel = (reason: string): NoLabel => ({ reason, canPrintAnyway: false });
+
+const noLabelFrom = (reason: string | undefined): NoLabel | null => (reason === undefined ? null : noLabel(reason));
+
+const notConfirmedByErp = (courier: CourierCode): NoLabel => ({
+  reason: `${COURIER_NAMES[shownCourier(courier)]} has this order, but the ERP is not updated yet. If the ERP says the goods are gone, this parcel will be cancelled.`,
+  canPrintAnyway: true,
+});
+
+function bookedDo(row: DeliveryOrderRow | undefined, printAnyway: boolean): BookedDo | NoLabel {
+  if (row === undefined) return noLabel('This delivery order was not found.');
   const { id, doStatus, courierStatus, courier, trackingNo, courierOrderRef } = row;
-  if (doStatus === DoStatus.CANCELLED || courierStatus === CourierStatus.CANCELLED) return { reason: 'This parcel is cancelled, so it has no label.' };
-  if (courier !== null && trackingNo !== null) return { doId: id, trackingNo, courier };
-  if (courierOrderRef !== null) return { reason: 'The courier has not confirmed this order yet. Please try again in a few minutes.' };
-  return { reason: 'This parcel has no tracking number yet. Book it with the courier first.' };
+  if (doStatus === DoStatus.CANCELLED || courierStatus === CourierStatus.CANCELLED) return noLabel('This parcel is cancelled, so it has no label.');
+  if (courier !== null && trackingNo !== null) return doStatus === DoStatus.DRAFT && !printAnyway ? notConfirmedByErp(courier) : { doId: id, trackingNo, courier };
+  if (courierOrderRef !== null) return noLabel('The courier has not confirmed this order yet. Please try again in a few minutes.');
+  return noLabel('This parcel has no tracking number yet. Book it with the courier first.');
 }
 
 function logForIt(courier: CourierCode, parcels: BookedDo[], failures: Labels['failures']): void {
@@ -45,6 +62,21 @@ function logForIt(courier: CourierCode, parcels: BookedDo[], failures: Labels['f
   }
 }
 
+const systemFailureIn = (failures: Labels['failures']) => failures.find(({ failure }) => failure.kind === CourierErrorKind.SYSTEM)?.failure.message ?? null;
+
+async function ringIt(erp: ErpClient, companyId: number, failed: Map<ShownCourier, string>): Promise<void> {
+  const today = malaysiaDate(new Date());
+  const rings = [...failed].map(([courier, reason]) => {
+    const name = COURIER_NAMES[courier];
+    return erp.alertCreateFailed({
+      title: `${name} labels cannot be printed`,
+      body: `Staff cannot print ${name} labels. ${reason}`,
+      dedupeKey: `LABELS_FAILED:${String(companyId)}:${courier}:${today}`,
+    });
+  });
+  await Promise.all(rings);
+}
+
 async function labelsFrom(courier: Courier, parcels: BookedDo[]) {
   const { file, failures } = await courier.labels(parcels.map(({ trackingNo }) => trackingNo));
   logForIt(courier.code, parcels, failures);
@@ -55,12 +87,12 @@ async function labelsFrom(courier: Courier, parcels: BookedDo[]) {
     return reason === undefined ? [] : [{ doId, reason }];
   });
   const files = file === null ? [] : [{ courier: shownCourier(courier.code), contentType: file.contentType, base64: Buffer.from(file.bytes).toString('base64'), doIds }];
-  return { files, refused };
+  return { files, refused, courier: shownCourier(courier.code), systemFailure: systemFailureIn(failures) };
 }
 
 async function labelsOf(couriers: CompanyCouriers, code: CourierCode, parcels: BookedDo[]) {
   const courier = couriers.withCode(code);
-  if (courier === null) return [{ files: [], refused: parcels.map(({ doId }) => ({ doId, reason: NOT_AVAILABLE })) }];
+  if (courier === null) return [{ files: [], refused: parcels.map(({ doId }) => ({ doId, reason: NOT_AVAILABLE })), courier: shownCourier(code), systemFailure: null }];
   return Promise.all(chunksOf(parcels, courier.limits.maxLabelsPerFile).map((batch) => labelsFrom(courier, batch)));
 }
 
@@ -79,18 +111,21 @@ labelRoutes.post('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
 
   const found = await inCompany((db) => findDeliveryOrders(db, companyId, reading.doIds));
   const rows = new Map(found.map((row) => [row.id, row]));
-  const checked = reading.doIds.map((doId) => ({ doId, parcel: bookedDo(rows.get(doId)) }));
+  const checked = reading.doIds.map((doId) => ({ doId, parcel: bookedDo(rows.get(doId), reading.printAnyway) }));
   const byCourier = Map.groupBy(
     checked.flatMap(({ parcel }) => ('reason' in parcel ? [] : [parcel])),
     ({ courier }) => courier,
   );
   const answers = (await Promise.all([...byCourier].map(([code, parcels]) => labelsOf(couriers, code, parcels)))).flat();
+  const failed = new Map(answers.flatMap(({ courier, systemFailure }) => (systemFailure === null ? [] : [[courier, systemFailure]])));
+  const erp = erpClientFrom(c.env, { companyId, actingUser: String(c.get('user').uid) }, new ErpCalls());
+  if (erp !== null) await ringIt(erp, companyId, failed);
   const reasons = new Map(answers.flatMap(({ refused }) => refused.map(({ doId, reason }) => [doId, reason])));
   return c.json({
     files: answers.flatMap(({ files }) => files),
     notPrinted: checked.flatMap(({ doId, parcel }) => {
-      const message = 'reason' in parcel ? parcel.reason : reasons.get(doId);
-      return message === undefined ? [] : [{ doId, doNumber: rows.get(doId)?.doNumber ?? null, message }];
+      const refusal = 'reason' in parcel ? parcel : noLabelFrom(reasons.get(doId));
+      return refusal === null ? [] : [{ doId, doNumber: rows.get(doId)?.doNumber ?? null, message: refusal.reason, canPrintAnyway: refusal.canPrintAnyway }];
     }),
   });
 });

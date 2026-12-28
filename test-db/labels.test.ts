@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import spec from '../contracts/tms.openapi.json';
 import { COMPANY_2990 } from '../test/auth/passes';
+import { malaysiaDate } from '../src/courier/malaysia-time';
 import { SpxStandIn, TEST_ACCOUNT } from '../test/courier/spx-stand-in';
-import { addDraft, addManyDrafts, call, DO_1, DO_2, DO_3, erpWith, MADE_AT, owner, resetTables } from './booking-helpers';
+import { addDraft, addManyDrafts, call, DO_1, DO_2, DO_3, type Erp, erpWith, MADE_AT, noAnswer, owner, resetTables } from './booking-helpers';
 
 interface PrintedFile {
   courier: string;
@@ -13,7 +14,7 @@ interface PrintedFile {
 
 interface Printed {
   files: PrintedFile[];
-  notPrinted: { doId: string; doNumber: string | null; message: string }[];
+  notPrinted: { doId: string; doNumber: string | null; message: string; canPrintAnyway: boolean }[];
 }
 
 const NOT_AVAILABLE = 'Courier is not available yet, please contact IT.';
@@ -42,7 +43,10 @@ const fakeOrder = (n: number, ...statusCodes: string[]) => ({
 
 const addFakeOrders = (...orders: ReturnType<typeof fakeOrder>[]) => owner`INSERT INTO tms.fake_courier_orders ${owner(orders)}`;
 
-const press = (doIds: string[], options: { companyId?: number; settings?: object; capabilities?: string[] }) => call('POST', '/parcels/labels', { erp: erpWith({}), body: { doIds }, ...options });
+const press = (doIds: string[], options: { companyId?: number; settings?: object; capabilities?: string[]; printAnyway?: boolean; erp?: Erp }) => {
+  const { printAnyway = false, erp = erpWith({}), ...others } = options;
+  return call('POST', '/parcels/labels', { erp, body: { doIds, printAnyway }, ...others });
+};
 
 async function print(doIds: string[], settings: object = {}): Promise<Printed> {
   const { status, json } = await press(doIds, { settings });
@@ -92,18 +96,39 @@ describe('POST /api/tms/parcels/labels', () => {
     const { files, notPrinted } = await print([...asked, DO_1, DO_2, DO_3]);
     expect(files.map(({ doIds }) => doIds)).toEqual([[good]]);
     expect(notPrinted).toEqual([
-      { doId: drafted, doNumber: 'DO-1', message: 'This parcel has no tracking number yet. Book it with the courier first.' },
-      { doId: unconfirmed, doNumber: 'DO-2', message: 'The courier has not confirmed this order yet. Please try again in a few minutes.' },
-      { doId: cancelledDo, doNumber: 'DO-3', message: CANCELLED },
-      { doId: cancelledOrder, doNumber: 'DO-4', message: CANCELLED },
-      { doId: unknownToCourier, doNumber: 'DO-5', message: 'The courier has no parcel with this tracking number.' },
-      ...[DO_1, DO_2, DO_3].map((doId) => ({ doId, doNumber: null, message: 'This delivery order was not found.' })),
+      { doId: drafted, doNumber: 'DO-1', message: 'This parcel has no tracking number yet. Book it with the courier first.', canPrintAnyway: false },
+      { doId: unconfirmed, doNumber: 'DO-2', message: 'The courier has not confirmed this order yet. Please try again in a few minutes.', canPrintAnyway: false },
+      { doId: cancelledDo, doNumber: 'DO-3', message: CANCELLED, canPrintAnyway: false },
+      { doId: cancelledOrder, doNumber: 'DO-4', message: CANCELLED, canPrintAnyway: false },
+      { doId: unknownToCourier, doNumber: 'DO-5', message: 'The courier has no parcel with this tracking number.', canPrintAnyway: false },
+      ...[DO_1, DO_2, DO_3].map((doId) => ({ doId, doNumber: null, message: 'This delivery order was not found.', canPrintAnyway: false })),
     ]);
   });
 
   it('answers without a file when no parcel has a label', async () => {
     await addDraft(DO_1, {});
     expect(await print([DO_1])).toMatchObject({ files: [], notPrinted: [{ doId: DO_1 }] });
+  });
+
+  describe('for a parcel the courier has but the ERP has not confirmed', () => {
+    beforeEach(async () => {
+      await addDraft(DO_1, booked(1));
+      await addDraft(DO_2, { ...booked(2), status: 'DRAFT' });
+      await addDraft(DO_3, { ...booked(3), status: 'DRAFT', courier_status: 'CANCELLED' });
+      await addFakeOrders(fakeOrder(1, 'PENDING_PICKUP'), fakeOrder(2, 'PENDING_PICKUP'), fakeOrder(3, 'PENDING_PICKUP'));
+    });
+
+    it('tells staff how things stand and lets them choose, and prints the others', async () => {
+      const { files, notPrinted } = await print([DO_1, DO_2]);
+      expect(files.map(({ doIds }) => doIds)).toEqual([[DO_1]]);
+      const message = 'SPX has this order, but the ERP is not updated yet. If the ERP says the goods are gone, this parcel will be cancelled.';
+      expect(notPrinted).toEqual([{ doId: DO_2, doNumber: 'DO-2', message, canPrintAnyway: true }]);
+    });
+
+    it('prints it when staff choose to, but never a cancelled one', async () => {
+      const { json } = await press([DO_2, DO_3], { printAnyway: true });
+      expect(json).toMatchObject({ files: [{ doIds: [DO_2] }], notPrinted: [{ doId: DO_3, message: CANCELLED, canPrintAnyway: false }] });
+    });
   });
 
   it('splits 31 parcels into two files, because one holds 30', async () => {
@@ -142,14 +167,40 @@ describe('POST /api/tms/parcels/labels', () => {
       vi.stubGlobal('fetch', () => Promise.reject(new Error('connection lost')));
       const { files, notPrinted } = await print([DO_1, DO_2], SPX_KEYS);
       expect(files.map(({ doIds }) => doIds)).toEqual([[DO_1]]);
-      expect(notPrinted).toEqual([{ doId: DO_2, doNumber: 'DO-2', message: 'SPX did not answer in time or could not be reached.' }]);
+      expect(notPrinted).toEqual([{ doId: DO_2, doNumber: 'DO-2', message: 'SPX did not answer in time or could not be reached.', canPrintAnyway: false }]);
       expect(log).toHaveBeenCalledWith({ event: 'labels-failed', courier: 'SPX', rawCode: null, reason: 'SPX did not answer in time or could not be reached.', doIds: [DO_2] });
+    });
+
+    it('rings IT for a system failure with one key a day, and still answers when the bell does not ring', async () => {
+      vi.stubGlobal('fetch', () => Promise.reject(new Error('connection lost')));
+      const erp = erpWith({});
+      await press([DO_1, DO_2], { settings: SPX_KEYS, erp });
+      expect(erp.alerts()).toEqual([
+        {
+          kind: 'CREATE_FAILED',
+          title: 'SPX labels cannot be printed',
+          body: 'Staff cannot print SPX labels. SPX did not answer in time or could not be reached.',
+          dedupeKey: `LABELS_FAILED:1:SPX:${malaysiaDate(new Date())}`,
+        },
+      ]);
+      expect((await press([DO_1, DO_2], { settings: SPX_KEYS, erp: erpWith({ alert: noAnswer }) })).status).toBe(200);
+      expect((await press([DO_1, DO_2], { settings: { ...SPX_KEYS, HOUZS_ERP: undefined } })).status).toBe(200);
+    });
+
+    it('does not ring IT for a parcel that staff can sort out', async () => {
+      const spx = new SpxStandIn();
+      spx.replies.set('batch_get_shipping_label', () => Response.json({ ret_code: 0, data: { awb_link: '', fail_list: [{ ret_code: 13251, tracking_no: 'SPXMY000000000002' }] } }));
+      vi.stubGlobal('fetch', spx.fetch);
+      const erp = erpWith({});
+      const { json } = await press([DO_2], { settings: SPX_KEYS, erp });
+      expect(json).toMatchObject({ files: [], notPrinted: [{ doId: DO_2, message: 'SPX has no parcel with this number.' }] });
+      expect(erp.alerts()).toEqual([]);
     });
 
     it('still prints the others when one courier is not set up', async () => {
       const { files, notPrinted } = await print([DO_1, DO_2]);
       expect(files.map(({ doIds }) => doIds)).toEqual([[DO_1]]);
-      expect(notPrinted).toEqual([{ doId: DO_2, doNumber: 'DO-2', message: NOT_AVAILABLE }]);
+      expect(notPrinted).toEqual([{ doId: DO_2, doNumber: 'DO-2', message: NOT_AVAILABLE, canPrintAnyway: false }]);
     });
   });
 
@@ -173,6 +224,6 @@ describe('POST /api/tms/parcels/labels', () => {
     expect(Object.keys(files[0] ?? {}).toSorted()).toEqual(fileList.items.required.toSorted());
     expect(Object.keys(notPrinted[0] ?? {}).toSorted()).toEqual(refusedList.items.required.toSorted());
     const { example } = spec.paths['/parcels/labels'].post.requestBody.content['application/json'];
-    expect((await press(example.doIds, {})).status).toBe(200);
+    expect((await call('POST', '/parcels/labels', { erp: erpWith({}), body: example })).status).toBe(200);
   });
 });

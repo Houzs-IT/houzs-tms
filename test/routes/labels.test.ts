@@ -17,10 +17,11 @@ describe('POST /api/tms/parcels/labels without a database', () => {
   });
 
   it.each<[string, unknown, string]>([
-    ['no list', {}, 'Send 1 to 100 parcels at a time.'],
-    ['an empty list', { doIds: [] }, 'Send 1 to 100 parcels at a time.'],
-    ['101 parcels', { doIds: Array.from({ length: 101 }, () => DO_ID) }, 'Send 1 to 100 parcels at a time.'],
-    ['ids that are not ids', { doIds: [DO_ID, 'DO-1', 7] }, 'Parcel 2: The delivery order id is not valid. Parcel 3: The delivery order id is not valid.'],
+    ['no list', { printAnyway: false }, 'Send 1 to 100 parcels at a time.'],
+    ['an empty list', { doIds: [], printAnyway: false }, 'Send 1 to 100 parcels at a time.'],
+    ['101 parcels', { doIds: Array.from({ length: 101 }, () => DO_ID), printAnyway: false }, 'Send 1 to 100 parcels at a time.'],
+    ['ids that are not ids', { doIds: [DO_ID, 'DO-1', 7], printAnyway: false }, 'Parcel 2: The delivery order id is not valid. Parcel 3: The delivery order id is not valid.'],
+    ['no choice about unconfirmed parcels', { doIds: [DO_ID] }, 'printAnyway must be true or false.'],
   ])('refuses %s before it opens the database', async (_label, body, message) => {
     const response = await print(body);
     expect(response.status).toBe(400);
@@ -28,7 +29,7 @@ describe('POST /api/tms/parcels/labels without a database', () => {
   });
 
   it('says courier is not available yet while the database is not set up', async () => {
-    const response = await print({ doIds: [DO_ID] });
+    const response = await print({ doIds: [DO_ID], printAnyway: false });
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: 'database_not_configured', message: 'Courier is not available yet, please contact IT.' });
   });
