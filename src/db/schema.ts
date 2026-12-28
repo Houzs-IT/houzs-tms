@@ -184,6 +184,31 @@ export const scanLog = tms.table('courier_scan_log', {
   createdAt: instant('created_at').notNull().defaultNow(),
 });
 
+/** The address of an SO's tracking page (D21). A revoked one stops working. */
+export const trackingLinks = tms.table('tracking_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  soNumber: text('so_doc_no').notNull(),
+  code: text('code').notNull(),
+  createdAt: instant('created_at').notNull().defaultNow(),
+  revokedAt: instant('revoked_at'),
+});
+
+/** One row for each SO of a collected parcel, with the WhatsApp of the link to the customer (D21). `whatsappNextTryAt` is set while it is still to be sent. A parcel whose SO was told already has no phone, status or next try. */
+export const trackingLinkSends = tms.table('tracking_link_sends', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  trackingLinkId: uuid('tracking_link_id').notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  whatsappPhone: text('whatsapp_phone'),
+  whatsappMessageId: text('whatsapp_message_id'),
+  whatsappStatus: whatsappSendStatus('whatsapp_status'),
+  whatsappError: text('whatsapp_error'),
+  whatsappSentAt: instant('whatsapp_sent_at'),
+  whatsappNextTryAt: instant('whatsapp_next_try_at'),
+  createdAt: instant('created_at').notNull().defaultNow(),
+});
+
 /** One press of the booking button (D24). `results` holds the DOs that are done, and it is finished once all are. */
 export const bookingJobs = tms.table('booking_jobs', {
   id: uuid('id').primaryKey().defaultRandom(),

@@ -17,6 +17,19 @@ const OUR_LABELS: Record<CourierStatus, string> = {
   [CourierStatus.CANCELLED]: 'Cancelled',
 };
 
+const CUSTOMER_LABELS: Record<CourierStatus, string> = {
+  [CourierStatus.BOOKED]: 'Preparing',
+  [CourierStatus.PACKED]: 'Packed',
+  [CourierStatus.IN_TRANSIT]: 'On the way',
+  [CourierStatus.DELIVERING]: 'Out for delivery',
+  [CourierStatus.DELIVERED]: 'Delivered',
+  [CourierStatus.PROBLEM]: 'Delivery delayed. Our staff will contact you.',
+  [CourierStatus.CANCELLED]: 'Cancelled',
+};
+
+/** The words a customer sees. They never say what went wrong with a parcel (owner, 2026-12-28). */
+export const customerLabel = (status: CourierStatus): string => CUSTOMER_LABELS[status];
+
 /** Each courier with its own codes for this problem. */
 export function codesOfProblem(problem: ProblemStatus): { courier: CourierCode; statusCodes: string[] }[] {
   return Object.values(CourierCode).map((courier) => ({

@@ -13,6 +13,7 @@ export interface ConnectBindings {
 /** The messages Connect sends for the TMS, by the name of the flow in Connect. */
 export enum ConnectFlow {
   PARCEL_PACKED = 'Courier Parcel Packed',
+  TRACKING_LINK = 'Courier Tracking Link',
 }
 
 /** One WhatsApp. Connect never sends the same `requestId` twice. */

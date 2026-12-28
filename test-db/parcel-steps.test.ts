@@ -11,7 +11,7 @@ const BOOKED = { status: 'LOADED', courier_code: 'SPX', courier_order_ref: 'DO-1
 
 const askTms = (ids: string, { key = `Bearer ${KEY}`, companyId = '1', settings = {} }: { key?: string; companyId?: string; settings?: object } = {}) => {
   const request = new Request(`http://tms.internal/internal/erp/parcel-steps?ids=${ids}`, { headers: { Authorization: key, 'X-Company-Id': companyId } });
-  return new ErpInternalEntrypoint(createExecutionContext(), { HYPERDRIVE, ERP_SERVICE_TOKEN: KEY, ...settings }).fetch(request);
+  return new ErpInternalEntrypoint(createExecutionContext(), { HYPERDRIVE, ERP_SERVICE_TOKEN: KEY, COMPANIES: [], ...settings }).fetch(request);
 };
 
 const parcelsIn = async (response: Response) => {
@@ -47,13 +47,14 @@ describe("GET /internal/erp/parcel-steps, for the ERP's server only (D10)", () =
         trackingNo: SPX_NO,
         status: 'PROBLEM',
         statusLabel: 'On Hold',
+        customerLabel: 'Delivery delayed. Our staff will contact you.',
         statusAt: '2026-12-22T01:00:00.000Z',
         bookedAt: '2026-12-20T01:00:00.000Z',
         expectedDelivery: { from: '2026-12-23', to: '2026-12-24' },
         steps: [
-          { status: 'IN_TRANSIT', statusLabel: 'In Transit', at: '2026-12-21T01:00:00.000Z' },
-          { status: 'IN_TRANSIT', statusLabel: 'In Transit', at: '2026-12-21T05:00:00.000Z' },
-          { status: 'PROBLEM', statusLabel: 'On Hold', at: '2026-12-22T01:00:00.000Z' },
+          { status: 'IN_TRANSIT', statusLabel: 'In Transit', customerLabel: 'On the way', at: '2026-12-21T01:00:00.000Z' },
+          { status: 'IN_TRANSIT', statusLabel: 'In Transit', customerLabel: 'On the way', at: '2026-12-21T05:00:00.000Z' },
+          { status: 'PROBLEM', statusLabel: 'On Hold', customerLabel: 'Delivery delayed. Our staff will contact you.', at: '2026-12-22T01:00:00.000Z' },
         ],
       },
     ]);
