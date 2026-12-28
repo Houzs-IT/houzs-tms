@@ -112,9 +112,10 @@ export interface StatusUpdate {
   raw: unknown;
 }
 
-/** A status that was looked up. `occurredAt` is null when the courier does not say when. */
+/** A status that was looked up. `occurredAt` is null when the courier does not say when. `isTimeExact` is false when it is only the time of the status before it. */
 export interface FoundStatus extends Omit<StatusUpdate, 'occurredAt'> {
   occurredAt: Date | null;
+  isTimeExact: boolean;
 }
 
 /** What the courier says an order was made with. Each is null when it does not say. `pickupDate` is the day in Malaysia, as `2026-12-24`. */

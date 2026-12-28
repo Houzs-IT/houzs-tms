@@ -226,6 +226,19 @@ describe('SPX history, fees and labels', () => {
     expect(await booked()).toEqual({ pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null });
   });
 
+  it('gives the current status the time of the last route when it has none of its own, and says so', async () => {
+    const { spx, courier } = setUp();
+    const routes = [
+      { status_code: '2006', timestamp: 100 },
+      { status_code: '3001', timestamp: 1_798_041_600_000 },
+    ];
+    spx.replies.set('batch_search_order', tracked({ status_code: '3001', routes }));
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))?.history).toMatchObject([
+      { statusCode: '2006', occurredAt: new Date(100_000), isTimeExact: true },
+      { statusCode: '3001', occurredAt: new Date(100_000), isTimeExact: false },
+    ]);
+  });
+
   it('puts the current status last when two routes have the same time', async () => {
     const routes = [
       { status_code: '4001', timestamp: 100 },
@@ -334,6 +347,7 @@ describe('SPX webhook', () => {
     ['is not an object', ['x']],
     ['has no order', { tracking_no: 'T1', status_code: '2001', timestamp: 100 }],
     ['has a status without a time', { order_id: 'REF-1', tracking_no: 'T1', status_code: '2001' }],
+    ['has a time that is not in seconds', { order_id: 'REF-1', tracking_no: 'T1', status_code: '2001', timestamp: 1_798_041_600_000 }],
   ])('calls a signed message that %s UNREADABLE', async (_label, body) => {
     const push = signedPush(body as Record<string, unknown>);
     expect(await setUp().courier.readStatusPush(push)).toEqual({ outcome: PushOutcome.UNREADABLE });

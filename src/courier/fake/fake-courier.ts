@@ -162,7 +162,7 @@ export class FakeCourier implements Courier {
     const lookUp = async (id: string): Promise<Answer<FoundParcel | null>> => {
       const order = await this.#store.find(by, id);
       if (order === null) return ok(null);
-      const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, raw: entry }));
+      const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, isTimeExact: true, raw: entry }));
       const booked = { pickupDate: order.pickupDate, weightG: order.weightG, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
       return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, expected: expectedDelivery(order), history });
     };

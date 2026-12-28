@@ -97,13 +97,15 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
 
 - The same status twice is kept twice, so staff see every step (owner, 2026-12-28). The bell still rings once for each DO and code, and the ERP is still told once.
+  - The status of the DO says what the ERP knows already. A step that tells it nothing new, such as a hub scan after the pickup, never calls the ERP.
   - A bell that did not ring is tried again by the timer. A problem whose bell has not rung when the parcel is delivered or cancelled rings no more.
-  - IT hears once for each company about a code nobody knows, whichever DO brings it.
+  - IT hears once for each company about a code nobody knows, whichever DO brings it. That bell does not count for staff: once the code means a problem, they get their own.
+  - The timer rings in a new order in every run, so a bell that the ERP always refuses never keeps the others waiting for good.
 - The DO shows the days between which the courier expects to deliver, as Malaysian days. A message about an older status never replaces them, and neither does a courier that does not say.
 
 - An older status, by the courier's time, is kept as a record and never replaces a newer one on the DO (owner, 2026-12-24).
   - A cancel always counts, whatever its time (owner, 2026-12-24).
-  - When the courier does not say when, the status time on the DO stays empty. The TMS never fills in its own time, so a later status is never held back (owner, 2026-12-24). Such a status replaces only BOOKED, or another one without a time, and is not kept as a record, because a record needs a time.
+  - When the courier does not say when, the status time on the DO stays empty. The TMS never fills in its own time, so a later status is never held back (owner, 2026-12-24). Such a status replaces only BOOKED, or another one without a time, and is not kept as a record, because a record needs a time. When the ERP must hear it, the DO shows that the ERP is behind until the ERP has it.
 - Whether the courier has collected a parcel is read from all its statuses, because the last code can be one we do not know (owner, 2026-12-24).
 - "The ERP has it" and "its alerts and messages are sent" are recorded apart. The ERP step closes only the statuses it was told of; one that arrives meanwhile stays open (owner, 2026-12-24).
 
@@ -297,7 +299,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
 - Each company sets the interval itself, from 15 minutes to 24 hours, with `statusCheckMinutes` (owner, 2026-12-28). A check counts as due 5 minutes early, because the cron never fires at the exact second.
-- Each check asks only about parcels not yet DELIVERED or CANCELLED. A DO that someone is working on is left for the next check.
+- Each check asks only about parcels not yet DELIVERED or CANCELLED. A DO that someone is working on is left for the next check, and so is one that cannot be saved, which is logged.
 - Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
   - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
   - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
@@ -328,7 +330,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - When the courier answers a cancel with an error of its own, IT hears it by the bell the first time, once for each DO, with the courier's words (owner, 2026-12-24). After that only the log says so, while the TMS goes on trying. When the courier has answered yes or no, IT hears that too. That last bell is tried once; when it does not ring, only the log says so.
   - The ERP's screen waits 45 seconds for the answer, so what the TMS answers after 40 seconds counts as not read: the bell tells staff that the parcel was not cancelled (owner, 2026-12-24). It rings for each press that failed, so the text names the time.
   - "Not cancelled" is never replaced by something else that staff must know about the DO, such as another pickup day or an ERP that refuses the pickup. They read both (owner, 2026-12-24).
-  - When the courier has cancelled but the ERP refuses to cancel the DO, for example because it has an invoice, staff read the ERP's reason on the red row and in the answer. When nobody waits, the ERP's bell tells them, once for each DO. Every run asks the ERP again, so the DO is cancelled once the reason is gone, and staff can also press Cancel again.
+  - When the courier has cancelled but the ERP refuses to cancel the DO, for example because it has an invoice, staff read the ERP's reason on the red row and in the answer. When the TMS cancelled by itself, they also read why. When nobody waits, the ERP's bell tells them, once for each DO. Every run asks the ERP again, so the DO is cancelled once the reason is gone, and staff can also press Cancel again.
   - Cancels that wait for the ERP never use up the calls that new parcels need for their confirmation (owner, 2026-12-24).
   - The request is on the DO before the courier hears it: `courier_cancelled_by` and `courier_cancel_reason` are filled, and `courier_cancelled_at` is empty until the courier has cancelled. They are emptied when it is not cancelled.
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
@@ -401,7 +403,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
     - The address is `/api/tms/webhooks/spx`, and the queue is `houzs-tms-status`, with `-staging` behind it on staging. The queue only says which message to work on.
     - A signed message that cannot be read, or that belongs to no company, gets its 200 too and is logged. A wrong signature gets 401, and nothing of it is kept.
     - When the queue does not take the message, it is worked on right away. What is still open after 15 minutes is done by the timer (D19).
-    - For a message about a DO whose create reply was lost, the TMS first asks the courier for the order. A message about another tracking number than the DO has is logged and put aside.
+    - For a message about a DO whose create reply was lost, the TMS first asks the courier for the order. When the courier does not show it and the DO was given up, the message itself is the proof: the DO gets that order, if its number matches and the TMS did try to make the order. A message about another tracking number than the DO has is logged and put aside.
     - The ERP records these calls as `system:webhook`.
   - Several DOs are always locked in the order of their ids, so two people never block each other.
 - Booking in the background (owner, 2026-12-23):
@@ -475,6 +477,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's create call contradicts itself on the customer's state and city: its table makes them mandatory, its note asks to leave them out, and its example sends them empty. The adapter leaves them out. Does SPX accept that? | test first when the SPX key arrives (spx-21) |
 | SPX's pages do not show a Malaysian pickup slot, its webhook headers, or the exact error for a parcel already cancelled or not charged yet. The adapter follows the Thai examples and looks the parcel up when unsure. | test when the SPX key arrives (spx-19 to 21) |
 | SPX's Update Order page says the pickup time and sender can change until pickup. Its older flowchart is stricter: those only until the pickup is assigned, after the pickup only COD and the customer's phone and at most 3 times, and nothing once the parcel has reached the destination branch. SPX also does not say whether a postcode or the parcel value can change, or whether the return address and COD survive a change. | test when the SPX key arrives, before the TMS can change an order |
+| SPX's route list may not hold the current status yet. The TMS then gives that status the time of the last route, and leaves it out when a message about it is saved already. When the message comes after that, staff see the step twice. Does SPX do this? | test when the SPX key arrives (spx-21) |
 | SPX's pages do not name the unit of the expected delivery days (`edd_min`, `edd_max`). The TMS reads them as Unix seconds, like the other times. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |

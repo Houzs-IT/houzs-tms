@@ -2,7 +2,8 @@ import type { BookingContext } from '../booking/context';
 import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
 import { timeWords } from '../courier/malaysia-time';
 import { statusLabel } from '../courier/status-label';
-import { findStatusesToTell, markEventNotified, type StatusToTell } from '../db/status-events';
+import { findStatusesToTell, markEventsNotified, type StatusToTell } from '../db/status-events';
+import { shuffled } from '../shuffled';
 
 function ring({ erp, companyId }: BookingContext, told: StatusToTell): Promise<boolean> {
   const { doId, doNumber, soNumber, courier, status, statusCode, occurredAt } = told;
@@ -23,25 +24,32 @@ function ring({ erp, companyId }: BookingContext, told: StatusToTell): Promise<b
   });
 }
 
+const bellOf = ({ status, doId, courier, statusCode }: StatusToTell) => (status === null ? `${courier}:${statusCode}` : `${doId}:${statusCode}`);
+
 /**
  * Rings the bell for each problem, once for each DO and code, and tells IT once about a code nobody knows (D5). `doIds` is null for the whole company.
- * A bell that did not ring stays for the next run. After one that failed, no other of its kind is tried in this run, because it would fail too.
+ * A bell that did not ring stays for the next run. After one that failed, no other of its kind is tried in this run, because it would fail too. The order is a new one each time, so a bell the ERP always refuses never keeps the rest waiting for good.
  */
 export async function ringStatusBells(context: BookingContext, doIds: string[] | null): Promise<void> {
   const { inCompany, companyId, erp } = context;
-  const rung = new Set<string>();
   const failedKinds = new Set<boolean>();
-  for (const told of await inCompany((db) => findStatusesToTell(db, companyId, doIds))) {
-    const isUnknown = told.status === null;
-    const about = isUnknown ? `${told.courier}:${told.statusCode}` : `${told.doId}:${told.statusCode}`;
-    if (!told.isHeard && !rung.has(about)) {
+  const bells = Map.groupBy(await inCompany((db) => findStatusesToTell(db, companyId, doIds)), bellOf);
+  for (const statuses of shuffled([...bells.values()])) {
+    const unheard = statuses.find(({ isHeard }) => !isHeard);
+    if (unheard !== undefined) {
+      const isUnknown = unheard.status === null;
       if (failedKinds.has(isUnknown) || !erp.hasRoomFor(1)) continue;
-      if (!(await ring(context, told))) {
+      if (!(await ring(context, unheard))) {
         failedKinds.add(isUnknown);
         continue;
       }
-      rung.add(about);
     }
-    await inCompany((db) => markEventNotified(db, companyId, told.id));
+    await inCompany((db) =>
+      markEventsNotified(
+        db,
+        companyId,
+        statuses.map(({ id }) => id),
+      ),
+    );
   }
 }

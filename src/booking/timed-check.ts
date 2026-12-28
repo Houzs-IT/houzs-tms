@@ -5,6 +5,7 @@ import { findLeftPushIds } from '../db/courier-pushes';
 import { ErpCalls } from '../erp/calls';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
+import { shuffled } from '../shuffled';
 import { ringStatusBells } from '../statuses/bells';
 import { workOnMessage } from '../statuses/queue';
 import { checkStatuses } from '../statuses/status-check';
@@ -16,11 +17,6 @@ import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueue
 /** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in (D19). */
 export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings {
   COMPANIES: Company[];
-}
-
-function shuffled<T>(things: T[]): T[] {
-  const keys = new Map(things.map((thing) => [thing, Math.random()]));
-  return things.toSorted((one, other) => (keys.get(one) ?? 0) - (keys.get(other) ?? 0));
 }
 
 async function logFailure(companyCode: string, work: () => Promise<void>): Promise<void> {

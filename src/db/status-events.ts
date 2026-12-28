@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gte, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { CourierStatus, type CourierCode, type ExpectedDelivery, type FoundStatus } from '../courier/courier';
 import type { CompanyDatabase } from './client';
@@ -6,27 +6,46 @@ import { deliveryOrders, statusEvents, type EventSource } from './schema';
 
 export type StatusEventRow = typeof statusEvents.$inferSelect;
 
-/** Saves the statuses the courier gave a parcel. One that is saved already is left as it is, and one without a time is not saved. `needsErp` is about the ERP only: their alerts and messages stay open. */
+async function hasStatusSince(db: CompanyDatabase, companyId: number, { courier, trackingNo, statusCode, since }: { courier: CourierCode; trackingNo: string; statusCode: string; since: Date }): Promise<boolean> {
+  const [saved] = await db
+    .select({ id: statusEvents.id })
+    .from(statusEvents)
+    .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.courier, courier), eq(statusEvents.trackingNo, trackingNo), eq(statusEvents.statusCode, statusCode), gte(statusEvents.occurredAt, since)))
+    .limit(1)
+    .prepare('status_since')
+    .execute();
+  return saved !== undefined;
+}
+
+/**
+ * Saves the statuses the courier gave a parcel. One that is saved already is left as it is, and one without a time is not saved. `needsErp` is about the ERP only: their alerts and messages stay open.
+ * One whose time is not exact is left out when the same code is saved at that time or later, because it is the same step.
+ */
 export async function saveStatusEvents(
   db: CompanyDatabase,
   companyId: number,
-  parcel: { doId: string; courier: CourierCode; trackingNo: string; history: FoundStatus[]; needsErp: boolean; source: EventSource },
+  parcel: { doId: string; courier: CourierCode; trackingNo: string; history: FoundStatus[]; needsErp: (status: FoundStatus) => boolean; source: EventSource },
 ): Promise<void> {
   const { doId, courier, trackingNo, history, needsErp, source } = parcel;
   const now = new Date();
-  const eventOf = ({ statusCode, status, raw }: FoundStatus, occurredAt: Date) => ({
+  const eventOf = (update: FoundStatus, occurredAt: Date) => ({
     deliveryOrderId: doId,
     courier,
     trackingNo,
-    statusCode,
-    status,
+    statusCode: update.statusCode,
+    status: update.status,
     occurredAt,
     receivedAt: now,
     source,
-    raw: raw ?? {},
-    processedAt: needsErp ? null : now,
+    raw: update.raw ?? {},
+    processedAt: needsErp(update) ? null : now,
   });
-  const events = history.flatMap((update) => (update.occurredAt === null ? [] : [eventOf(update, update.occurredAt)]));
+  const events: ReturnType<typeof eventOf>[] = [];
+  for (const update of history) {
+    const { statusCode, occurredAt, isTimeExact } = update;
+    // shortcut: a step saved with a time that is not exact stays beside the exact one that comes later, mark such steps when SPX is seen to do this
+    if (occurredAt !== null && (isTimeExact || !(await hasStatusSince(db, companyId, { courier, trackingNo, statusCode, since: occurredAt })))) events.push(eventOf(update, occurredAt));
+  }
   if (events.length === 0) return;
   await db
     .insert(statusEvents)
@@ -60,23 +79,26 @@ export async function markEventsProcessed(db: CompanyDatabase, companyId: number
 /**
  * Shows the parcel's latest courier status on its DO, by the courier's own times. An older one never replaces a newer one (D5).
  * CANCELLED always counts. BOOKED without a code is ours, so any courier status replaces it. A status without a time replaces only BOOKED, or another one without a time.
+ * False when the DO keeps the status it has.
  */
 export async function saveLatestStatus(
   db: CompanyDatabase,
   companyId: number,
   doId: string,
   latest: { status: NonNullable<typeof deliveryOrders.$inferSelect.courierStatus>; statusCode: string | null; statusAt: Date | null },
-): Promise<void> {
+): Promise<boolean> {
   const isBooked = eq(deliveryOrders.courierStatus, CourierStatus.BOOKED);
   const isOurs = and(isNull(deliveryOrders.courierStatusCode), isBooked);
   const isAfterBooked = latest.status === CourierStatus.BOOKED ? undefined : isBooked;
   const isNotNewer = or(isNull(deliveryOrders.courierStatusAt), isOurs, latest.statusAt === null ? isAfterBooked : lte(deliveryOrders.courierStatusAt, latest.statusAt));
-  await db
+  const shown = await db
     .update(deliveryOrders)
     .set({ courierStatus: latest.status, courierStatusCode: latest.statusCode, courierStatusAt: latest.statusAt })
     .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.id, doId), latest.status === CourierStatus.CANCELLED ? undefined : isNotNewer))
+    .returning({ id: deliveryOrders.id })
     .prepare('save_latest_status')
     .execute();
+  return shown.length > 0;
 }
 
 /** Shows on the DO when the courier expects to deliver. A message about an older status than the DO has changes nothing, and neither does a courier that does not say. */
@@ -91,7 +113,7 @@ export async function saveExpectedDelivery(db: CompanyDatabase, companyId: numbe
     .execute();
 }
 
-/** A status that somebody must hear about: a problem, or a code nobody knows. `isHeard` is true when the bell has rung for it before (D5). */
+/** A status that somebody must hear about: a problem, or a code nobody knows. `isHeard` is true when the bell has rung for it before (D5). IT's bell about a code does not count for staff once the code means a problem. */
 export interface StatusToTell {
   id: string;
   doId: string;
@@ -111,6 +133,7 @@ export function findStatusesToTell(db: CompanyDatabase, companyId: number, doIds
     eq(earlier.companyId, companyId),
     eq(earlier.courier, statusEvents.courier),
     eq(earlier.statusCode, statusEvents.statusCode),
+    sql`${earlier.status} IS NOT DISTINCT FROM ${statusEvents.status}`,
     or(isNull(statusEvents.status), eq(earlier.deliveryOrderId, statusEvents.deliveryOrderId)),
     sql`${earlier.notifiedAt} IS NOT NULL`,
   );
@@ -142,12 +165,12 @@ export function findStatusesToTell(db: CompanyDatabase, companyId: number, doIds
     .execute();
 }
 
-/** Marks that somebody has the bell of this status. */
-export async function markEventNotified(db: CompanyDatabase, companyId: number, eventId: string): Promise<void> {
+/** Marks that somebody has the bell of these statuses. */
+export async function markEventsNotified(db: CompanyDatabase, companyId: number, eventIds: string[]): Promise<void> {
   await db
     .update(statusEvents)
     .set({ notifiedAt: sql`now()` })
-    .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.id, eventId)))
-    .prepare('mark_event_notified')
+    .where(and(eq(statusEvents.companyId, companyId), inArray(statusEvents.id, eventIds)))
+    .prepare('mark_events_notified')
     .execute();
 }

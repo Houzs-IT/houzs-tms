@@ -32,7 +32,7 @@ export interface ErpRules {
   cancel: (() => Response | null | Promise<Response | null>) | null;
   shipped: (() => Response | null | Promise<null>) | null;
   drafts: (() => Response) | null;
-  alert: (() => Response | Promise<Response>) | null;
+  alert: ((alert: Record<string, unknown> | null) => Response | null | Promise<Response>) | null;
   cannotShip: string | null;
 }
 
@@ -75,7 +75,7 @@ export function erpWith(rules: Partial<ErpRules>) {
       await owner`UPDATE scm.delivery_orders SET status = ${status} WHERE id = ${doId}`;
       return Response.json({ doId, status });
     }
-    return (await current.alert?.()) ?? Response.json({ sent: true, alreadySent: false });
+    return (await current.alert?.(body)) ?? Response.json({ sent: true, alreadySent: false });
   });
   const pathsCalled = () => calls.map(({ path }) => path);
   const alerts = () => calls.filter(({ path }) => path === '/alerts').map(({ body }) => body);

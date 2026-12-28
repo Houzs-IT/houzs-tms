@@ -119,11 +119,11 @@ export function actualFeeFrom(ringgit: unknown, kilograms: unknown): ActualFee |
   return fee > 0 ? { feeSen: senFrom(fee), billedWeightG: weight > 0 ? gramsFrom(weight) : null } : null;
 }
 
-/** One status from a webhook message or a route entry, or null when its code or time is missing. */
+/** One status from a webhook message or a route entry, or null when its code is missing or its time is not one in Unix seconds. */
 export function statusFrom(entry: JsonRecord): StatusUpdate | null {
   const statusCode = textOf(entry['status_code']);
   const seconds = numberOf(entry['timestamp']);
-  if (statusCode === null || seconds === null || seconds <= 0) return null;
+  if (statusCode === null || seconds === null || seconds <= 0 || seconds > LATEST_UNIX_SECONDS) return null;
   return { status: SPX_STATUSES.get(statusCode)?.status ?? null, statusCode, occurredAt: new Date(seconds * 1_000), raw: entry };
 }
 
@@ -168,16 +168,18 @@ export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
   const booked = bookedDetails(order);
   const expected = expectedDeliveryFrom(isRecord(order['edd_info']) ? order['edd_info'] : {});
   const isCurrent = (update: StatusUpdate) => Number(update.statusCode === currentCode);
-  const routes = recordsIn(order['routes'])
+  const routes: FoundStatus[] = recordsIn(order['routes'])
     .map((route) => statusFrom(route))
     .filter((update) => update !== null)
-    .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b));
+    .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b))
+    .map((update) => ({ ...update, isTimeExact: true }));
   const last = routes.at(-1);
   if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, expected, history: routes };
   const current: FoundStatus = {
     status: SPX_STATUSES.get(currentCode)?.status ?? null,
     statusCode: currentCode,
     occurredAt: last?.occurredAt ?? null,
+    isTimeExact: false,
     raw: { status: order['status'], status_code: order['status_code'] },
   };
   return { orderRef, trackingNo, booked, expected, history: [...routes, current] };

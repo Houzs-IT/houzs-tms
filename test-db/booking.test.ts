@@ -546,7 +546,7 @@ describe('POST /api/tms/parcels/book', () => {
 
     const findsOrder = (...history: { status: CourierStatus; statusCode: string; occurredAt: Date | null }[]) => {
       const booked = { pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
-      const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked, expected: null, history: history.map((update) => ({ ...update, raw: {} })) };
+      const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked, expected: null, history: history.map((update) => ({ ...update, isTimeExact: true, raw: {} })) };
       vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementation((_by, ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value } }))));
     };
     const at = (hour: string) => new Date(`2026-12-21T${hour}:00Z`);
