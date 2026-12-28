@@ -1,3 +1,5 @@
+import type { Context } from 'hono';
+
 /** The `error` code of a refusal that is not about sign-in or access. */
 export enum ApiErrorCode {
   INVALID_QUERY = 'invalid_query',
@@ -9,6 +11,8 @@ export enum ApiErrorCode {
   NO_COURIER_ORDER = 'no_courier_order',
   PARCEL_BUSY = 'parcel_busy',
   BAD_SIGNATURE = 'bad_signature',
+  BAD_SERVICE_TOKEN = 'bad_service_token',
+  NOT_FOUND = 'not_found',
   PARCELS_REFUSED = 'parcels_refused',
   DATABASE_NOT_CONFIGURED = 'database_not_configured',
   ERP_NOT_CONFIGURED = 'erp_not_configured',
@@ -25,4 +29,10 @@ export function errorForLog(error: Error): { name: string; code: string | null; 
   const cause = error.cause instanceof Error ? error.cause : null;
   const code = cause !== null && 'code' in cause && typeof cause.code === 'string' ? cause.code : null;
   return { name: error.name, code, reason: cause === null ? error.message : cause.message };
+}
+
+/** Logs an error nobody expected, and answers without its detail. */
+export function answerFailure(error: Error, c: Context): Response {
+  console.error({ event: 'request-failed', method: c.req.method, path: c.req.path, ...errorForLog(error) });
+  return c.json({ error: ApiErrorCode.SERVER_ERROR, message: 'Something went wrong. Please try again.' }, 500);
 }

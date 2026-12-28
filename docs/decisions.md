@@ -183,7 +183,8 @@ The TMS checks in this order, from the pass only:
 1. `*` passes.
 2. Sales staff are refused, even if ticked, using the ERP's Sales test: position group, department name, position name. The ERP limits them to their own SOs' DOs, which the TMS cannot work out from the pass; they see tracking in the ERP, on the SO page, in the "Delivery tracking" block that already shows their lorry deliveries (owner, 2026-12-28).
    - They see the status, each step with its time, the expected delivery days and the tracking number. There is no map for a courier.
-   - The ERP's server asks the TMS for the steps, with a key of its own, `ERP_SERVICE_TOKEN`. The ERP checks whose SO it is (owner, 2026-12-28). The endpoint comes in its own PR.
+   - The ERP's server asks the TMS for the steps, with a key of its own, `ERP_SERVICE_TOKEN`. The ERP checks whose SO it is (owner, 2026-12-28).
+   - The address is `/internal/erp/parcel-steps`, for up to 20 DOs at once. Only the TMS's `ErpInternalEntrypoint` serves it, which the ERP reaches through a service binding, so it is not on the public address. The answer holds nothing about the customer (owner, 2026-12-28). `contracts/tms-internal.openapi.json` holds the fields.
 3. Staff need SCM access: `scm.access`, or any SCM page granted.
 4. The capability in the table.
 
@@ -433,6 +434,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - One item with a bad quantity or no name refuses the whole parcel.
   - A cancel that meets a pickup answers "failed, too late".
   - Testers can move a fake parcel to any status, including after a cancel.
+    - The address is `/api/tms/test/parcels/status` (owner, 2026-12-28). The TMS then works on it like on a real message of the courier: the DO, the ERP and the bell. Where no courier is simulated it answers 404 to everyone. `contracts/tms-test.openapi.json` holds the fields.
 
 ## Repo
 

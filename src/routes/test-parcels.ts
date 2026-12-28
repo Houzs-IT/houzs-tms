@@ -1,0 +1,40 @@
+import { waitUntil } from 'cloudflare:workers';
+import { Hono } from 'hono';
+import { CourierNeed } from '../auth/access';
+import { requireCourierAccess } from '../auth/middleware';
+import type { BookingBindings } from '../booking/context';
+import { parsedJson } from '../courier/json';
+import { companyDatabase } from '../db/client';
+import { isUuid } from '../erp/client';
+import { TEST_STATUS_NAMES, moveTestParcel, testStatusIn } from '../statuses/move-test-parcel';
+import { queueStatus, type StatusQueueBindings } from '../statuses/queue';
+import type { ConnectedEnv } from './connections';
+import { ApiErrorCode, NOT_AVAILABLE } from './errors';
+
+interface TestParcelEnv extends ConnectedEnv {
+  Bindings: ConnectedEnv['Bindings'] & BookingBindings & StatusQueueBindings;
+}
+
+/** Testers move a parcel to any status (D10, D24). There is no such endpoint where no courier is simulated, so never in production. */
+export const testParcelRoutes = new Hono<TestParcelEnv>();
+
+testParcelRoutes.use(async (c, next) => {
+  if (c.env.SIMULATED_COURIERS.length === 0) return c.json({ error: ApiErrorCode.NOT_FOUND, message: 'There is no such endpoint.' }, 404);
+  await next();
+});
+
+testParcelRoutes.post('/parcels/status', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
+  const body = parsedJson(await c.req.text());
+  const { doId, status: picked } = (typeof body === 'object' && body !== null ? body : {}) as { doId?: unknown; status?: unknown };
+  const status = testStatusIn(typeof picked === 'string' ? picked.toUpperCase() : null);
+  if (typeof doId !== 'string' || !isUuid(doId)) return c.json({ error: ApiErrorCode.INVALID_BODY, message: 'doId must be the id of a delivery order.' }, 400);
+  if (status === null) return c.json({ error: ApiErrorCode.INVALID_BODY, message: `status must be one of ${TEST_STATUS_NAMES}.` }, 400);
+  const database = c.env.HYPERDRIVE;
+  if (database === undefined) return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
+  const companyId = c.get('companyId');
+  const pushId = await moveTestParcel(companyDatabase(database.connectionString, companyId), companyId, { doId, status });
+  if (pushId === null) return c.json({ error: ApiErrorCode.PARCEL_NOT_FOUND, message: 'This delivery order has no test parcel.' }, 404);
+  const companyCode = c.get('user').companies.find(({ id }) => id === companyId)?.code ?? '';
+  waitUntil(queueStatus(c.env, { companyId, companyCode, pushId }));
+  return c.json({ doId, status }, 202);
+});

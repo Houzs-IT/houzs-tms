@@ -1,0 +1,351 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "Houzs TMS endpoints for the ERP's server",
+    "version": "0.1.0",
+    "summary": "What the ERP's server asks the TMS.",
+    "description": "Served only by the TMS Worker's ErpInternalEntrypoint, through a service binding in the ERP. Not on the public address (D10, D12 in docs/decisions.md).",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://tms.internal/internal/erp",
+      "description": "The service binding. The host name is not used."
+    }
+  ],
+  "security": [
+    {
+      "serviceToken": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Parcels",
+      "description": "The courier steps of postage DOs."
+    }
+  ],
+  "paths": {
+    "/parcel-steps": {
+      "get": {
+        "operationId": "getParcelSteps",
+        "summary": "The courier steps of up to 20 DOs",
+        "tags": [
+          "Parcels"
+        ],
+        "description": "For the Delivery tracking block on the SO page. The ERP checks first that the person may see the SO. A DO without a tracking number, or that is not a postage DO of the company, is left out. The answer holds nothing about the customer.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": true,
+            "description": "The company's id. Not its code.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "example": "1"
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "description": "1 to 20 DO ids with commas between them.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "example": [
+              "6f1c2a3e-0000-4000-8000-000000000001"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The parcels, in no fixed order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParcelSteps"
+                },
+                "example": {
+                  "parcels": [
+                    {
+                      "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                      "courier": "SPX",
+                      "trackingNo": "SPXMY000000000001",
+                      "status": "IN_TRANSIT",
+                      "statusLabel": "In Transit",
+                      "statusAt": "2026-12-29T02:10:00.000Z",
+                      "bookedAt": "2026-12-28T03:15:00.000Z",
+                      "expectedDelivery": {
+                        "from": "2026-12-31",
+                        "to": "2027-01-02"
+                      },
+                      "steps": [
+                        {
+                          "status": "BOOKED",
+                          "statusLabel": "Pending Pickup",
+                          "at": "2026-12-28T03:15:00.000Z"
+                        },
+                        {
+                          "status": "IN_TRANSIT",
+                          "statusLabel": "In Transit",
+                          "at": "2026-12-29T02:10:00.000Z"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The ids or the company are not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_query",
+                  "message": "ids must be 1 to 20 delivery order ids with commas between them."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong, or not set in the TMS yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "bad_service_token",
+                  "message": "The service token is missing or wrong."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS has no database yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The secret ERP_SERVICE_TOKEN, set in both Workers."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain words for the user."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "CourierStatus": {
+        "type": "string",
+        "enum": [
+          "BOOKED",
+          "PACKED",
+          "IN_TRANSIT",
+          "DELIVERING",
+          "DELIVERED",
+          "PROBLEM",
+          "CANCELLED"
+        ]
+      },
+      "ExpectedDelivery": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ParcelStep": {
+        "type": "object",
+        "required": [
+          "status",
+          "statusLabel",
+          "at"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CourierStatus"
+          },
+          "statusLabel": {
+            "type": "string",
+            "description": "The words to show."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Parcel": {
+        "type": "object",
+        "required": [
+          "doId",
+          "courier",
+          "trackingNo",
+          "status",
+          "statusLabel",
+          "statusAt",
+          "bookedAt",
+          "expectedDelivery",
+          "steps"
+        ],
+        "properties": {
+          "doId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "courier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "SPX",
+              null
+            ]
+          },
+          "trackingNo": {
+            "type": "string"
+          },
+          "status": {
+            "description": "The latest status.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourierStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statusLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words to show for it."
+          },
+          "statusAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null when the courier did not say since when."
+          },
+          "bookedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the courier took the order. The steps can be empty just after that."
+          },
+          "expectedDelivery": {
+            "description": "The first and last day the courier expects to deliver, in Malaysia. Null when it did not say.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "description": "Oldest first. The same status can come twice. A step nobody knows the meaning of is left out.",
+            "items": {
+              "$ref": "#/components/schemas/ParcelStep"
+            }
+          }
+        }
+      },
+      "ParcelSteps": {
+        "type": "object",
+        "required": [
+          "parcels"
+        ],
+        "properties": {
+          "parcels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Parcel"
+            }
+          }
+        }
+      }
+    }
+  }
+}

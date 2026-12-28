@@ -1,0 +1,234 @@
+{
+  "openapi": "3.2.0",
+  "info": {
+    "title": "Houzs TMS endpoints for testers",
+    "version": "0.1.0",
+    "summary": "Move a test parcel on staging.",
+    "description": "Only where a courier is simulated. In production every address here answers 404 (D10, D24 in docs/decisions.md). Sign-in works as in tms.openapi.json.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-Proprietary"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/tms/test",
+      "description": "The same site as the staging ERP"
+    }
+  ],
+  "security": [
+    {
+      "loginToken": [],
+      "sessionPass": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Test parcels",
+      "description": "Parcels that no real courier has."
+    }
+  ],
+  "paths": {
+    "/parcels/status": {
+      "post": {
+        "operationId": "moveTestParcel",
+        "summary": "Give a test parcel a status",
+        "tags": [
+          "Test parcels"
+        ],
+        "description": "The TMS treats it as a message from the courier: it updates the DO, tells the ERP and rings the bell. That happens in the background, so load the parcel again after a few seconds. Any status can follow any other, also after a cancel. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestParcelMove"
+              },
+              "example": {
+                "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                "status": "PICKED_UP"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The message is saved and will be worked on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestParcelMove"
+                },
+                "example": {
+                  "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+                  "status": "PICKED_UP"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The id or the status is not valid, or no company is picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "doId must be the id of a delivery order."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no courier is simulated here. parcel_not_found: the company has no such DO, or the DO has no test parcel.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "parcel_not_found",
+                  "message": "This delivery order has no test parcel."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "loginToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The ERP login token."
+      },
+      "sessionPass": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Session-Pass",
+        "description": "The ERP session pass."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Plain words for the user."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "TestParcelMove": {
+        "type": "object",
+        "required": [
+          "doId",
+          "status"
+        ],
+        "properties": {
+          "doId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING_PICKUP",
+              "PICKED_UP",
+              "OUT_FOR_DELIVERY",
+              "DELIVERED",
+              "PICKUP_FAILED",
+              "ON_HOLD",
+              "DAMAGED",
+              "LOST",
+              "RETURNING",
+              "RETURN_FAILED",
+              "RETURNED",
+              "CANCELLED"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
