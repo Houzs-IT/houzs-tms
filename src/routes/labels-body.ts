@@ -2,7 +2,7 @@ import { isRecord } from '../courier/json';
 import { isUuid } from '../erp/client';
 import { MAX_PARCELS, parcelProblem } from './booking-body';
 
-/** The parcels to print. `printAnyway` is what staff chose for those the ERP has not confirmed. */
+/** The parcels to print. `printAnyway` is what staff chose for those that may still be cancelled. */
 export interface LabelRequest {
   doIds: string[];
   printAnyway: boolean;

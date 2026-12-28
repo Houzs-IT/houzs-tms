@@ -131,6 +131,32 @@ describe('POST /api/tms/parcels/labels', () => {
     });
   });
 
+  describe('for a parcel that staff asked to cancel', () => {
+    const askedToCancel = { courier_cancelled_by: 42, courier_cancel_reason: 'The customer changed the address.' };
+    const message = 'Staff asked to cancel this parcel, but SPX has not confirmed it yet. If SPX does, this parcel will be cancelled.';
+
+    beforeEach(async () => {
+      await addDraft(DO_1, booked(1));
+      await addDraft(DO_2, { ...booked(2), ...askedToCancel });
+      await addDraft(DO_3, { ...booked(3), ...askedToCancel, status: 'DRAFT' });
+      await addFakeOrders(fakeOrder(1, 'PENDING_PICKUP'), fakeOrder(2, 'PENDING_PICKUP'), fakeOrder(3, 'PENDING_PICKUP'));
+    });
+
+    it('tells staff that the courier has not answered and lets them choose, and prints the others', async () => {
+      const { files, notPrinted } = await print([DO_1, DO_2, DO_3]);
+      expect(files.map(({ doIds }) => doIds)).toEqual([[DO_1]]);
+      expect(notPrinted).toEqual([
+        { doId: DO_2, doNumber: 'DO-2', message, canPrintAnyway: true },
+        { doId: DO_3, doNumber: 'DO-3', message, canPrintAnyway: true },
+      ]);
+    });
+
+    it('prints it when staff choose to', async () => {
+      const { json } = await press([DO_2, DO_3], { printAnyway: true });
+      expect(json).toMatchObject({ files: [{ doIds: [DO_2, DO_3] }], notPrinted: [] });
+    });
+  });
+
   it('splits 31 parcels into two files, because one holds 30', async () => {
     const doIds = await addManyDrafts(31, booked);
     await addFakeOrders(...doIds.map((_doId, n) => fakeOrder(n, 'PENDING_PICKUP')));
