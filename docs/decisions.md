@@ -100,6 +100,7 @@ Status only moves forward. PROBLEM and CANCELLED can arrive at any time.
   - The status of the DO says what the ERP knows already. A step that tells it nothing new, such as a hub scan after the pickup, never calls the ERP.
   - A bell that did not ring is tried again by the timer. A problem whose bell has not rung when the parcel is delivered or cancelled rings no more.
   - IT hears once for each company about a code nobody knows, whichever DO brings it. That bell does not count for staff: once the code means a problem, they get their own.
+    - Once IT has added the code, the next status check gives the steps that have it their meaning. The ERP and staff then hear what they could not hear before.
   - The timer rings in a new order in every run, so a bell that the ERP always refuses never keeps the others waiting for good.
 - The DO shows the days between which the courier expects to deliver, as Malaysian days. A message about an older status never replaces them, and neither does a courier that does not say.
 

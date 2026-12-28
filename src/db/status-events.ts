@@ -17,16 +17,47 @@ async function hasStatusSince(db: CompanyDatabase, companyId: number, { courier,
   return saved !== undefined;
 }
 
+interface StatusesOfParcel {
+  doId: string;
+  courier: CourierCode;
+  trackingNo: string;
+  history: FoundStatus[];
+  needsErp: (status: FoundStatus) => boolean;
+  source: EventSource;
+}
+
+async function saveNewMeanings(db: CompanyDatabase, companyId: number, { courier, trackingNo, history, needsErp }: StatusesOfParcel): Promise<void> {
+  const isWithoutMeaning = and(eq(statusEvents.courier, courier), eq(statusEvents.trackingNo, trackingNo), isNull(statusEvents.status));
+  const codes = await db
+    .selectDistinct({ statusCode: statusEvents.statusCode })
+    .from(statusEvents)
+    .where(and(eq(statusEvents.companyId, companyId), isWithoutMeaning))
+    .prepare('codes_without_meaning')
+    .execute();
+  for (const { statusCode } of codes) {
+    const known = history.find((update) => update.statusCode === statusCode && update.status !== null);
+    if (known === undefined) continue;
+    await db
+      .update(statusEvents)
+      .set({ status: known.status, processedAt: needsErp(known) ? null : sql`now()`, notifiedAt: null })
+      .where(and(eq(statusEvents.companyId, companyId), isWithoutMeaning, eq(statusEvents.statusCode, statusCode)))
+      .prepare('save_new_meaning')
+      .execute();
+  }
+}
+
 /**
  * Saves the statuses the courier gave a parcel. One that is saved already is left as it is, and one without a time is not saved. `needsErp` is about the ERP only: their alerts and messages stay open.
+ * One that was saved while nobody knew its code gets its meaning as soon as the courier gives the code again, and is open again for the ERP and the bell (D5).
  * One whose time is not exact is left out when the same code is saved at that time or later, because it is the same step.
  */
 export async function saveStatusEvents(
   db: CompanyDatabase,
   companyId: number,
-  parcel: { doId: string; courier: CourierCode; trackingNo: string; history: FoundStatus[]; needsErp: (status: FoundStatus) => boolean; source: EventSource },
+  parcel: StatusesOfParcel,
 ): Promise<void> {
   const { doId, courier, trackingNo, history, needsErp, source } = parcel;
+  await saveNewMeanings(db, companyId, parcel);
   const now = new Date();
   const eventOf = (update: FoundStatus, occurredAt: Date) => ({
     deliveryOrderId: doId,

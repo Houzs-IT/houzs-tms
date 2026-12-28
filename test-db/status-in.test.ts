@@ -62,6 +62,8 @@ const runTimer = (erp: Erp, settings: object = {}) =>
   worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [WATCHED], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
 
 const events = () => owner`SELECT status_code, courier_status, source, processed_at IS NOT NULL AS processed, notified_at IS NOT NULL AS notified FROM tms.courier_status_events ORDER BY occurred_at`;
+const addUnknownStep = (statusCode: string, day: number) => owner`INSERT INTO tms.courier_status_events (company_id, delivery_order_id, courier_code, tracking_no, status_code, courier_status, occurred_at, received_at, source, raw, processed_at, notified_at)
+  VALUES (1, ${DO_1}, 'SPX', ${SPX_NO}, ${statusCode}, NULL, ${new Date(secondsAt(day, 1) * 1_000)}, now(), 'WEBHOOK', '{}', now(), now())`;
 const openPushes = () => owner`SELECT order_ref FROM tms.courier_pushes WHERE processed_at IS NULL`;
 const NO_DETAILS = { pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
 const SPX_IS_DOWN = { outcome: Outcome.FAILED, failure: { kind: CourierErrorKind.SYSTEM, message: 'SPX is down.', rawCode: null, rawReply: null } } as const;
@@ -346,8 +348,7 @@ describe('the bell for a problem (D5)', () => {
 
   it('rings staff about a problem that IT heard of while nobody knew the code', async () => {
     await addDraft(DO_1, BOOKED);
-    await owner`INSERT INTO tms.courier_status_events (company_id, delivery_order_id, courier_code, tracking_no, status_code, courier_status, occurred_at, received_at, source, raw, processed_at, notified_at)
-      VALUES (1, ${DO_1}, 'SPX', ${SPX_NO}, '3001', NULL, '2026-12-20T02:00:00Z', now(), 'WEBHOOK', '{}', now(), now())`;
+    await addUnknownStep('3001', 20);
     const erp = erpWith({});
     await receive(erp, statusOf('3001', 22));
     expect(rung(erp)).toEqual([`COURIER_PROBLEM:${DO_1}:3001`]);
@@ -467,6 +468,47 @@ describe('the status check makes up for lost messages (D19)', () => {
     await checked(61);
     await runTimer(erp, PRODUCTION);
     expect((await events()).map(({ status_code: code }) => code as string).toSorted()).toEqual(['2006', '3001', '5002']);
+  });
+
+  describe('when IT has added a code that nobody knew when it came (D5)', () => {
+    const ON_ITS_WAY = { ...BOOKED, status: 'IN_TRANSIT', courier_status: 'IN_TRANSIT', courier_status_code: '2001', courier_status_at: '2026-12-21T01:00:00Z' };
+    const stepAt = (statusCode: string, day: number, isTimeExact = true): FoundStatus => ({ status: SPX_STATUSES.get(statusCode)?.status ?? null, statusCode, occurredAt: new Date(secondsAt(day, 1) * 1_000), isTimeExact, raw: {} });
+
+    it.each([
+      ['says when', stepAt('4001', 23)],
+      ['does not say when', stepAt('4001', 21, false)],
+    ])('tells the ERP of the delivery, with the time that is saved, also when SPX %s', async (_label, delivered) => {
+      await addDraft(DO_1, ON_ITS_WAY);
+      await addUnknownStep('4001', 23);
+      history.push(stepAt('2001', 21), delivered);
+      const erp = erpWith({});
+      await runTimer(erp, PRODUCTION);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'DELIVERED', courier_status: 'DELIVERED' });
+      expect(erp.calls.at(-1)).toMatchObject({ path: `/delivery-orders/${DO_1}/delivered`, body: { deliveredAt: '2026-12-23T01:00:00.000Z' } });
+      expect(await events()).toMatchObject([{ status_code: '2001' }, { status_code: '4001', courier_status: 'DELIVERED', processed: true }]);
+    });
+
+    it('rings staff once about the problem it means', async () => {
+      await addDraft(DO_1, ON_ITS_WAY);
+      await addUnknownStep('3001', 22);
+      history.push(stepAt('2001', 21), stepAt('3001', 22));
+      const erp = erpWith({});
+      await runTimer(erp, PRODUCTION);
+      await checked(61);
+      await runTimer(erp, PRODUCTION);
+      expect(rung(erp)).toEqual([`COURIER_PROBLEM:${DO_1}:3001`]);
+      expect(await events()).toMatchObject([{ status_code: '2001' }, { status_code: '3001', courier_status: 'PROBLEM', notified: true }]);
+    });
+
+    it('leaves the step as it was while the code still means nothing', async () => {
+      await addDraft(DO_1, ON_ITS_WAY);
+      await addUnknownStep('8888', 22);
+      history.push(stepAt('2001', 21), stepAt('8888', 22));
+      const erp = erpWith({});
+      await runTimer(erp, PRODUCTION);
+      expect(erp.alerts()).toEqual([]);
+      expect(await events()).toMatchObject([{ status_code: '2001' }, { status_code: '8888', courier_status: null, processed: true, notified: true }]);
+    });
   });
 
   it('saves the other parcels when one of them cannot be saved', async () => {
