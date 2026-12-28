@@ -184,6 +184,22 @@ describe('the tracking link to the customer (D21)', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it('still reaches the other customers when the ERP cannot answer for one DO', async () => {
+    const otherDos = Array.from({ length: 7 }, (_unused, index) => `00000000-0000-4000-8000-0000000009${String(index + 10)}`);
+    await addParcel(DO_1);
+    for (const id of otherDos) await addParcel(id, { do_number: `DO-${id.slice(-2)}`, courier_order_ref: `DO-${id.slice(-2)}`, courier_tracking_no: `SPXMY0000000000${id.slice(-2)}` });
+    const lines: ErpRules['lines'] = (doIds) =>
+      doIds.includes(DO_1)
+        ? Response.json({ error: 'load_failed', message: 'DO-1 has no SO or no sending warehouse' }, { status: 500 })
+        : Response.json({ deliveryOrders: doIds.map((doId) => ({ doId, soNumbers: [`HC-SO-2612-1${doId.slice(-2)}`], cannotShip: null, lines: [] })) });
+    let last = 0;
+    for (const step of [1, -1, 1, -1, 1, -1]) {
+      vi.spyOn(Math, 'random').mockImplementation(() => (last += step));
+      await runTimer({ lines });
+    }
+    expect(new Set(sent.map(({ attributes }) => attributes['order_no'])).size).toBe(otherDos.length);
+  });
+
   it('is not sent again after it was revoked', async () => {
     await addParcel(DO_1);
     await runTimer();
@@ -217,6 +233,12 @@ describe("/internal/erp/tracking-links, for the ERP's server only (D21)", () => 
   it('gives one link to two that ask at the same moment', async () => {
     const codes = await Promise.all([linkOf(SO), linkOf(SO), linkOf(SO)]);
     expect(new Set(codes).size).toBe(1);
+  });
+
+  it('gives no link for a company that the TMS does not work for, because the link would not open', async () => {
+    const answer = await askTms('/tracking-links', { body: { soNumber: SO }, companyId: '3' });
+    expect(answer).toMatchObject({ status: 400, json: { error: 'invalid_query' } });
+    expect(await owner`SELECT id FROM tms.tracking_links`).toEqual([]);
   });
 
   it('finds the company from the code', async () => {

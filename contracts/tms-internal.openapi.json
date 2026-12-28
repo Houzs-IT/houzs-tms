@@ -274,7 +274,7 @@
         "tags": [
           "Tracking links"
         ],
-        "description": "For the lorry's Driver Info message. Gives the SO's working link, and makes it when there is none. Safe to repeat: the code stays the same. The TMS does not check that the SO exists.",
+        "description": "For the lorry's Driver Info message. Gives the SO's working link, and makes it when there is none. Safe to repeat: the code stays the same. The TMS does not check that the SO exists. A company that the TMS does not work for yet gets no link.",
         "parameters": [
           {
             "name": "X-Company-Id",
@@ -326,7 +326,7 @@
             }
           },
           "400": {
-            "description": "The SO number or the company is not valid.",
+            "description": "The SO number is not valid (invalid_body), or the company is not valid or the TMS does not work for it yet (invalid_query).",
             "content": {
               "application/json": {
                 "schema": {

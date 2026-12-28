@@ -361,7 +361,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 ### D21. Tracking links
 
 - `tms.tracking_links`: `id`, `company_id`, `so_doc_no` (the ERP's SO key), `code` (unique, about 22 random characters), `created_at`, `revoked_at`.
-- Created the first time somebody needs it: when the first parcel is collected, or when the ERP asks for it (changed 2026-12-28). A revoked link stops working, and a new code can be issued.
+- Created the first time somebody needs it: when the first parcel is collected, or when the ERP asks for it (changed 2026-12-28). Only for a company in `COMPANIES`, because the page finds the company through that list. A revoked link stops working, and a new code can be issued.
 - A parcel with goods of several SOs (owner, 2026-12-23):
   - Its SOs come from `soNumbers` of endpoint 1 (D15), never from `so_doc_no` on the DO, which names one SO at most.
   - Each of its SOs has its own link and gets its own WhatsApp, so such a parcel can send several.

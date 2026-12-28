@@ -5,7 +5,7 @@ import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
 import { whatsappNumber } from '../courier/parcel-problems';
 import { findWarehouseSettings } from '../db/courier-settings';
 import { addParcelLinks, findParcelsWithoutLinks, findWaitingLinks, saveLinkFailed, saveLinkSent, takeLinkTry, type LinkToSend, type WaitingLink } from '../db/tracking-links';
-import { DOS_PER_CALL } from '../erp/client';
+import { DOS_PER_CALL, ErpFailure, type ErpClient } from '../erp/client';
 import { shuffled } from '../shuffled';
 
 /** What sending a link needs. `TRACKING_PAGE_URL` is the address of the ERP's page for customers, and stays unset until that page is live (D21). */
@@ -21,12 +21,19 @@ function trackingPageFrom({ TRACKING_PAGE_URL }: TrackingBindings): string | nul
   return null;
 }
 
+async function soNumbersOfAllOrHalf(erp: ErpClient, doIds: string[]): Promise<Map<string, string[]> | null> {
+  const answer = await erp.soNumbersOfDos(doIds);
+  if (answer.ok) return answer.value;
+  if (doIds.length === 1 || answer.failure === ErpFailure.REFUSED) return null;
+  return soNumbersOfAllOrHalf(erp, doIds.slice(0, Math.floor(doIds.length / 2)));
+}
+
 async function writeDownLinks({ inCompany, companyId, erp }: BookingContext): Promise<void> {
   const doIds = shuffled(await inCompany((db) => findParcelsWithoutLinks(db, companyId)));
   for (const some of chunksOf(doIds, DOS_PER_CALL)) {
-    const answer = await erp.soNumbersOfDos(some);
-    if (!answer.ok) return;
-    for (const [doId, soNumbers] of answer.value) await inCompany((db) => addParcelLinks(db, companyId, { doId, soNumbers }));
+    const found = await soNumbersOfAllOrHalf(erp, some);
+    if (found === null) return;
+    for (const [doId, soNumbers] of found) await inCompany((db) => addParcelLinks(db, companyId, { doId, soNumbers }));
   }
 }
 
@@ -64,6 +71,7 @@ async function send({ inCompany, companyId, companyCode }: BookingContext, { con
 
 /**
  * Sends each SO's tracking link to its customer once, after the courier collected its first parcel (D21). One that could not be sent is tried again in every run, until the SO's parcels are delivered (owner, 2026-12-28).
+ * One DO without an SO makes the ERP fail the whole list. Then half of the list is asked for, and the other half waits for a later run.
  * Nothing is sent while Connect or the page's address is not set. When Connect gives no answer, the rest wait for the next run, in another order.
  */
 export async function sendTrackingLinks(context: BookingContext, bindings: TrackingBindings): Promise<void> {
