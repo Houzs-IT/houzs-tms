@@ -4,6 +4,7 @@ import { handleBookingMessages, type BookingMessage } from './booking/jobs';
 import { runTimedCheck, type TimedCheckBindings } from './booking/timed-check';
 import { bookingRoutes } from './routes/booking';
 import { ApiErrorCode, errorForLog } from './routes/errors';
+import { labelRoutes } from './routes/labels';
 import { parcelRoutes } from './routes/parcels';
 import { settingsRoutes } from './routes/settings';
 import { webhookRoutes } from './routes/webhooks';
@@ -16,6 +17,7 @@ app.use((c, next) => withEgressCaller(callerPath(c.req.method, new URL(c.req.url
 app.get('/api/tms/health', (c) => c.json({ ok: true }));
 app.route('/api/tms', bookingRoutes);
 app.route('/api/tms/parcels', parcelRoutes);
+app.route('/api/tms/parcels/labels', labelRoutes);
 app.route('/api/tms/settings', settingsRoutes);
 app.route('/api/tms/webhooks', webhookRoutes);
 

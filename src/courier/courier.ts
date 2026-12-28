@@ -186,7 +186,7 @@ export enum PushOutcome {
 /** The result of reading a push. */
 export type PushReading = { outcome: PushOutcome.ACCEPTED; push: StatusPush } | { outcome: PushOutcome.BAD_SIGNATURE | PushOutcome.UNREADABLE };
 
-/** What the courier accepts. The weight must be over `weightOverG`, not equal to it. */
+/** What the courier accepts. The weight must be over `weightOverG`, not equal to it. `labels` refuses parcels past `maxLabelsPerFile`. */
 export interface CourierLimits {
   weightOverG: number;
   maxWeightG: number;
@@ -194,6 +194,7 @@ export interface CourierLimits {
   maxOrderRefLength: number;
   maxNameLength: number;
   maxAddressLength: number;
+  maxLabelsPerFile: number;
 }
 
 /** What one of the courier's own status codes means: our status, which problem it is if any, and the words staff see. */
