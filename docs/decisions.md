@@ -412,6 +412,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Printing AWBs (spx-12, owner, 2026-12-28) is `POST /api/tms/parcels/labels` with up to 100 DO ids. `contracts/tms.openapi.json` holds the fields.
   - One answer holds both the files and the parcels without a label. The good ones are printed, and staff read for each of the others why it has none. One bad parcel never stops the rest.
   - A parcel that the courier has but the ERP has not confirmed is still a DRAFT and may be cancelled, because the goods can be gone. Staff read this and choose whether to print it anyway (`canPrintAnyway`, then `printAnyway`).
+  - The same goes for a parcel that staff asked to cancel while the courier has not answered yet (owner, 2026-12-28).
   - When the courier fails with a SYSTEM failure, the ERP's bell tells IT, at most once a day for each company and courier (endpoint 8, `CREATE_FAILED`). A DATA failure rings no one. A bell that does not ring never holds back the labels.
   - The TMS splits the press by courier and then by 30, and asks each parcel's own courier (`courier_code`). 45 parcels of one courier are two files, so the print dialog opens twice. The files are not joined into one.
   - It is not recorded who printed what, or when. The TMS only knows that a file was fetched, not that paper came out. The scan that makes a parcel PACKED is the record, and printing again does no harm.

@@ -1297,7 +1297,7 @@
           "doIds": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string", "format": "uuid" } },
           "printAnyway": {
             "type": "boolean",
-            "description": "False on the first press. True once staff chose to print parcels the ERP has not confirmed."
+            "description": "False on the first press. True once staff chose to print parcels that may still be cancelled."
           }
         }
       },
@@ -1336,7 +1336,7 @@
                 "message": { "type": "string", "description": "Words for staff." },
                 "canPrintAnyway": {
                   "type": "boolean",
-                  "description": "True when the courier has the order but the ERP has not confirmed it, so the parcel may still be cancelled. Staff decide."
+                  "description": "True when the parcel may still be cancelled: the ERP has not confirmed it, or the courier has not answered a cancel. Staff decide."
                 }
               }
             }

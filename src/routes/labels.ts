@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import { Hono } from 'hono';
 import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
+import { isCancelAsked } from '../booking/cancel-words';
 import { chunksOf } from '../chunks';
 import { COURIER_NAMES, CompanyCouriers, shownCourier, type CourierBindings, type ShownCourier } from '../courier/company-couriers';
 import { CourierErrorKind, CourierStatus, type Courier, type CourierCode, type Labels } from '../courier/courier';
@@ -36,16 +37,18 @@ const noLabel = (reason: string): NoLabel => ({ reason, canPrintAnyway: false })
 
 const noLabelFrom = (reason: string | undefined): NoLabel | null => (reason === undefined ? null : noLabel(reason));
 
-const notConfirmedByErp = (courier: CourierCode): NoLabel => ({
-  reason: `${COURIER_NAMES[shownCourier(courier)]} has this order, but the ERP is not updated yet. If the ERP says the goods are gone, this parcel will be cancelled.`,
-  canPrintAnyway: true,
-});
+function mayStillBeCancelled(row: DeliveryOrderRow, courier: CourierCode): NoLabel | null {
+  const name = COURIER_NAMES[shownCourier(courier)];
+  if (isCancelAsked(row)) return { reason: `Staff asked to cancel this parcel, but ${name} has not confirmed it yet. If ${name} does, this parcel will be cancelled.`, canPrintAnyway: true };
+  if (row.doStatus !== DoStatus.DRAFT) return null;
+  return { reason: `${name} has this order, but the ERP is not updated yet. If the ERP says the goods are gone, this parcel will be cancelled.`, canPrintAnyway: true };
+}
 
 function bookedDo(row: DeliveryOrderRow | undefined, printAnyway: boolean): BookedDo | NoLabel {
   if (row === undefined) return noLabel('This delivery order was not found.');
   const { id, doStatus, courierStatus, courier, trackingNo, courierOrderRef } = row;
   if (doStatus === DoStatus.CANCELLED || courierStatus === CourierStatus.CANCELLED) return noLabel('This parcel is cancelled, so it has no label.');
-  if (courier !== null && trackingNo !== null) return doStatus === DoStatus.DRAFT && !printAnyway ? notConfirmedByErp(courier) : { doId: id, trackingNo, courier };
+  if (courier !== null && trackingNo !== null) return (printAnyway ? null : mayStillBeCancelled(row, courier)) ?? { doId: id, trackingNo, courier };
   if (courierOrderRef !== null) return noLabel('The courier has not confirmed this order yet. Please try again in a few minutes.');
   return noLabel('This parcel has no tracking number yet. Book it with the courier first.');
 }
