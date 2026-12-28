@@ -112,9 +112,10 @@ export interface StatusUpdate {
   raw: unknown;
 }
 
-/** A status that was looked up. `occurredAt` is null when the courier does not say when. */
+/** A status that was looked up. `occurredAt` is null when the courier does not say when. `isTimeExact` is false when it is only the time of the status before it. */
 export interface FoundStatus extends Omit<StatusUpdate, 'occurredAt'> {
   occurredAt: Date | null;
+  isTimeExact: boolean;
 }
 
 /** What the courier says an order was made with. Each is null when it does not say. `pickupDate` is the day in Malaysia, as `2026-12-24`. */
@@ -127,11 +128,18 @@ export interface BookedDetails {
   declaredValueSen: number | null;
 }
 
-/** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. */
+/** The days in Malaysia between which the courier expects to deliver, as `2026-12-24`. Both are the same when it names one day. */
+export interface ExpectedDelivery {
+  from: string;
+  to: string;
+}
+
+/** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. `expected` is null when the courier does not say. */
 export interface FoundParcel {
   orderRef: string;
   trackingNo: string;
   booked: BookedDetails;
+  expected: ExpectedDelivery | null;
   history: FoundStatus[];
 }
 
@@ -164,6 +172,7 @@ export interface StatusPush {
   orderRef: string;
   trackingNo: string;
   update: StatusUpdate | null;
+  expected: ExpectedDelivery | null;
   actualFee: ActualFee | null;
 }
 

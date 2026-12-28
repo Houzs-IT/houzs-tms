@@ -196,7 +196,7 @@ function isHeardIn(body: unknown): boolean | null {
  * Calls the ERP's internal endpoints (D15). It never throws, and never logs the ids or numbers asked for.
  * `soNumbersOfDos` (endpoint 1, up to `DOS_PER_CALL` DOs) gives every SO of each DO, by DO id, and leaves out a DO that is not a postage DO of the company.
  * `parcelContents` is the same endpoint, read for a booking. `createDrafts` (4) makes all or none. `confirmDos` (9) gives null for each confirmed DO, else why not.
- * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8). Both say whether somebody has it now. A bell that reached nobody is false.
+ * `alertCreateFailed` rings IT, and `alertCourierProblem` the people who handle delivery problems, about one DO (8). `alertUnknownStatus` rings IT about a code nobody knows. They say whether somebody has it now. A bell that reached nobody is false.
  * `hasRoomFor` says whether this run of the Worker may still make that many calls. Past the limit no call is made, and the answer is `NO_ANSWER`.
  * `postageDoIdsOfSo` (endpoint 2) takes a whole SO number and gives no ids when the company has no such SO.
  */
@@ -264,6 +264,10 @@ export class ErpClient {
 
   alertCourierProblem(doId: string, alert: ErpAlert): Promise<boolean> {
     return this.#alert({ kind: 'COURIER_PROBLEM', doId }, alert);
+  }
+
+  alertUnknownStatus(doId: string, alert: ErpAlert): Promise<boolean> {
+    return this.#alert({ kind: 'UNKNOWN_STATUS_CODE', doId }, alert);
   }
 
   async #alert(about: { kind: string; doId?: string }, alert: ErpAlert): Promise<boolean> {

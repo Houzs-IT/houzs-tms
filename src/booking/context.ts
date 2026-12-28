@@ -11,6 +11,7 @@ export interface BookingBindings extends CourierBindings, DatabaseBindings, ErpB
 /** Who acts when nobody is signed in, as the ERP records it (D12). */
 export enum SystemActor {
   CRON = 'system:cron',
+  WEBHOOK = 'system:webhook',
 }
 
 /** Who books: a person by user id, or the TMS itself. */

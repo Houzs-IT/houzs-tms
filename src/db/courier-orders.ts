@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
 import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, statusEvents, type SentOrder } from './schema';
@@ -42,6 +42,81 @@ export function findDeliveryOrders(db: CompanyDatabase, companyId: number, doIds
     .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), inArray(deliveryOrders.id, doIds)))
     .prepare('delivery_orders_by_id')
     .execute();
+}
+
+/** The DO this courier order was made for, or null. The order ref is the DO number, and the DO keeps it while the courier may have an order (D17). */
+export async function findDoOfOrder(db: CompanyDatabase, companyId: number, { courier, orderRef }: { courier: CourierCode; orderRef: string }): Promise<DeliveryOrderRow | null> {
+  const [row] = await db
+    .select()
+    .from(deliveryOrders)
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), eq(deliveryOrders.courier, courier), eq(deliveryOrders.courierOrderRef, orderRef)))
+    .prepare('do_of_order')
+    .execute();
+  return row ?? null;
+}
+
+/** The DO that an order was made for after all, though the TMS has given it up since. Null when the TMS never tried to make this order, or when its DO has one. */
+export async function findDoOfLostOrder(db: CompanyDatabase, companyId: number, { courier, orderRef }: { courier: CourierCode; orderRef: string }): Promise<DeliveryOrderRow | null> {
+  const attempt = db
+    .select({ id: createAttempts.id })
+    .from(createAttempts)
+    .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.deliveryOrderId, deliveryOrders.id), eq(createAttempts.courier, courier), eq(createAttempts.orderRef, orderRef)));
+  const [row] = await db
+    .select()
+    .from(deliveryOrders)
+    .where(
+      and(
+        eq(deliveryOrders.companyId, companyId),
+        eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE),
+        eq(deliveryOrders.doNumber, orderRef),
+        isNull(deliveryOrders.courierOrderRef),
+        isNull(deliveryOrders.trackingNo),
+        exists(attempt),
+      ),
+    )
+    .limit(1)
+    .prepare('do_of_lost_order')
+    .execute();
+  return row ?? null;
+}
+
+/** Locks a DO again for an order the courier turns out to have. False when it has an order by now. */
+export async function lockAgain(db: CompanyDatabase, companyId: number, { doId, courier, orderRef }: { doId: string; courier: CourierCode; orderRef: string }): Promise<boolean> {
+  const locked = await db
+    .update(deliveryOrders)
+    .set({ courier, courierOrderRef: orderRef })
+    .where(and(oneOf(companyId, doId), isNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo)))
+    .returning({ id: deliveryOrders.id })
+    .prepare('lock_again')
+    .execute();
+  return locked.length > 0;
+}
+
+/** A parcel the courier has and has not finished. */
+export interface OpenParcel {
+  doId: string;
+  doStatus: DoStatus;
+  courier: CourierCode;
+  trackingNo: string;
+}
+
+/** Every parcel of the company that is not delivered or cancelled at the courier (D19). */
+export async function findOpenParcels(db: CompanyDatabase, companyId: number): Promise<OpenParcel[]> {
+  const rows = await db
+    .select({ doId: deliveryOrders.id, doStatus: deliveryOrders.doStatus, courier: deliveryOrders.courier, trackingNo: deliveryOrders.trackingNo })
+    .from(deliveryOrders)
+    .where(
+      and(
+        eq(deliveryOrders.companyId, companyId),
+        eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE),
+        isNotNull(deliveryOrders.trackingNo),
+        notInArray(deliveryOrders.courierStatus, [CourierStatus.DELIVERED, CourierStatus.CANCELLED]),
+      ),
+    )
+    .orderBy(asc(deliveryOrders.id))
+    .prepare('open_parcels')
+    .execute();
+  return rows.flatMap(({ doId, doStatus, courier, trackingNo }) => (courier === null || trackingNo === null ? [] : [{ doId, doStatus, courier, trackingNo }]));
 }
 
 /** What a cancelled DO shows once the courier turns out to have collected its parcel. Only a person can solve that. */
@@ -336,6 +411,16 @@ export async function saveUnfinished(db: CompanyDatabase, companyId: number, doI
     .set(errorColumns(CourierErrorKind.SYSTEM, message))
     .where(and(eq(deliveryOrders.companyId, companyId), inArray(deliveryOrders.id, doIds)))
     .prepare('save_unfinished')
+    .execute();
+}
+
+/** Shows on a booked DO that the ERP is behind. A text that is there already says why, so it stays. */
+export async function saveErpBehind(db: CompanyDatabase, companyId: number, doId: string, message: string): Promise<void> {
+  await db
+    .update(deliveryOrders)
+    .set(errorColumns(CourierErrorKind.SYSTEM, message))
+    .where(and(oneOf(companyId, doId), isNull(deliveryOrders.lastErrorKind)))
+    .prepare('save_erp_behind')
     .execute();
 }
 

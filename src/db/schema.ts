@@ -86,6 +86,8 @@ export const deliveryOrders = scm.table('delivery_orders', {
   feeActualSen: integer('courier_fee_actual_sen'),
   lastErrorKind: courierErrorKind('courier_last_error_kind'),
   lastErrorMessage: text('courier_last_error_msg'),
+  etaFrom: date('courier_eta_from', { mode: 'string' }),
+  etaTo: date('courier_eta_to', { mode: 'string' }),
   cancelledAt: instant('courier_cancelled_at'),
   cancelledBy: bigint('courier_cancelled_by', { mode: 'number' }),
   cancelReason: text('courier_cancel_reason'),
@@ -132,6 +134,23 @@ export const statusEvents = tms.table('courier_status_events', {
   notifiedAt: instant('notified_at'),
 });
 
+/** Each message of a courier's webhook (D24). `processedAt` stays empty until it is worked on. One about a fee only has no status. */
+export const courierPushes = tms.table('courier_pushes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  courier: courierCode('courier_code').notNull(),
+  orderRef: text('order_ref').notNull(),
+  trackingNo: text('tracking_no').notNull(),
+  statusCode: text('status_code'),
+  status: courierStatus('courier_status'),
+  occurredAt: instant('occurred_at'),
+  etaFrom: date('eta_from', { mode: 'string' }),
+  etaTo: date('eta_to', { mode: 'string' }),
+  raw: jsonb('raw').notNull(),
+  receivedAt: instant('received_at').notNull().defaultNow(),
+  processedAt: instant('processed_at'),
+});
+
 /** Who is working on a DO now, and until when (D24). One at a time works on a DO. */
 export const parcelTurns = tms.table('parcel_turns', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
@@ -166,8 +185,10 @@ export const fakeCourierOrders = tms.table('fake_courier_orders', {
 /** What a company sets for itself (D4). The columns the code does not use yet are left out. */
 export const settings = tms.table('settings', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),
-  bookingRetryMinutes: integer('booking_retry_minutes').notNull(),
-  updatedAt: instant('updated_at').notNull(),
+  statusCheckMinutes: integer('status_check_minutes').notNull().default(60),
+  lastStatusCheckAt: instant('last_status_check_at'),
+  bookingRetryMinutes: integer('booking_retry_minutes').notNull().default(60),
+  updatedAt: instant('updated_at').notNull().defaultNow(),
   updatedBy: bigint('updated_by', { mode: 'number' }),
 });
 

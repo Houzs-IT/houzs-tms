@@ -279,7 +279,7 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/CompanySettings" },
-                "example": { "bookingRetryMinutes": 60, "updatedAt": "2026-12-24T03:15:00.000Z" }
+                "example": { "statusCheckMinutes": 60, "bookingRetryMinutes": 60, "updatedAt": "2026-12-24T03:15:00.000Z" }
               }
             }
           },
@@ -320,7 +320,7 @@
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/CompanySettingsChange" },
-              "example": { "bookingRetryMinutes": 60 }
+              "example": { "statusCheckMinutes": 60, "bookingRetryMinutes": 60 }
             }
           }
         },
@@ -330,7 +330,7 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/CompanySettings" },
-                "example": { "bookingRetryMinutes": 60, "updatedAt": "2026-12-24T03:15:00.000Z" }
+                "example": { "statusCheckMinutes": 60, "bookingRetryMinutes": 60, "updatedAt": "2026-12-24T03:15:00.000Z" }
               }
             }
           },
@@ -1153,8 +1153,9 @@
       },
       "CompanySettings": {
         "type": "object",
-        "required": ["bookingRetryMinutes", "updatedAt"],
+        "required": ["statusCheckMinutes", "bookingRetryMinutes", "updatedAt"],
         "properties": {
+          "statusCheckMinutes": { "type": "integer", "minimum": 15, "maximum": 1440, "description": "How many minutes between two times the TMS asks the courier about every parcel that is not delivered or cancelled. It makes up for messages that never came. 60 until the company chooses." },
           "bookingRetryMinutes": {
             "type": "integer",
             "minimum": 30,
@@ -1170,8 +1171,9 @@
       },
       "CompanySettingsChange": {
         "type": "object",
-        "required": ["bookingRetryMinutes"],
+        "required": ["statusCheckMinutes", "bookingRetryMinutes"],
         "properties": {
+          "statusCheckMinutes": { "type": "integer", "minimum": 15, "maximum": 1440, "description": "How many minutes between two times the TMS asks the courier about every parcel that is not delivered or cancelled. It makes up for messages that never came. 60 until the company chooses." },
           "bookingRetryMinutes": {
             "type": "integer",
             "minimum": 30,

@@ -203,9 +203,9 @@ describe('SPX answers that leave a doubt', () => {
   });
 });
 
-describe('SPX history, fees and labels', () => {
-  const tracked = (fields: Record<string, unknown>) => reply(0, { orders: [{ order_id: 'REF-1', tracking_no: 'T1', ...fields }], fail_list: [] });
+const tracked = (fields: Record<string, unknown>) => reply(0, { orders: [{ order_id: 'REF-1', tracking_no: 'T1', ...fields }], fail_list: [] });
 
+describe('SPX history, fees and labels', () => {
   async function historyOf(fields: Record<string, unknown>) {
     const { spx, courier } = setUp();
     spx.replies.set('batch_search_order', tracked(fields));
@@ -224,6 +224,19 @@ describe('SPX history, fees and labels', () => {
     expect(await booked()).toEqual({ pickupDate: '2026-12-24', weightG: 1500, lengthMm: 300, widthMm: null, heightMm: null, declaredValueSen: 11800 });
     spx.replies.set('batch_search_order', tracked({ status_code: '1001', fulfillment_info: { pickup_time: midnightOf24DecInMalaysia * 1_000 } }));
     expect(await booked()).toEqual({ pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null });
+  });
+
+  it('gives the current status the time of the last route when it has none of its own, and says so', async () => {
+    const { spx, courier } = setUp();
+    const routes = [
+      { status_code: '2006', timestamp: 100 },
+      { status_code: '3001', timestamp: 1_798_041_600_000 },
+    ];
+    spx.replies.set('batch_search_order', tracked({ status_code: '3001', routes }));
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))?.history).toMatchObject([
+      { statusCode: '2006', occurredAt: new Date(100_000), isTimeExact: true },
+      { statusCode: '3001', occurredAt: new Date(100_000), isTimeExact: false },
+    ]);
   });
 
   it('puts the current status last when two routes have the same time', async () => {
@@ -301,11 +314,24 @@ describe('SPX history, fees and labels', () => {
 });
 
 describe('SPX webhook', () => {
+  it.each([
+    ['both days, in Malaysian time', { edd_min: 1_798_041_600, edd_max: 1_798_300_800 }, { from: '2026-12-24', to: '2026-12-27' }],
+    ['one day as both', { edd_max: 1_798_041_600 }, { from: '2026-12-24', to: '2026-12-24' }],
+    ['no day it cannot read', { edd_min: 1_798_041_600_000, edd_max: 0 }, null],
+    ['no days that are the wrong way round', { edd_min: 1_798_300_800, edd_max: 1_798_041_600 }, null],
+  ])('reads when SPX expects to deliver: %s', async (_label, days, expected) => {
+    const push = signedPush({ order_id: 'REF-1', tracking_no: 'T1', status_code: '2001', timestamp: 100, ...days });
+    expect(await setUp().courier.readStatusPush(push)).toMatchObject({ push: { expected } });
+    const { spx, courier } = setUp();
+    spx.replies.set('batch_search_order', tracked({ status_code: '2001', edd_info: days }));
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.TRACKING_NO, ['T1'])))).toMatchObject({ expected });
+  });
+
   it('reads a fee message, which has no status', async () => {
     const push = signedPush({ order_id: 'REF-1', tracking_no: 'T1', timestamp: 100, latest_shipping_fee: 17, latest_chargeable_weight: 4.34 });
     expect(await setUp().courier.readStatusPush(push)).toEqual({
       outcome: PushOutcome.ACCEPTED,
-      push: { orderRef: 'REF-1', trackingNo: 'T1', update: null, actualFee: { feeSen: 1_700, billedWeightG: 4_340 } },
+      push: { orderRef: 'REF-1', trackingNo: 'T1', update: null, expected: null, actualFee: { feeSen: 1_700, billedWeightG: 4_340 } },
     });
   });
 
@@ -313,7 +339,7 @@ describe('SPX webhook', () => {
     const push = signedPush({ tracking_no: 'SPXVN04927934604C', order_id: 'ET20241226000OL', timestamp: 1745578552, latest_shipping_fee: 100 });
     expect(await setUp().courier.readStatusPush(push)).toEqual({
       outcome: PushOutcome.ACCEPTED,
-      push: { orderRef: 'ET20241226000OL', trackingNo: 'SPXVN04927934604C', update: null, actualFee: { feeSen: 10_000, billedWeightG: null } },
+      push: { orderRef: 'ET20241226000OL', trackingNo: 'SPXVN04927934604C', update: null, expected: null, actualFee: { feeSen: 10_000, billedWeightG: null } },
     });
   });
 
@@ -321,6 +347,7 @@ describe('SPX webhook', () => {
     ['is not an object', ['x']],
     ['has no order', { tracking_no: 'T1', status_code: '2001', timestamp: 100 }],
     ['has a status without a time', { order_id: 'REF-1', tracking_no: 'T1', status_code: '2001' }],
+    ['has a time that is not in seconds', { order_id: 'REF-1', tracking_no: 'T1', status_code: '2001', timestamp: 1_798_041_600_000 }],
   ])('calls a signed message that %s UNREADABLE', async (_label, body) => {
     const push = signedPush(body as Record<string, unknown>);
     expect(await setUp().courier.readStatusPush(push)).toEqual({ outcome: PushOutcome.UNREADABLE });

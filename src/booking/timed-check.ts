@@ -1,21 +1,22 @@
 import { findLostJobs, type BookingJobRow } from '../db/booking-jobs';
 import { findCompanySettings } from '../db/company-settings';
 import { findDeliveryOrders, findUnfinishedDoIds } from '../db/courier-orders';
+import { findLeftPushIds } from '../db/courier-pushes';
 import { ErpCalls } from '../erp/calls';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
+import { shuffled } from '../shuffled';
+import { ringStatusBells } from '../statuses/bells';
+import { workOnMessage } from '../statuses/queue';
+import { checkStatuses } from '../statuses/status-check';
 import { bookEach } from './book-each';
+import type { Company } from './companies';
 import { SystemActor, bookingContextFor, type BookingBindings, type BookingContext } from './context';
 import { finishOrGiveUp, runBookingJob, sendToQueue, WhenBusy, type BookingQueueBindings } from './jobs';
 
-/** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in, by the ERP's id and code (D19). */
+/** What the check needs. `COMPANIES` in `wrangler.jsonc` names the companies the TMS works for when nobody is signed in (D19). */
 export interface TimedCheckBindings extends BookingBindings, BookingQueueBindings {
-  COMPANIES: { id: number; code: string }[];
-}
-
-function shuffled<T>(things: T[]): T[] {
-  const keys = new Map(things.map((thing) => [thing, Math.random()]));
-  return things.toSorted((one, other) => (keys.get(one) ?? 0) - (keys.get(other) ?? 0));
+  COMPANIES: Company[];
 }
 
 async function logFailure(companyCode: string, work: () => Promise<void>): Promise<void> {
@@ -52,6 +53,18 @@ async function finishParcels(context: BookingContext): Promise<void> {
   }
 }
 
+async function workOnLeftPushes({ inCompany, companyId, companyCode }: BookingContext, { bindings, calls }: Run): Promise<void> {
+  for (const pushId of shuffled(await inCompany((db) => findLeftPushIds(db, companyId)))) await workOnMessage(bindings, { companyId, companyCode, pushId }, calls);
+}
+
+async function followParcels(context: BookingContext, run: Run): Promise<void> {
+  const { companyCode } = context;
+  await logFailure(companyCode, () => workOnLeftPushes(context, run));
+  await logFailure(companyCode, () => checkStatuses(context));
+  await logFailure(companyCode, () => finishParcels(context));
+  await ringStatusBells(context, null);
+}
+
 async function startAgain({ companyId, companyCode }: BookingContext, { bindings, calls }: Run, { id: jobId, requestedBy, createdAt }: BookingJobRow, retryMinutes: number): Promise<void> {
   const asRequester = bookingContextFor(bindings, { companyId, companyCode, actor: requestedBy }, calls);
   if ('missing' in asRequester) return;
@@ -66,7 +79,7 @@ async function startLostJobs(context: BookingContext, run: Run): Promise<void> {
 }
 
 /**
- * One run of the timer (D19): finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over.
+ * One run of the timer (D19): works on the courier's messages the queue lost, asks the courier for new statuses when it is time, finishes the bookings that stopped half way, and starts the jobs the queue lost again, until the company's time for that is over. It rings the bells that are still open.
  * The order is a new one in every run, so work that uses up the calls each time never keeps the rest waiting for good.
  * A DO that someone is working on is left for the next run, and so is what this run has no calls to the ERP left for. What fails is logged and does not stop the rest.
  */
@@ -79,7 +92,7 @@ export async function runTimedCheck(bindings: TimedCheckBindings): Promise<void>
       return [];
     }
     return [
-      { companyCode, start: () => finishParcels(context) },
+      { companyCode, start: () => followParcels(context, run) },
       { companyCode, start: () => startLostJobs(context, run) },
     ];
   });

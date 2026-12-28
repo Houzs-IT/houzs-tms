@@ -11,6 +11,7 @@ import {
   type CourierFailure,
   type CourierLimits,
   type CourierOrder,
+  type ExpectedDelivery,
   type FoundParcel,
   type Labels,
   type ParcelResult,
@@ -46,6 +47,8 @@ const EXTRA_KG_SEN = 150;
 const VOLUME_MM3_PER_G = 5_000;
 
 const SLOT_DAYS = 5;
+const FASTEST_DAYS = 2;
+const SLOWEST_DAYS = 4;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const MALAYSIA_OFFSET_MS = 8 * HOUR_MS;
@@ -64,6 +67,11 @@ function billedWeightG(parcel: ParcelToShip): number {
   const volume = (parcel.lengthMm ?? 0) * (parcel.widthMm ?? 0) * (parcel.heightMm ?? 0);
   return Math.max(parcel.weightG, Math.ceil(volume / VOLUME_MM3_PER_G));
 }
+
+const daysAfter = (day: string, days: number) => new Date(Date.parse(day) + days * DAY_MS).toISOString().slice(0, 10);
+
+const expectedDelivery = ({ pickupDate }: FakeOrder): ExpectedDelivery | null =>
+  pickupDate === null ? null : { from: daysAfter(pickupDate, FASTEST_DAYS), to: daysAfter(pickupDate, SLOWEST_DAYS) };
 
 const newTrackingNo = () => `TEST${Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => String(byte % 10)).join('')}`;
 
@@ -154,9 +162,9 @@ export class FakeCourier implements Courier {
     const lookUp = async (id: string): Promise<Answer<FoundParcel | null>> => {
       const order = await this.#store.find(by, id);
       if (order === null) return ok(null);
-      const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, raw: entry }));
+      const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, isTimeExact: true, raw: entry }));
       const booked = { pickupDate: order.pickupDate, weightG: order.weightG, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
-      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, history });
+      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, expected: expectedDelivery(order), history });
     };
     return eachParcel(ids, (id) => id, lookUp, (error) => failed(couldNotAsk(error)));
   }

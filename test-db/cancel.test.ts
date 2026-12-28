@@ -5,7 +5,7 @@ import { CourierErrorKind, Outcome, type CourierFailure } from '../src/courier/c
 import { FakeCourier } from '../src/courier/fake/fake-courier';
 import worker from '../src/index';
 import { COMPANY_2990, HOUZS } from '../test/auth/passes';
-import { DO_1, DO_2, HYPERDRIVE, KL, STAGING, TRACKING_NO, addAttempt, addCourierOrder, addDraft, addUncertain, book, call, erpWith, noAnswer, owner, problem, queue, resetTables, savedDo, type Erp } from './booking-helpers';
+import { DO_1, DO_2, HYPERDRIVE, KL, STAGING, WATCHED, TRACKING_NO, addAttempt, addCourierOrder, addDraft, addUncertain, book, call, erpWith, noAnswer, owner, problem, queue, resetTables, savedDo, type Erp } from './booking-helpers';
 
 const REASON = 'The customer changed the address.';
 const NOT_SURE = 'SPX has not confirmed the cancel yet. The TMS will try again by itself.';
@@ -36,7 +36,7 @@ const cancel = (erp: Erp, options: { reason?: string; doId?: string; companyId?:
   call('POST', '/parcels/cancel', { erp, body: { doId: options.doId ?? DO_1, reason: options.reason ?? REASON }, companyId: options.companyId ?? HOUZS.id, capabilities: options.capabilities ?? ['scm.access', 'scm.do.courier_manage'] });
 
 const runTimer = (erp: Erp) =>
-  worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [HOUZS], BOOKING_QUEUE: queue, ...erp.bindings });
+  worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [WATCHED], BOOKING_QUEUE: queue, ...erp.bindings });
 
 const addStatus = (statusCode: string) => owner`UPDATE tms.fake_courier_orders SET history = history || ${owner.json([{ statusCode, occurredAt: '2026-12-22T02:00:00.000Z' }])}`;
 
@@ -208,7 +208,7 @@ describe('POST /api/tms/parcels/{doId}/cancel', () => {
       await runTimer(erp);
     }
     const alertAt = (time: string) => ({ title: 'Parcel DO-1: not cancelled', body: `This parcel was not cancelled on 24 Dec 2026, ${time}. ${WHY_REFUSED}`, dedupeKey: `COURIER_PROBLEM:${DO_1}:NOT_CANCELLED:24 Dec 2026, ${time}` });
-    expect(erp.alerts()).toMatchObject([alertAt('15:05'), alertAt('15:20')]);
+    expect(erp.alerts()).toMatchObject([alertAt('15:05'), { title: 'Parcel DO-1: Pickup Failed' }, alertAt('15:20')]);
   });
 
   describe('when the courier answers with an error of its own', () => {

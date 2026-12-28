@@ -49,11 +49,19 @@ describe('courier settings access (D10)', () => {
 
 describe('readCompanySettings', () => {
   it.each([30, 60, 1440])('takes %d minutes', (bookingRetryMinutes) => {
-    expect(readCompanySettings({ bookingRetryMinutes })).toEqual({ settings: { bookingRetryMinutes } });
+    expect(readCompanySettings({ statusCheckMinutes: 60, bookingRetryMinutes })).toEqual({ settings: { statusCheckMinutes: 60, bookingRetryMinutes } });
+  });
+
+  it.each([15, 1440])('takes %d minutes between two status checks', (statusCheckMinutes) => {
+    expect(readCompanySettings({ statusCheckMinutes, bookingRetryMinutes: 60 })).toEqual({ settings: { statusCheckMinutes, bookingRetryMinutes: 60 } });
+  });
+
+  it.each([14, 1441, 30.5, '60', undefined])('refuses %s between two status checks', (statusCheckMinutes) => {
+    expect(readCompanySettings({ statusCheckMinutes, bookingRetryMinutes: 60 })).toEqual({ problems: ['The time between two status checks must be 15 minutes to 24 hours, in whole minutes.'] });
   });
 
   it.each([29, 1441, 60.5, '60', null, undefined])('refuses %s', (bookingRetryMinutes) => {
-    expect(readCompanySettings({ bookingRetryMinutes })).toEqual({ problems: ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.'] });
+    expect(readCompanySettings({ statusCheckMinutes: 60, bookingRetryMinutes })).toEqual({ problems: ['The time to keep trying a booking must be 30 minutes to 24 hours, in whole minutes.'] });
   });
 
   it('refuses a body that is no object', () => {

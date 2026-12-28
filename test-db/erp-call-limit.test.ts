@@ -2,8 +2,7 @@ import { createScheduledController } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
-import { HOUZS } from '../test/auth/passes';
-import { BEING_BOOKED, DETAILS, DO_1, FINISH_ONLY, HYPERDRIVE, MADE_AT, STAGING, TRACKING_NO, addCourierOrder, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, noAnswer, owner, pressBook, queue, queued, resetTables, savedDo, type ErpRules } from './booking-helpers';
+import { BEING_BOOKED, DETAILS, DO_1, FINISH_ONLY, HYPERDRIVE, MADE_AT, STAGING, WATCHED, TRACKING_NO, addCourierOrder, addDraft, addManyDrafts, deliver, erpWith, fullQueue, jobOf, messageOf, noAnswer, owner, pressBook, queue, queued, resetTables, savedDo, type ErpRules } from './booking-helpers';
 
 const MOST_CALLS_OF_ONE_RUN = 31;
 const NO_PILLOW = 'SO-1 has no Pillow left to deliver.';
@@ -31,7 +30,7 @@ type LimitedErp = ReturnType<typeof erpBehindServiceBinding>;
 
 const runTimer = (erp: LimitedErp, settings: object = {}) => {
   erp.startRun();
-  return worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [HOUZS], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
+  return worker.scheduled(createScheduledController({ cron: '*/15 * * * *', scheduledTime: new Date() }), { ...env, HYPERDRIVE, ...STAGING, COMPANIES: [WATCHED], BOOKING_QUEUE: queue, ...erp.bindings, ...settings });
 };
 
 const countDos = async (where: object) => (await owner`SELECT count(*)::int AS dos FROM scm.delivery_orders WHERE ${Object.entries(where).reduce((all, [column, value]) => owner`${all} AND ${owner(column)} = ${value as string}`, owner`true`)}`)[0]?.['dos'] as number;
