@@ -45,10 +45,10 @@ Run the workflow `Deploy (staging)` by hand in GitHub Actions, on `main`. It run
 
 Before the first run:
 
-1. The ERP's `delivery_type` migration has run on the staging database (D20).
+1. The ERP's TMS branch is on staging. It brings the `delivery_type` column (D20) and the entrypoint that the TMS calls (D12). Another ERP branch on staging takes the entrypoint away again.
 2. Both staging queues exist.
 3. The GitHub environment `staging`, limited to the `main` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
-4. The Worker's own secrets are set: `npx wrangler secret put <NAME> --env staging`.
+4. The Worker's own secrets `SESSION_SIGNING_KEY` and `TMS_SERVICE_TOKEN` are set, with the same values as on the staging ERP: `npx wrangler secret put <NAME> --env staging`.
 
 After the first run the owner gives `tms_app` a password and makes its Hyperdrive config, with query caching off (D13, D22). Its id goes in `wrangler.jsonc` as `HYPERDRIVE`. Until then every endpoint that needs the database answers 503.
 

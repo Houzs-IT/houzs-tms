@@ -4,6 +4,20 @@ import { unstable_readConfig } from 'wrangler';
 
 const configOf = (env) => unstable_readConfig({ config: 'wrangler.jsonc', env }, { hideWarnings: true });
 
+describe('the way to the ERP (D12)', () => {
+  it('on staging goes to the staging ERP, to the entrypoint that serves only the TMS, and needs the key', () => {
+    const { services, secrets } = configOf('staging');
+    assert.deepEqual(services, [{ binding: 'HOUZS_ERP', service: 'autocount-sync-api-staging', entrypoint: 'TmsInternalEntrypoint' }]);
+    assert.deepEqual(secrets.required, ['SESSION_SIGNING_KEY', 'TMS_SERVICE_TOKEN']);
+  });
+
+  it('is not there on production until the ERP side is on its main', () => {
+    const { services, secrets } = configOf(undefined);
+    assert.deepEqual(services ?? [], []);
+    assert.deepEqual(secrets.required, ['SESSION_SIGNING_KEY']);
+  });
+});
+
 for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
   const { triggers, vars, queues } = configOf(env);
 
