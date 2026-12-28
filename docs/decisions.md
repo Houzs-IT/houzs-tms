@@ -266,7 +266,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | 5 | postage picked up | change | Confirmed to IN_TRANSIT, dispatch time, customer email |
 | 6 | postage delivered | change | IN_TRANSIT to DELIVERED, POD time, SO Delivered when all are done. From an earlier status it does the missed steps first |
 | 7 | cancel postage DO | change | DRAFT or Confirmed to CANCELLED, stock put back |
-| 8 | bell alert | change | PROBLEM, unknown code, create failure |
+| 8 | bell alert | change | PROBLEM, fee over 20%, unknown code, create failure |
 | 9 | postage DOs confirmed | change | DRAFT to Confirmed, deduct stock (owner, 2026-12-23) |
 
 - Request and response shapes: `docs/erp-contract.md`.
@@ -308,7 +308,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
 - Each company sets the interval itself, from 15 minutes to 24 hours, with `statusCheckMinutes` (owner, 2026-12-28). A check counts as due 5 minutes early, because the cron never fires at the exact second.
-- Each check asks only about parcels not yet DELIVERED or CANCELLED. A DO that someone is working on is left for the next check, and so is one that cannot be saved, which is logged.
+- Each check asks for the status only of parcels not yet DELIVERED or CANCELLED. It asks for missing fees longer (D24). A DO that someone is working on is left for the next check, and so is one that cannot be saved, which is logged.
 - Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy; that part waits for the deploy workflow.
   - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
   - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
@@ -433,7 +433,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - The SPX address is in `wrangler.jsonc`: SPX's test system for staging, the real one for production. The login is four Cloudflare secrets: `SPX_APP_ID`, `SPX_APP_SECRET`, `SPX_USER_ID` and `SPX_USER_SECRET`. The app secret also checks SPX's webhook messages.
   - When SPX refuses a create or cancel, the adapter looks the parcel up before it answers "failed". If it cannot look, it answers "not sure".
   - An internal SPX error (99xxx), a lost reply or an answer that leaves a parcel out is "not sure" for create and cancel.
-  - Fees are asked one parcel at a time, because SPX documents no order id in that request. Names and phones are not sent for a price.
+  - Fees are asked one parcel at a time, because SPX documents no order id in that request. Names, phones and items are not sent for a price.
   - Review of PR 9 (owner, 2026-12-23):
     - A fee without a weight is kept, because SPX's own fee message example has no weight. `billedWeightG` is then null. When the DO is written later, an empty weight must not replace the weight already there. No fee, or a fee of 0, still means "not charged yet".
     - When SPX has no actual fee and the parcel's last code is 1001, 5001 or 7001, it was not picked up, so the answer is "not charged yet". At any other code a missing fee is a SYSTEM failure. A fee SPX does give is always kept.
@@ -456,6 +456,13 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - The ERP does not record where a person works, so staff pick the warehouse once and the phone remembers it. A parcel of another warehouse is packed too, and staff read where the courier collects it and that it does not belong with the parcels here.
   - The page shows how many are left now, never a total for the day, because new orders come in all day. A parcel nobody scanned on an earlier day stays in the list.
   - Both answers show the customer's name and the goods, and no phone, address or price. They open without the ERP, which they wait 3 seconds for.
+- Fees (spx-17, owner, 2026-12-28). They are shown and stored only: never posted to accounts, and never charged to the customer.
+  - `POST /api/tms/parcels/fee-estimates` gives the courier's estimate for up to 100 parcels before their drafts exist, so the ERP's page sends the customer's address and postcode, and no name or phone. `contracts/tms.openapi.json` holds the fields. It saves nothing. The estimate on the DO is the one the courier gives when it makes the order.
+  - A parcel without an estimate shows why, and can still be booked. When the courier itself fails for six parcels and prices none in between, the rest are not asked, so staff do not wait for each one.
+  - The actual fee and the billed weight come with the courier's messages. The newest message counts, also when the courier changes the fee later.
+  - For a collected parcel without a fee, the status check (D19) also asks the courier, delivered parcels too. It stops 30 days after it first asked. A fee that came is not asked for again.
+  - A fee over 20% above the estimate is red, and the bell rings once for each DO (endpoint 8, `COURIER_PROBLEM`). Exactly 20% is not over. A lower fee is never red. Without an estimate, or with an estimate of 0, nothing is compared.
+  - A red fee does not count in "needs action", because staff cannot clear it.
 - Review of PR 6 (owner, 2026-12-22):
   - A used order ref answers "not sure" before any other check. The TMS looks the parcel up itself; staff see "not sure" only when that look-up has no answer either.
   - A phone number with an extra 0 is refused, not corrected.
@@ -512,7 +519,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's pages do not name the unit of the expected delivery days (`edd_min`, `edd_max`). The TMS reads them as Unix seconds, like the other times. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
 | D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
-| Declared value, weight and size can still reach the courier check with fractions, such as 1500.5 g. The fee estimate endpoint must send whole sen, grams and mm, as the create endpoint does. | when the fee estimate endpoint is built (spx-17) |
+| Does SPX send a message a second time when it got no answer, and is the time in a fee message that of the fee? The TMS takes the fee of the message it received last, so a late repeat could bring an old fee back. | test when the SPX key arrives (spx-21) |
 | SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |

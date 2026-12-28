@@ -3,6 +3,7 @@ import type { PickupSlot } from '../courier/courier';
 import { isRecord, type JsonRecord } from '../courier/json';
 import type { ParcelDetails } from '../db/courier-orders';
 import { MAX_REASON_LENGTH, isUuid, type ErpNewDraft } from '../erp/client';
+import type { ParcelToEstimate } from '../fees/estimate';
 
 /** How many parcels one booking takes. */
 export const MAX_PARCELS = 100;
@@ -85,12 +86,39 @@ export function readNewParcels(body: unknown, active: ShownCourier[]): { courier
   const fields = isRecord(body) ? body : {};
   const courier = readCourier(fields, active);
   if (courier === undefined) return { problems: [NO_COURIER] };
+  const reading = readParcelsWith(fields, readNewParcel);
+  return 'problems' in reading ? reading : { courier, parcels: reading.parcels };
+}
+
+function readParcelToEstimate(value: unknown): { parcel: ParcelToEstimate } | { problems: string[] } {
+  const fields = isRecord(value) ? value : {};
+  const warehouseId = idIn(fields['warehouseId']);
+  const { address, postcode } = isRecord(fields['recipient']) ? fields['recipient'] : {};
+  const isText = (text: unknown): text is string | null => text === null || typeof text === 'string';
+  const reading = readDetails(fields['details']);
+  const problems = 'problems' in reading ? reading.problems : [];
+  if (!isText(address) || !isText(postcode)) problems.unshift('Send the customer address and postcode, or null when there is none.');
+  if (warehouseId === null) problems.unshift('Pick a warehouse.');
+  if (warehouseId === null || !isText(address) || !isText(postcode) || 'problems' in reading) return { problems };
+  return { parcel: { warehouseId, recipient: { address: address?.trim() ?? '', postcode: postcode?.trim() ?? '' }, details: reading.details } };
+}
+
+function readParcelsWith<T>(fields: JsonRecord, read: (value: unknown) => { parcel: T } | { problems: string[] }): { parcels: T[] } | { problems: string[] } {
   const list = parcelListIn(fields);
   if (list === null) return { problems: [WRONG_COUNT] };
-  const readings = list.map(readNewParcel);
+  const readings = list.map(read);
   const problems = readings.flatMap((reading, index) => ('problems' in reading ? [parcelProblem(index, reading.problems)] : []));
   if (problems.length > 0) return { problems };
-  return { courier, parcels: readings.flatMap((reading) => ('parcel' in reading ? [reading.parcel] : [])) };
+  return { parcels: readings.flatMap((reading) => ('parcel' in reading ? [reading.parcel] : [])) };
+}
+
+/** Reads the body that asks for fee estimates. What the courier would refuse is not checked here. */
+export function readFeeEstimates(body: unknown, active: ShownCourier[]): { courier: ShownCourier; parcels: ParcelToEstimate[] } | { problems: string[] } {
+  const fields = isRecord(body) ? body : {};
+  const courier = readCourier(fields, active);
+  if (courier === undefined) return { problems: [NO_COURIER] };
+  const reading = readParcelsWith(fields, readParcelToEstimate);
+  return 'problems' in reading ? reading : { courier, parcels: reading.parcels };
 }
 
 /** Reads the body that books drafts. Without a courier and a slot it only finishes the orders a courier already has. */

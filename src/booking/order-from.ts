@@ -3,7 +3,8 @@ import { parcelProblems } from '../courier/parcel-problems';
 import type { CourierSettingsRow } from '../db/courier-settings';
 import type { DeliveryOrderRow } from '../db/courier-orders';
 
-const NO_SENDER = 'has no sender details. Fill them in on the courier settings page.';
+/** The end of the sentence about a warehouse without sender details. */
+export const NO_SENDER_DETAILS = 'has no sender details. Fill them in on the courier settings page.';
 
 const contactOf = (settings: CourierSettingsRow) => ({
   name: settings.senderName,
@@ -34,8 +35,8 @@ export function orderFrom(
   if (weightG === null || declaredValueSen === null || returnWarehouseId === null) return { problem: 'Fill in the weight, declared value and return warehouse.' };
   const sender = warehouseId === null ? undefined : settings.get(warehouseId);
   const returnTo = settings.get(returnWarehouseId);
-  if (sender === undefined) return { problem: `The sending warehouse ${NO_SENDER}` };
-  if (returnTo === undefined) return { problem: `The return warehouse ${NO_SENDER}` };
+  if (sender === undefined) return { problem: `The sending warehouse ${NO_SENDER_DETAILS}` };
+  if (returnTo === undefined) return { problem: `The return warehouse ${NO_SENDER_DETAILS}` };
   const order = {
     orderRef: row.doNumber,
     sender: contactOf(sender),

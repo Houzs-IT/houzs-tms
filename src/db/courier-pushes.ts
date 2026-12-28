@@ -7,7 +7,7 @@ export type CourierPushRow = typeof courierPushes.$inferSelect;
 
 /** Saves a message of the courier's webhook, with the exact body, before anything is done with it (D24). Gives its id. */
 export async function saveCourierPush(db: CompanyDatabase, companyId: number, { courier, push, raw }: { courier: CourierCode; push: StatusPush; raw: unknown }): Promise<string> {
-  const { orderRef, trackingNo, update, expected } = push;
+  const { orderRef, trackingNo, update, expected, actualFee } = push;
   const id = crypto.randomUUID();
   await db
     .insert(courierPushes)
@@ -22,6 +22,8 @@ export async function saveCourierPush(db: CompanyDatabase, companyId: number, { 
       occurredAt: update?.occurredAt ?? null,
       etaFrom: expected?.from ?? null,
       etaTo: expected?.to ?? null,
+      feeActualSen: actualFee?.feeSen ?? null,
+      billedWeightG: actualFee?.billedWeightG ?? null,
       raw,
     })
     .prepare('save_courier_push')

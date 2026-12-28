@@ -13,14 +13,14 @@ import {
   type FoundParcel,
   type Labels,
   type ParcelResult,
-  type ParcelToShip,
+  type ParcelToPrice,
   type PickupSlot,
   type PushReading,
   type PushRequest,
 } from '../courier';
 import { chunksOf } from '../../chunks';
 import { isRecord, recordsIn, textOf, type JsonRecord } from '../json';
-import { parcelProblems } from '../parcel-problems';
+import { parcelProblems, priceProblems } from '../parcel-problems';
 import { SpxClient, type SpxAccount, type SpxReply } from './client';
 import { SpxErrorCode, dataFailure, refusalFrom, systemFailure, type SpxRefusal } from './errors';
 import { SPX_BATCH_SIZE, SPX_LIMITS } from './limits';
@@ -85,7 +85,7 @@ export class SpxCourier implements Courier {
     return offered.outcome === Outcome.OK ? ok(offered.value.map(({ start, end }) => ({ start, end }))) : offered;
   }
 
-  estimateFees(parcels: ParcelToShip[]): Promise<ParcelResult<Answer<number>>[]> {
+  estimateFees(parcels: ParcelToPrice[]): Promise<ParcelResult<Answer<number>>[]> {
     return Promise.all(parcels.map(async (parcel) => ({ id: parcel.orderRef, result: await this.#estimateFee(parcel) })));
   }
 
@@ -196,8 +196,8 @@ export class SpxCourier implements Courier {
   }
 
   // shortcut: one request per parcel because SPX documents no order id in this request, batch once a real reply is seen to echo it
-  async #estimateFee(parcel: ParcelToShip): Promise<Answer<number>> {
-    const problems = parcelProblems(parcel, SPX_LIMITS);
+  async #estimateFee(parcel: ParcelToPrice): Promise<Answer<number>> {
+    const problems = priceProblems(parcel, SPX_LIMITS);
     if (problems.length > 0) return failed(dataFailure(problems.join(' ')));
     const reply = await this.#client.post('batch_check_order', { orders: [feeCheckFields(parcel)] });
     const [refused] = recordsIn(listIn(reply, 'fail_list'));

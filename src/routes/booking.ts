@@ -15,7 +15,8 @@ import { lockDeliveryOrders, saveParcelDetails } from '../db/courier-orders';
 import { findCourierSettings } from '../db/courier-settings';
 import { ErpCalls } from '../erp/calls';
 import { ErpFailure, isUuid, type ErpDraft } from '../erp/client';
-import { parcelProblem, readBooking, readCancel, readNewParcels, type NewParcel } from './booking-body';
+import { estimateFees } from '../fees/estimate';
+import { parcelProblem, readBooking, readCancel, readFeeEstimates, readNewParcels, type NewParcel } from './booking-body';
 import { erpFailureJson, type ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE, errorForLog } from './errors';
 
@@ -92,6 +93,16 @@ bookingRoutes.get('/couriers', requireCourierAccess(CourierNeed.MANAGE), async (
   const context = contextForNewOrders(c);
   if ('missing' in context) return c.json({ error: context.missing, message: NOT_AVAILABLE }, 503);
   return c.json({ couriers: await Promise.all(context.couriers.active.map((code) => slotsOf(context, code))) });
+});
+
+bookingRoutes.post('/parcels/fee-estimates', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
+  const context = contextForNewOrders(c);
+  if ('missing' in context) return c.json({ error: context.missing, message: NOT_AVAILABLE }, 503);
+  const reading = readFeeEstimates(parsedJson(await c.req.text()), context.couriers.active);
+  if ('problems' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problems.join(' ') }, 400);
+  const courier = context.couriers.forNewOrders(reading.courier);
+  if (courier === null) return c.json({ error: ApiErrorCode.COURIER_NOT_AVAILABLE, message: NOT_AVAILABLE }, 503);
+  return c.json({ estimates: await estimateFees(context, courier, reading.parcels) });
 });
 
 bookingRoutes.post('/parcels', requireCourierAccess(CourierNeed.MANAGE), async (c) => {

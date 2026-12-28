@@ -9,6 +9,7 @@ import { SALES_ORDERS_PER_PAGE, findParcels, type ParcelRow } from '../db/parcel
 import { DoStatus } from '../db/schema';
 import { ErpCalls } from '../erp/calls';
 import { erpClientFrom, type ErpBindings } from '../erp/client';
+import { isFeeHigh } from '../fees/high-fee';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readParcelQuery } from './parcel-query';
 import { doIdsOfSearchedSo, soNumbersByDo } from './parcel-sales-orders';
@@ -48,6 +49,7 @@ function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
     billedWeightG: row.billedWeightG,
     feeEstimateSen: row.feeEstimateSen,
     feeActualSen: row.feeActualSen,
+    isFeeHigh: isFeeHigh(row),
     lastError: row.lastErrorKind === null ? null : { kind: row.lastErrorKind, message: row.lastErrorMessage ?? '' },
   };
 }

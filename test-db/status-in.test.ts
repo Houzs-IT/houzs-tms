@@ -76,6 +76,7 @@ beforeEach(async () => {
   await resetTables();
   sent.length = 0;
   history.length = 0;
+  vi.spyOn(SpxCourier.prototype, 'actualFees').mockImplementation((ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: null } }))));
   vi.spyOn(SpxCourier.prototype, 'findOrders').mockImplementation((_by, ids) => {
     return Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: { orderRef: 'HC-DO-1', trackingNo: SPX_NO, booked: NO_DETAILS, expected: null, history: [...history] } } })));
   });

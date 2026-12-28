@@ -6,6 +6,7 @@ import { findLeftPushIds } from '../db/courier-pushes';
 import { ErpCalls } from '../erp/calls';
 import { sendWaitingWhatsapps } from '../packing/tell-delivery-man';
 import { MAX_PARCELS } from '../routes/booking-body';
+import { ringHighFeeBells } from '../fees/high-fee';
 import { errorForLog } from '../routes/errors';
 import { shuffled } from '../shuffled';
 import { ringStatusBells } from '../statuses/bells';
@@ -72,7 +73,8 @@ async function followParcels(context: BookingContext, run: Run): Promise<void> {
   await logFailure(companyCode, () => tellDeliveryMen(context, run));
   await logFailure(companyCode, () => finishParcels(context));
   await logFailure(companyCode, () => sendTrackingLinks(context, run.bindings));
-  await ringStatusBells(context, null);
+  await logFailure(companyCode, () => ringStatusBells(context, null));
+  await ringHighFeeBells(context, null);
 }
 
 async function startAgain({ companyId, companyCode }: BookingContext, { bindings, calls }: Run, { id: jobId, requestedBy, createdAt }: BookingJobRow, retryMinutes: number): Promise<void> {

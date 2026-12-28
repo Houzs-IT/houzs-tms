@@ -1,4 +1,4 @@
-import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
+import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToPrice, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
 import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
 import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
@@ -25,29 +25,29 @@ const senFrom = (ringgit: number) => Math.round(ringgit * 100);
 
 const gramsFrom = (kilograms: number) => Math.round(kilograms * 1_000);
 
-function sizes(parcel: ParcelToShip): JsonRecord {
+function sizes(parcel: ParcelToPrice): JsonRecord {
   const sides = { parcel_length: parcel.lengthMm, parcel_width: parcel.widthMm, parcel_height: parcel.heightMm };
   return Object.fromEntries(Object.entries(sides).flatMap(([field, mm]) => (mm === null ? [] : [[field, mm / 10]])));
 }
 
+const weightSizeAndValue = (parcel: ParcelToPrice): JsonRecord => ({ parcel_weight: parcel.weightG / 1_000, ...sizes(parcel), parcel_value: parcel.declaredValueSen / 100 });
+
 const parcelInfo = (parcel: ParcelToShip): JsonRecord => ({
-  parcel_weight: parcel.weightG / 1_000,
-  ...sizes(parcel),
+  ...weightSizeAndValue(parcel),
   parcel_item_name: parcel.items
     .map(({ name, quantity }) => `${name} x${String(quantity)}`)
     .join(', ')
     .slice(0, SPX_MAX_ITEM_NAME_LENGTH),
   parcel_item_quantity: parcel.items.reduce((total, { quantity }) => total + quantity, 0),
-  parcel_value: parcel.declaredValueSen / 100,
 });
 
-/** What SPX needs to price a parcel. No name, phone, state or city: SPX asks for no name or phone here, and we do not keep the other two (D4). */
-export const feeCheckFields = (parcel: ParcelToShip): JsonRecord => ({
+/** What SPX needs to price a parcel. No name, phone, item, state or city: SPX does not need the first three here, and we do not keep the last two (D4). */
+export const feeCheckFields = (parcel: ParcelToPrice): JsonRecord => ({
   base_info: { service_type: STANDARD_SERVICE },
   sender_info: { sender_detail_address: parcel.sender.address, sender_post_code: parcel.sender.postcode },
   fulfillment_info: { collect_type: COLLECT_BY_PICKUP },
   deliver_info: { deliver_detail_address: parcel.recipient.address, deliver_post_code: parcel.recipient.postcode },
-  parcel_info: parcelInfo(parcel),
+  parcel_info: weightSizeAndValue(parcel),
 });
 
 /** The parcel to book, with SPX's own values for the pickup slot. State and city are left out: SPX works them out from the postcode. */
@@ -112,11 +112,14 @@ export function feeEstimateFrom(order: JsonRecord): number | null {
   return ringgit === null ? null : senFrom(ringgit);
 }
 
-/** The charged fee, or null while it is missing or 0, which is how SPX says "not charged yet". A missing or 0 weight does not hide the fee. */
+const LARGEST_KEPT = 2_147_483_647;
+
+const wholeAboveZero = (whole: number): number | null => (whole > 0 && whole <= LARGEST_KEPT ? whole : null);
+
+/** The charged fee, or null while it is missing or 0, which is how SPX says "not charged yet". A missing or 0 weight does not hide the fee. A number that rounds to 0 or is too large to keep counts as missing. */
 export function actualFeeFrom(ringgit: unknown, kilograms: unknown): ActualFee | null {
-  const fee = numberOf(ringgit) ?? 0;
-  const weight = numberOf(kilograms) ?? 0;
-  return fee > 0 ? { feeSen: senFrom(fee), billedWeightG: weight > 0 ? gramsFrom(weight) : null } : null;
+  const feeSen = wholeAboveZero(senFrom(numberOf(ringgit) ?? 0));
+  return feeSen === null ? null : { feeSen, billedWeightG: wholeAboveZero(gramsFrom(numberOf(kilograms) ?? 0)) };
 }
 
 /** One status from a webhook message or a route entry, or null when its code is missing or its time is not one in Unix seconds. */

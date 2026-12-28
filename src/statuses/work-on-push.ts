@@ -5,9 +5,11 @@ import { isNewToErp } from '../booking/erp-news';
 import type { BookedDetails, FoundStatus } from '../courier/courier';
 import { findOpenPush, markPushProcessed, type CourierPushRow } from '../db/courier-pushes';
 import { findDoOfLostOrder, findDoOfOrder, lockAgain, type DeliveryOrderRow } from '../db/courier-orders';
+import { saveFeeOfPush } from '../db/fees';
 import { releaseTurns, takeTurns } from '../db/parcel-turns';
 import { EventSource } from '../db/schema';
 import { saveExpectedDelivery, saveLatestStatus, saveStatusEvents } from '../db/status-events';
+import { ringHighFeeBells } from '../fees/high-fee';
 import { ringStatusBells } from './bells';
 
 const finish = (context: BookingContext, doId: string) => bookEach(context, { newOrder: null, parcels: [{ doId, details: null }] }, null);
@@ -28,6 +30,7 @@ async function saveStatus({ inCompany, companyId }: BookingContext, push: Courie
       await saveExpectedDelivery(db, companyId, doId, { expected: expectedIn(push), statusAt: occurredAt });
       await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history: stepsIn(push), needsErp: (step) => isNewToErp(doStatus, courier, step), source: EventSource.WEBHOOK });
     }
+    await saveFeeOfPush(db, companyId, doId, push);
     await markPushProcessed(db, companyId, id);
     await releaseTurns(db, companyId, [doId], holder);
     return true;
@@ -60,7 +63,7 @@ async function findDo(context: BookingContext, push: CourierPushRow): Promise<De
 }
 
 /**
- * Works on one message of the courier's webhook (D5): saves the status, tells the ERP what it means and rings the bell for a problem.
+ * Works on one message of the courier's webhook (D5): saves the status and the fee, tells the ERP what it means and rings the bell for a problem or a high fee.
  * False when it must be tried again: someone is working on the DO, or the TMS does not know yet that this order was made.
  * Once the status is saved the message is done. What the ERP has not heard then is finished by the timer (D19).
  */
@@ -78,5 +81,6 @@ export async function workOnPush(context: BookingContext, pushId: string): Promi
   if (!(await saveStatus(context, push, row))) return false;
   await finish(context, row.id);
   await ringStatusBells(context, [row.id]);
+  await ringHighFeeBells(context, [row.id]);
   return true;
 }

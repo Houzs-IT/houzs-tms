@@ -5,6 +5,7 @@ import { takeStatusCheck } from '../db/company-settings';
 import { findOpenParcels, type OpenParcel } from '../db/courier-orders';
 import { releaseTurns, takeTurns } from '../db/parcel-turns';
 import { EventSource } from '../db/schema';
+import { checkActualFees } from '../fees/fee-check';
 import { errorForLog } from '../routes/errors';
 
 async function save({ inCompany, companyId }: BookingContext, { doId, doStatus, courier }: OpenParcel, found: FoundParcel): Promise<void> {
@@ -39,6 +40,7 @@ async function checkAt(context: BookingContext, code: CourierCode, parcels: Open
 
 /**
  * Asks the couriers about every parcel that is not delivered or cancelled, when it is time (D19), and saves what they say. It makes up for messages that never came.
+ * Then it asks for the fees that are still missing (spx-17).
  * What the ERP must hear about it is left for the rest of the timer's run. A DO that someone is working on is left for the next check, and so is one that cannot be saved.
  */
 export async function checkStatuses(context: BookingContext): Promise<void> {
@@ -52,4 +54,5 @@ export async function checkStatuses(context: BookingContext): Promise<void> {
       parcels.filter(({ courier }) => courier === code),
     );
   }
+  await checkActualFees(context);
 }
