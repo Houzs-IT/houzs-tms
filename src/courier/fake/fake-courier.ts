@@ -216,6 +216,7 @@ export class FakeCourier implements Courier {
       occurredAt: occurredAt.toISOString(),
       feeSen: fee?.feeSen ?? null,
       billedWeightG: fee?.billedWeightG ?? null,
+      expected: expectedDelivery(order),
     };
     return signedFakePush(JSON.stringify(body), this.#pushSecret);
   }

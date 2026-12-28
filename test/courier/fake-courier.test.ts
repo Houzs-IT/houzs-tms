@@ -101,7 +101,7 @@ describe('FakeCourier', () => {
   });
 
   it('keeps a fee that a push sends without a weight', async () => {
-    const body = { orderRef: 'REF-1', trackingNo: 'FAKE1', statusCode: 'PICKED_UP', occurredAt: NINE_AM_IN_MALAYSIA, feeSen: 800, billedWeightG: null };
+    const body = { orderRef: 'REF-1', trackingNo: 'FAKE1', statusCode: 'PICKED_UP', occurredAt: NINE_AM_IN_MALAYSIA, feeSen: 800, billedWeightG: null, expected: null };
     const reading = await fakeCourierAt(NINE_AM_IN_MALAYSIA).readStatusPush(await signedFakePush(JSON.stringify(body), PUSH_SECRET));
     expect(reading).toMatchObject({ push: { actualFee: { feeSen: 800, billedWeightG: null } } });
   });

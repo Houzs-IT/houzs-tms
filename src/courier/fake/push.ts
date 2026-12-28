@@ -1,4 +1,4 @@
-import { PushOutcome, type PushReading, type PushRequest } from '../courier';
+import { PushOutcome, type ExpectedDelivery, type PushReading, type PushRequest } from '../courier';
 import { hmacHex, hmacMatches } from '../hmac';
 import { parsedJson } from '../json';
 import { FAKE_STATUSES } from './statuses';
@@ -14,6 +14,7 @@ export interface FakePushBody {
   occurredAt: string;
   feeSen: number | null;
   billedWeightG: number | null;
+  expected: ExpectedDelivery | null;
 }
 
 /** Signs a body the way the fake courier's webhook does. */
@@ -33,7 +34,8 @@ function isFakePushBody(value: unknown): value is FakePushBody {
     typeof fields.occurredAt === 'string' &&
     !Number.isNaN(Date.parse(fields.occurredAt)) &&
     isNumberOrNull(fields.feeSen) &&
-    isNumberOrNull(fields.billedWeightG)
+    isNumberOrNull(fields.billedWeightG) &&
+    fields.expected !== undefined
   );
 }
 
@@ -53,7 +55,7 @@ export async function readFakePush(request: PushRequest, secret: string): Promis
         occurredAt: new Date(body.occurredAt),
         raw: body,
       },
-      expected: null,
+      expected: body.expected,
       actualFee: body.feeSen === null ? null : { feeSen: body.feeSen, billedWeightG: body.billedWeightG },
     },
   };

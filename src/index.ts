@@ -3,10 +3,11 @@ import { Hono } from 'hono';
 import { handleBookingMessages, type BookingMessage } from './booking/jobs';
 import { runTimedCheck, type TimedCheckBindings } from './booking/timed-check';
 import { bookingRoutes } from './routes/booking';
-import { ApiErrorCode, errorForLog } from './routes/errors';
+import { answerFailure } from './routes/errors';
 import { labelRoutes } from './routes/labels';
 import { parcelRoutes } from './routes/parcels';
 import { settingsRoutes } from './routes/settings';
+import { testParcelRoutes } from './routes/test-parcels';
 import { webhookRoutes } from './routes/webhooks';
 import { handleStatusMessages, isStatusBatch, type StatusMessage } from './statuses/queue';
 
@@ -20,11 +21,11 @@ app.route('/api/tms/parcels', parcelRoutes);
 app.route('/api/tms/parcels/labels', labelRoutes);
 app.route('/api/tms/settings', settingsRoutes);
 app.route('/api/tms/webhooks', webhookRoutes);
+app.route('/api/tms/test', testParcelRoutes);
 
-app.onError((error, c) => {
-  console.error({ event: 'request-failed', method: c.req.method, path: c.req.path, ...errorForLog(error) });
-  return c.json({ error: ApiErrorCode.SERVER_ERROR, message: 'Something went wrong. Please try again.' }, 500);
-});
+app.onError(answerFailure);
+
+export { ErpInternalEntrypoint } from './routes/erp-internal';
 
 export default {
   fetch: app.fetch,
