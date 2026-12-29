@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, ne, notInArray, notLike, or, sql } from 'drizzle-orm';
 import { CourierErrorKind, CourierStatus, type CourierCode, type CourierFailure, type CourierOrder, type PickupSlot } from '../courier/courier';
 import type { CompanyDatabase } from './client';
 import { AttemptOutcome, DeliveryType, DoStatus, createAttempts, deliveryOrders, statusEvents, type SentOrder } from './schema';
@@ -119,12 +119,19 @@ export async function findOpenParcels(db: CompanyDatabase, companyId: number): P
   return rows.flatMap(({ doId, doStatus, courier, trackingNo }) => (courier === null || trackingNo === null ? [] : [{ doId, doStatus, courier, trackingNo }]));
 }
 
+const CONTACT_COURIER = ' Please contact the courier.';
+
 /** What a cancelled DO shows once the courier turns out to have collected its parcel. Only a person can solve that. */
-export const COLLECTED_AFTER_CANCEL = 'This delivery order is cancelled, but the courier has already collected the parcel. Please contact the courier.';
+export const COLLECTED_AFTER_CANCEL = `This delivery order is cancelled, but the courier has already collected the parcel.${CONTACT_COURIER}`;
+
+const HAS_LEFT = [DoStatus.IN_TRANSIT, DoStatus.SIGNED, DoStatus.DELIVERED];
+
+/** What a DO shows once staff know that the ERP does not cancel it. When the parcel has left, the ERP never will, so only a person can solve that (D19). */
+export const refusedCancelToldToStaff = ({ doStatus }: DeliveryOrderRow, text: string): string => (HAS_LEFT.includes(doStatus) ? `${text}${CONTACT_COURIER}` : text);
 
 /**
  * The DOs whose booking stopped half way (D19): the courier did not say whether it has the order, or the ERP does not know everything yet.
- * A cancelled DO that already tells staff to contact the courier is left out, because only a person can solve that.
+ * A DO that already tells staff to contact the courier is left out, because only a person can solve that: the DO is cancelled and the parcel has left, or the courier order is cancelled and the parcel has left.
  */
 export async function findUnfinishedDoIds(db: CompanyDatabase, companyId: number): Promise<string[]> {
   const openStatus = db
@@ -133,10 +140,16 @@ export async function findUnfinishedDoIds(db: CompanyDatabase, companyId: number
     .where(and(eq(statusEvents.companyId, companyId), eq(statusEvents.deliveryOrderId, deliveryOrders.id), eq(statusEvents.trackingNo, deliveryOrders.trackingNo), isNull(statusEvents.processedAt)));
   const isUnfinished = or(isNull(deliveryOrders.trackingNo), eq(deliveryOrders.doStatus, DoStatus.DRAFT), isNotNull(deliveryOrders.lastErrorKind), exists(openStatus));
   const canGoOn = or(ne(deliveryOrders.doStatus, DoStatus.CANCELLED), isNull(deliveryOrders.lastErrorMessage), ne(deliveryOrders.lastErrorMessage, COLLECTED_AFTER_CANCEL));
+  const canCancel = or(
+    ne(deliveryOrders.courierStatus, CourierStatus.CANCELLED),
+    notInArray(deliveryOrders.doStatus, HAS_LEFT),
+    isNull(deliveryOrders.lastErrorMessage),
+    notLike(deliveryOrders.lastErrorMessage, `%${CONTACT_COURIER}`),
+  );
   const rows = await db
     .select({ id: deliveryOrders.id })
     .from(deliveryOrders)
-    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), isNotNull(deliveryOrders.courierOrderRef), isUnfinished, canGoOn))
+    .where(and(eq(deliveryOrders.companyId, companyId), eq(deliveryOrders.deliveryType, DeliveryType.POSTAGE), isNotNull(deliveryOrders.courierOrderRef), isUnfinished, canGoOn, canCancel))
     .orderBy(asc(deliveryOrders.id))
     .prepare('unfinished_dos')
     .execute();

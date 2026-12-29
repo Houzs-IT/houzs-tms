@@ -22,6 +22,7 @@ import {
   findLastAttempts,
   forgetCancel,
   lockDeliveryOrders,
+  refusedCancelToldToStaff,
   releaseDraft,
   saveBooked,
   saveCancelled,
@@ -637,7 +638,7 @@ class Booking {
 
   async #leaveRefusedCancel(row: DeliveryOrderRow, text: string): Promise<void> {
     await this.#leaveUnfinished(row, text);
-    this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: text });
+    this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: refusedCancelToldToStaff(row, text) });
   }
 
   async #ship(row: DeliveryOrderRow, ofParcel: StatusEventRow[], callsToKeep: number): Promise<void> {

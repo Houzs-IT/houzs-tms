@@ -375,6 +375,59 @@ describe('POST /api/tms/parcels/{doId}/cancel', () => {
     });
   });
 
+  describe('when the courier cancels a parcel that has left (D19)', () => {
+    const HAS_LEFT = 'DO-1 is IN_TRANSIT: the parcel has left, so it cannot be cancelled.';
+    const SAID = `The courier order was cancelled. Make a new parcel. The courier order is cancelled, but the ERP did not accept that. ${HAS_LEFT}`;
+    const FOR_STAFF = `${SAID} Please contact the courier.`;
+    const refuse = () => problem(409, 'wrong_status', HAS_LEFT);
+    const timesAsked = (erp: Erp) => erp.pathsCalled().filter((path) => path === CANCEL_PATH).length;
+
+    beforeEach(async () => {
+      await addDraft(DO_1, { ...BOOKED, status: 'IN_TRANSIT', courier_status: 'CANCELLED', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: 'x' });
+      await addCourierOrder('DO-1', 'PENDING_PICKUP', 'PICKED_UP', 'CANCELLED');
+    });
+
+    it('asks the ERP once, tells staff, and leaves the DO red for them', async () => {
+      const erp = erpWith({ cancel: refuse });
+      await runTimer(erp);
+      await runTimer(erp);
+      await runTimer(erp);
+      expect([timesAsked(erp), erp.alerts()]).toMatchObject([1, [{ kind: 'COURIER_PROBLEM', doId: DO_1, body: SAID }]]);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'IN_TRANSIT', courier_last_error_kind: 'SYSTEM', courier_last_error_msg: FOR_STAFF });
+    });
+
+    it('goes on until the bell to staff has rung', async () => {
+      const erp = erpWith({ cancel: refuse, alert: noAnswer });
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_msg: SAID });
+      erp.rules.alert = null;
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ courier_last_error_msg: FOR_STAFF });
+      await runTimer(erp);
+      expect([timesAsked(erp), erp.alerts().length]).toEqual([2, 2]);
+    });
+
+    it('still tells the ERP when the courier delivers the parcel after all', async () => {
+      const erp = erpWith({ cancel: refuse });
+      await runTimer(erp);
+      await addStatus('DELIVERED');
+      await owner`UPDATE scm.delivery_orders SET courier_status = 'DELIVERED' WHERE id = ${DO_1}`;
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'DELIVERED', courier_last_error_kind: null });
+    });
+
+    it('goes on asking while the parcel has not left, because that reason can go away', async () => {
+      await owner`UPDATE scm.delivery_orders SET status = 'LOADED' WHERE id = ${DO_1}`;
+      const erp = erpWith({ cancel: refuse });
+      await runTimer(erp);
+      await runTimer(erp);
+      expect([timesAsked(erp), erp.alerts().length]).toEqual([2, 2]);
+      erp.rules.cancel = null;
+      await runTimer(erp);
+      expect(await savedDo(DO_1)).toMatchObject({ status: 'CANCELLED' });
+    });
+  });
+
   it('keeps its turns while the ERP is slow to fail one cancel after another', async () => {
     const waiting = { ...BOOKED, courier_status: 'CANCELLED', courier_cancelled_at: '2026-12-24T01:00:00.000Z', courier_cancel_reason: REASON, courier_last_error_kind: 'SYSTEM', courier_last_error_msg: NOT_IN_ERP };
     await addDraft(DO_1, waiting);
