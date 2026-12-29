@@ -188,4 +188,20 @@ describe('the staging deploy only changes the staging database (D22)', () => {
     const deploys = workflow.match(/wrangler deploy.*/g);
     assert.ok(deploys.length > 0 && deploys.every((line) => line.includes('--env staging')));
   });
+
+  it('starts by itself on every merge to the staging branch, never on main or another branch, and one at a time', () => {
+    const workflow = readFileSync('.github/workflows/deploy-staging.yml', 'utf8').replaceAll('\r\n', '\n');
+    assert.match(workflow, /^on:\n {2}push:\n {4}branches: \[staging\]\n {2}workflow_dispatch:\n\n/m);
+    assert.match(workflow, /^ {4}if: github\.ref == 'refs\/heads\/staging'$/m);
+    assert.match(workflow, /^ {2}cancel-in-progress: false$/m);
+  });
+
+  it('changes nothing until every CI check has passed on the same commit', () => {
+    const [deploy, ci] = ['deploy-staging', 'ci'].map((name) => readFileSync(`.github/workflows/${name}.yml`, 'utf8').replaceAll('\r\n', '\n'));
+    assert.match(deploy, /^ {2}ci:\n {4}uses: \.\/\.github\/workflows\/ci\.yml\n/m);
+    assert.match(deploy, /^ {2}deploy:\n {4}needs: ci\n/m);
+    assert.doesNotMatch(deploy, /always\(\)|failure\(\)|cancelled\(\)|continue-on-error/);
+    assert.match(ci, /^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_call:\n\n/m);
+    assert.doesNotMatch(ci, /continue-on-error/);
+  });
 });

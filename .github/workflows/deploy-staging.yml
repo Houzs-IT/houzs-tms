@@ -1,6 +1,8 @@
 name: Deploy (staging)
 
 on:
+  push:
+    branches: [staging]
   workflow_dispatch:
 
 concurrency:
@@ -15,8 +17,12 @@ env:
   STAGING_HEALTH_URL: https://houzs-tms-staging.houzs-erp.workers.dev/api/tms/health
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
-    if: github.ref == 'refs/heads/main'
+    needs: ci
+    if: github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: staging

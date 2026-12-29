@@ -41,13 +41,13 @@ A timer runs every 15 minutes and finishes bookings that stopped half way (D19).
 
 ## Deploy to staging
 
-Run the workflow `Deploy (staging)` by hand in GitHub Actions, on `main`. It runs the new migrations on the staging database, then deploys `houzs-tms-staging`, then checks that it answers. It never touches production: it refuses a database that is not the staging one, and it only deploys the staging Worker.
+Every merge to the `staging` branch starts the workflow `Deploy (staging)`. A merge to `main` deploys nothing. To deploy again without a merge, start it by hand in GitHub Actions, on `staging`. It first runs all the CI checks, and stops if one fails. Then it runs the new migrations on the staging database, then deploys `houzs-tms-staging`, then checks that it answers. It never touches production: it refuses a database that is not the staging one, and it only deploys the staging Worker.
 
 Before the first run:
 
 1. The ERP's TMS branch is on staging. It brings the `delivery_type` column (D20) and the entrypoint that the TMS calls (D12). Another ERP branch on staging takes the entrypoint away again.
 2. Both staging queues exist.
-3. The GitHub environment `staging`, limited to the `main` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
+3. The GitHub environment `staging`, limited to the `staging` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
 4. Three secrets have the same value on the staging TMS and on the staging ERP. Set them with `npx wrangler secret put <NAME> --env staging`, once in each repo:
    - `TMS_SERVICE_TOKEN` and `ERP_SERVICE_TOKEN` are new. Make a long random value for each and set it on both.
    - `SESSION_SIGNING_KEY` is the ERP's own. Cloudflare does not show it again, so if nobody kept it, set a new one on both.
