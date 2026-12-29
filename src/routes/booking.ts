@@ -118,11 +118,11 @@ bookingRoutes.post('/parcels', requireCourierAccess(CourierNeed.MANAGE), async (
   if (problems.length > 0) return c.json({ error: ApiErrorCode.INVALID_BODY, message: problems.join(' ') }, 400);
 
   const created = await context.erp.createDrafts(
-    reading.parcels.map(({ warehouseId, lines }) => ({ warehouseId, lines })),
+    reading.parcels.map(({ warehouseId, lines, addressSoNumber }) => ({ warehouseId, lines, addressSoNumber })),
     key,
   );
   if (!created.ok) {
-    if (created.failure === ErpFailure.DECLINED) return c.json({ error: ApiErrorCode.PARCELS_REFUSED, message: created.message }, 409);
+    if (created.failure === ErpFailure.DECLINED) return c.json({ error: ApiErrorCode.PARCELS_REFUSED, message: created.message, addressesDiffer: created.addressesDiffer }, 409);
     return c.json(erpFailureJson(created.failure, 'The ERP did not answer. Please try again.'), 503);
   }
   const saved = await saveDetails(context, courier, created.value, reading.parcels);

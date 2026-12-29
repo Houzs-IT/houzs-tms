@@ -13,7 +13,14 @@ const withDetails = (changes: Record<string, unknown>) => ({ ...DRAFTS, parcels:
 
 describe('the body that makes drafts', () => {
   it('reads the contract example', () => {
-    expect(readNewParcels(DRAFTS, ACTIVE)).toEqual(DRAFTS);
+    expect(readNewParcels(DRAFTS, ACTIVE)).toEqual({ ...DRAFTS, parcels: DRAFTS.parcels.map((parcel) => ({ ...parcel, addressSoNumber: null })) });
+  });
+
+  it('reads the SO whose address staff picked', () => {
+    const picked = (addressSoNumber: unknown) => readNewParcels({ ...DRAFTS, parcels: [{ ...PARCEL, addressSoNumber }] }, ACTIVE);
+    expect(picked(' SO-2612-0108 ')).toMatchObject({ parcels: [{ addressSoNumber: 'SO-2612-0108' }] });
+    expect(picked(null)).toMatchObject({ parcels: [{ addressSoNumber: null }] });
+    for (const wrong of ['', ' ', 5]) expect(picked(wrong)).toEqual({ problems: ['Parcel 1: Pick the SO whose address the parcel uses.'] });
   });
 
   it.each<[string, unknown, string]>([

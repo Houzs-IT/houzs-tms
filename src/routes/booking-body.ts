@@ -42,16 +42,24 @@ function readLines(value: unknown): ErpNewDraft['lines'] | null {
   return lines.length === value.length ? lines : null;
 }
 
+function readAddressSo(value: unknown): { addressSoNumber: string | null } | null {
+  if (value === undefined || value === null) return { addressSoNumber: null };
+  const addressSoNumber = typeof value === 'string' ? value.trim() : '';
+  return addressSoNumber === '' ? null : { addressSoNumber };
+}
+
 function readNewParcel(value: unknown): { parcel: NewParcel } | { problems: string[] } {
   const fields = isRecord(value) ? value : {};
   const warehouseId = idIn(fields['warehouseId']);
   const lines = readLines(fields['lines']);
+  const picked = readAddressSo(fields['addressSoNumber']);
   const reading = readDetails(fields['details']);
   const problems = 'problems' in reading ? reading.problems : [];
   if (warehouseId === null) problems.unshift('Pick a warehouse.');
   if (lines === null) problems.unshift('Pick at least one item, each with a whole quantity above 0.');
-  if (warehouseId === null || lines === null || 'problems' in reading) return { problems };
-  return { parcel: { warehouseId, lines, details: reading.details } };
+  if (picked === null) problems.push('Pick the SO whose address the parcel uses.');
+  if (warehouseId === null || lines === null || picked === null || 'problems' in reading) return { problems };
+  return { parcel: { warehouseId, lines, ...picked, details: reading.details } };
 }
 
 function readSlot(value: unknown): PickupSlot | null {
