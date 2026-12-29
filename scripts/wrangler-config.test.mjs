@@ -18,6 +18,16 @@ describe('the way to the ERP (D12)', () => {
   });
 });
 
+describe('the database (D13, D22)', () => {
+  it('on staging is reached over the TMS\'s own Hyperdrive config', () => {
+    assert.deepEqual(configOf('staging').hyperdrive, [{ binding: 'HYPERDRIVE', id: 'c16c3fe66946441abbfea1218d1a55c6' }]);
+  });
+
+  it('is not there on production yet', () => {
+    assert.deepEqual(configOf(undefined).hyperdrive, []);
+  });
+});
+
 for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
   const { triggers, vars, queues } = configOf(env);
 

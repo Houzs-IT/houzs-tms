@@ -48,11 +48,11 @@ Before the first run:
 1. The ERP's TMS branch is on staging. It brings the `delivery_type` column (D20) and the entrypoint that the TMS calls (D12). Another ERP branch on staging takes the entrypoint away again.
 2. Both staging queues exist.
 3. The GitHub environment `staging`, limited to the `main` branch, holds the secrets `MIGRATION_DATABASE_URL`, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The database address must be the pooler one from Supabase (`postgres.<project>` at `...pooler.supabase.com`): GitHub cannot reach the direct one (`db.<project>.supabase.co`), and the workflow refuses it.
-4. Two secrets have the same value on the staging TMS and on the staging ERP. Set them with `npx wrangler secret put <NAME> --env staging`, once in each repo:
-   - `TMS_SERVICE_TOKEN` is new. Make a long random value and set it on both.
+4. Three secrets have the same value on the staging TMS and on the staging ERP. Set them with `npx wrangler secret put <NAME> --env staging`, once in each repo:
+   - `TMS_SERVICE_TOKEN` and `ERP_SERVICE_TOKEN` are new. Make a long random value for each and set it on both.
    - `SESSION_SIGNING_KEY` is the ERP's own. Cloudflare does not show it again, so if nobody kept it, set a new one on both.
 
-After the first run the owner gives `tms_app` a password and makes its Hyperdrive config, with query caching off (D13, D22). Its id goes in `wrangler.jsonc` as `HYPERDRIVE`. Until then every endpoint that needs the database answers 503.
+The Worker reaches the staging database as `tms_app`, over the Hyperdrive config `houzs-tms-staging`, with query caching off (D13, D22). Its id is under `env.staging` in `wrangler.jsonc` as `HYPERDRIVE`. Production has none yet, so there every endpoint that needs the database answers 503.
 
 ## Secrets
 
@@ -64,6 +64,7 @@ Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), an
 | `MIGRATION_DATABASE_URL` | Running migrations (D20, D22). A GitHub secret, not a Cloudflare one | the staging deploy PR |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Deploying the Worker (D22). GitHub secrets, not Cloudflare ones | the staging deploy PR |
 | `TMS_SERVICE_TOKEN` | Calling the internal ERP endpoints (D12) | the ERP endpoints PR |
+| `ERP_SERVICE_TOKEN` | Letting the ERP ask the TMS for parcel steps and tracking links (D10, D21) | the parcel steps PR |
 | `CONNECT_URL`, `CONNECT_KEY` | Sending WhatsApp through Houzs Connect (D18). While either is not set, none is sent. Set them only when Connect meets `docs/connect-contract.md` | the delivery man WhatsApp PR |
 
 `TRACKING_PAGE_URL` is not a secret but a setting in `wrangler.jsonc`: the address of the ERP's tracking page for customers. While it is not set, no tracking link is sent (D21). Set it only when that page is live.
