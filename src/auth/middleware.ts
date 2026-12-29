@@ -19,6 +19,8 @@ const MIN_SIGNING_KEY_LENGTH = 16;
 
 const NOT_FIXED_BY_A_NEW_PASS: ReadonlySet<PassRefusal> = new Set([PassRefusal.OLD_VERSION, PassRefusal.MALFORMED]);
 
+const ALLOWED_ORIGINS: ReadonlySet<string | null> = new Set([null, 'pos']);
+
 const ERP_RESTRICTED_ORIGINS: ReadonlyMap<string, { error: AuthErrorCode; message: string }> = new Map([
   ['field', { error: AuthErrorCode.FIELD_SESSION_SCOPE, message: 'A crew PIN sign-in cannot open courier screens.' }],
   ['password_change', { error: AuthErrorCode.PASSWORD_CHANGE_REQUIRED, message: 'Please choose a new password before continuing.' }],
@@ -49,6 +51,9 @@ export function requireCourierAccess(need: CourierNeed): MiddlewareHandler<{ Bin
 
     const restricted = ERP_RESTRICTED_ORIGINS.get(verdict.claims.origin ?? '');
     if (restricted) return c.json(restricted, 403);
+    if (!ALLOWED_ORIGINS.has(verdict.claims.origin)) {
+      return c.json({ error: AuthErrorCode.SIGN_IN_NOT_SUPPORTED, message: 'This kind of sign-in cannot open courier screens.' }, 403);
+    }
 
     const company = resolveCompany({
       companies: verdict.claims.companies,
