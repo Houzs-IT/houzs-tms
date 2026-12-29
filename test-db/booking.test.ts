@@ -5,11 +5,13 @@ import { FakeCourier, FakePostcode } from '../src/courier/fake/fake-courier';
 import { inCompany } from '../src/db/client';
 import { releaseTurns } from '../src/db/parcel-turns';
 import { COMPANY_2990, HOUZS } from '../test/auth/passes';
+import { CONTRACT_ADDRESSES_DIFFER } from '../test/erp/fake-erp';
 
 import {
   addAttempt,
   addCourierOrder,
   addDraft,
+  addManyDrafts,
   addUncertain,
   attempts,
   BEING_BOOKED,
@@ -107,13 +109,24 @@ describe('POST /api/tms/parcels', () => {
     expect(json).toMatchObject({ parcels: [{ doId: DO_1, detailsSaved: false }] });
   });
 
-  it.each<[string, () => Response, number, { error: string; message: string }]>([
-    ['goods not in stock', () => problem(409, 'not_ready', 'SO-1: Pillow is not in stock yet.'), 409, { error: 'parcels_refused', message: 'SO-1: Pillow is not in stock yet.' }],
+  it.each<[string, () => Response, number, { error: string; message: string; addressesDiffer?: null }]>([
+    ['goods not in stock', () => problem(409, 'not_ready', 'SO-1: Pillow is not in stock yet.'), 409, { error: 'parcels_refused', message: 'SO-1: Pillow is not in stock yet.', addressesDiffer: null }],
     ['a create still running', () => problem(409, 'idempotency_in_flight', 'x'), 503, { error: 'erp_unavailable', message: 'The ERP did not answer. Please try again.' }],
     ['no answer', noAnswer, 503, { error: 'erp_unavailable', message: 'The ERP did not answer. Please try again.' }],
     ['a refused key', () => problem(401, 'bad_service_token', 'x'), 503, { error: 'erp_refused', message: 'Courier is not available yet, please contact IT.' }],
   ])('on %s from the ERP says so', async (_label, drafts, status, answer) => {
     expect(await call('POST', '/parcels', { erp: erpWith({ drafts }), body: EXAMPLE, key: KEY })).toEqual({ status, json: answer });
+  });
+
+  it('lets staff say that two SOs with different addresses go to one place, and pick the address', async () => {
+    const erp = erpWith({ drafts: () => Response.json(CONTRACT_ADDRESSES_DIFFER, { status: 409 }) });
+    const { json, status } = await call('POST', '/parcels', { erp, body: EXAMPLE, key: KEY });
+    expect({ status, json }).toEqual({ status: 409, json: spec.paths['/parcels'].post.responses['409'].content['application/json'].examples.addresses_differ.value });
+
+    erp.rules.drafts = null;
+    const parcels = EXAMPLE.parcels.map((parcel) => ({ ...parcel, addressSoNumber: 'SO-2612-0108' }));
+    expect((await call('POST', '/parcels', { erp, body: { ...EXAMPLE, parcels }, key: KEY })).status).toBe(201);
+    expect(erp.calls).toMatchObject([{ body: { parcels: [{}] } }, { body: { parcels: [{ addressSoNumber: 'SO-2612-0108' }] } }]);
   });
 
   it('names every problem and asks the ERP nothing', async () => {
@@ -129,6 +142,31 @@ describe('POST /api/tms/parcels', () => {
 });
 
 describe('POST /api/tms/parcels/book', () => {
+  describe('when many parcels are booked together (D19)', () => {
+    const sizesOf = (asked: string[][]) => asked.map(({ length }) => length);
+
+    it('has the ERP confirm at most 20 DOs in one call, each DO once', async () => {
+      const doIds = await addManyDrafts(45, () => ({}));
+      const asked: string[][] = [];
+      const erp = erpWith({ confirm: (ids) => (asked.push(ids), null) });
+      const results = await book(erp, doIds);
+      expect([sizesOf(asked), new Set(asked.flat())]).toEqual([[20, 20, 5], new Set(doIds)]);
+      expect(results.map(({ result }) => result)).toEqual(doIds.map(() => 'BOOKED'));
+    });
+
+    it('confirms the others when the ERP does not answer for one group, and that group on the next try', async () => {
+      const doIds = await addManyDrafts(45, () => ({}));
+      const asked: string[][] = [];
+      const erp = erpWith({ confirm: (ids) => (asked.push(ids) === 1 ? noAnswer() : null) });
+      const results = await book(erp, doIds);
+      const inFirstGroup = new Set(asked[0]);
+      expect(inFirstGroup.size).toBe(20);
+      expect(results.map(({ doId, result }) => [doId, result])).toEqual(doIds.map((doId) => [doId, inFirstGroup.has(doId) ? 'ERP_PENDING' : 'BOOKED']));
+      expect(new Set((await finishOnly(erp, doIds, {})).map(({ result }) => result))).toEqual(new Set(['BOOKED']));
+      expect([sizesOf(asked), await courierOrders()]).toMatchObject([[20, 20, 5, 20], { length: 45 }]);
+    });
+  });
+
   it('books the parcel, has the ERP confirm the DO, and keeps the exact order sent', async () => {
     await addDraft(DO_1, {});
     const erp = erpWith({});

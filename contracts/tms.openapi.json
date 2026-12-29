@@ -235,11 +235,44 @@
           "401": { "$ref": "#/components/responses/SessionExpired" },
           "403": { "$ref": "#/components/responses/NoCourierAccess" },
           "409": {
-            "description": "The ERP does not allow these parcels. Nothing was created.",
+            "description": "The ERP does not allow these parcels. Nothing was created. With `addressesDiffer`, staff can solve it on the screen: they check that the SOs of that parcel go to one place, pick one address, and the screen sends the parcels again with `addressSoNumber` and a new key. One parcel is named at a time.",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "parcels_refused", "message": "SO-2612-0107: Pillow is not in stock yet." }
+                "schema": { "$ref": "#/components/schemas/ParcelsRefused" },
+                "examples": {
+                  "not_in_stock": { "value": { "error": "parcels_refused", "message": "SO-2612-0107: Pillow is not in stock yet.", "addressesDiffer": null } },
+                  "addresses_differ": {
+                    "value": {
+                      "error": "parcels_refused",
+                      "message": "The SOs in this parcel have different addresses: SO-2612-0107, SO-2612-0108. Check whether they are the same place.",
+                      "addressesDiffer": {
+                        "index": 0,
+                        "addresses": [
+                          {
+                            "soNumber": "SO-2612-0107",
+                            "customerName": "Test Customer",
+                            "phone": "+60120000001",
+                            "address1": "2 Jalan Contoh",
+                            "address2": null,
+                            "city": "Shah Alam",
+                            "state": "Selangor",
+                            "postcode": "40000"
+                          },
+                          {
+                            "soNumber": "SO-2612-0108",
+                            "customerName": "Test Customer",
+                            "phone": "+60120000001",
+                            "address1": "No. 2, Jln Contoh",
+                            "address2": null,
+                            "city": "Shah Alam",
+                            "state": "Selangor",
+                            "postcode": "40000"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
               }
             }
           },
@@ -1569,7 +1602,49 @@
               }
             }
           },
+          "addressSoNumber": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "Null or left out, unless staff checked that the SOs of this parcel go to one place. Then it is the SO whose name, phone and address the parcel uses."
+          },
           "details": { "$ref": "#/components/schemas/ParcelDetails" }
+        }
+      },
+      "SoAddress": {
+        "type": "object",
+        "required": ["soNumber", "customerName", "phone", "address1", "address2", "city", "state", "postcode"],
+        "description": "The delivery address on one SO, for staff to compare.",
+        "properties": {
+          "soNumber": { "type": "string" },
+          "customerName": { "type": ["string", "null"] },
+          "phone": { "type": ["string", "null"] },
+          "address1": { "type": ["string", "null"] },
+          "address2": { "type": ["string", "null"] },
+          "city": { "type": ["string", "null"] },
+          "state": { "type": ["string", "null"] },
+          "postcode": { "type": ["string", "null"] }
+        }
+      },
+      "ParcelsRefused": {
+        "type": "object",
+        "required": ["error", "message", "addressesDiffer"],
+        "properties": {
+          "error": { "type": "string", "enum": ["parcels_refused"] },
+          "message": { "type": "string", "description": "Plain words for the user." },
+          "addressesDiffer": {
+            "description": "The parcel whose SOs have different addresses, and those addresses. Null for every other reason.",
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["index", "addresses"],
+                "properties": {
+                  "index": { "type": "integer", "minimum": 0, "description": "The parcel's place in the request." },
+                  "addresses": { "type": "array", "minItems": 2, "items": { "$ref": "#/components/schemas/SoAddress" } }
+                }
+              },
+              { "type": "null" }
+            ]
+          }
         }
       },
       "CreateDraftsRequest": {

@@ -22,6 +22,7 @@ import {
   findLastAttempts,
   forgetCancel,
   lockDeliveryOrders,
+  refusedCancelToldToStaff,
   releaseDraft,
   saveBooked,
   saveCancelled,
@@ -129,7 +130,7 @@ const CALLS_TO_SHIP = 2;
 const CALLS_TO_CONFIRM = 1;
 const CALLS_TO_TELL_IT = 1;
 const CALLS_TO_CANCEL = 1;
-const CALLS_TO_KEEP = CALLS_TO_CONFIRM + CALLS_TO_TELL_IT;
+const MOST_DOS_TO_CONFIRM_AT_ONCE = 20;
 const CUT_OFF_AFTER_SECONDS = 5 * 60;
 const NEW_ORDER_MAY_BE_HIDDEN_SECONDS = 60;
 const JUST_TOLD_SECONDS = 60;
@@ -220,6 +221,7 @@ class Booking {
   readonly #doNumbers = new Map<string, string>();
   readonly #news = new Map<string, News>();
   readonly #systemFailures: SystemFailure[] = [];
+  #callsToKeep = CALLS_TO_CONFIRM + CALLS_TO_TELL_IT;
 
   constructor(context: BookingContext, request: BookingRequest, answer: Answer) {
     this.#context = context;
@@ -519,7 +521,6 @@ class Booking {
   }
 
   async #finish(rows: DeliveryOrderRow[]): Promise<void> {
-    const { erp } = this.#context;
     const toCancel: { row: DeliveryOrderRow; reason: string }[] = [];
     const toConfirm: DeliveryOrderRow[] = [];
     const toShip: DeliveryOrderRow[] = [];
@@ -536,19 +537,31 @@ class Booking {
       else done.push(row);
     }
     await this.#close(done);
-    await this.#takeInOrder([...forErp, ...(await this.#shipping(toShip, CALLS_TO_KEEP))]);
-    if (toConfirm.length > 0) {
-      const answer = await erp.confirmDos(toConfirm.map(({ id }) => id));
-      const confirmed: DeliveryOrderRow[] = [];
-      for (const row of toConfirm) {
-        const refusal = answer.ok ? answer.value.get(row.id) : undefined;
-        if (refusal === null) confirmed.push(row);
-        else if (refusal !== undefined) toCancel.push({ row, reason: refusal });
-        else if (row.courier !== null) await this.#waitForErp(row, row.courier);
-      }
-      await this.#close(confirmed);
+    this.#callsToKeep = Math.max(1, Math.ceil(toConfirm.length / MOST_DOS_TO_CONFIRM_AT_ONCE)) * CALLS_TO_CONFIRM + CALLS_TO_TELL_IT;
+    await this.#takeInOrder([...forErp, ...(await this.#shipping(toShip, this.#callsToKeep))]);
+    for (let start = 0; start < toConfirm.length; start += MOST_DOS_TO_CONFIRM_AT_ONCE) {
+      toCancel.push(...(await this.#confirm(toConfirm.slice(start, start + MOST_DOS_TO_CONFIRM_AT_ONCE))));
     }
     await this.#cancel(toCancel);
+  }
+
+  async #confirm(rows: DeliveryOrderRow[]): Promise<{ row: DeliveryOrderRow; reason: string }[]> {
+    const { erp } = this.#context;
+    if (!erp.hasRoomFor(CALLS_TO_CONFIRM + CALLS_TO_TELL_IT)) {
+      for (const { id } of rows) this.#noCallsLeft.add(id);
+      return [];
+    }
+    const answer = await erp.confirmDos(rows.map(({ id }) => id));
+    const refused: { row: DeliveryOrderRow; reason: string }[] = [];
+    const confirmed: DeliveryOrderRow[] = [];
+    for (const row of rows) {
+      const refusal = answer.ok ? answer.value.get(row.id) : undefined;
+      if (refusal === null) confirmed.push(row);
+      else if (refusal !== undefined) refused.push({ row, reason: refusal });
+      else if (row.courier !== null) await this.#waitForErp(row, row.courier);
+    }
+    await this.#close(confirmed);
+    return refused;
   }
 
   async #close(rows: DeliveryOrderRow[]): Promise<void> {
@@ -625,7 +638,7 @@ class Booking {
 
   async #leaveRefusedCancel(row: DeliveryOrderRow, text: string): Promise<void> {
     await this.#leaveUnfinished(row, text);
-    this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: text });
+    this.#addNews(row, { about: 'NOT_CANCELLED_IN_ERP', title: 'not cancelled in the ERP', body: text, rest: refusedCancelToldToStaff(row, text) });
   }
 
   async #ship(row: DeliveryOrderRow, ofParcel: StatusEventRow[], callsToKeep: number): Promise<void> {
@@ -748,7 +761,7 @@ class Booking {
 
   async #tellItCancelFails(row: DeliveryOrderRow, name: string, reason: string): Promise<void> {
     const { companyId, erp } = this.#context;
-    if (!erp.hasRoomFor(CALLS_TO_TELL_IT + CALLS_TO_KEEP)) return;
+    if (!erp.hasRoomFor(CALLS_TO_TELL_IT + this.#callsToKeep)) return;
     const isTold = await erp.alertCreateFailed({
       title: `Parcel ${row.doNumber} cannot be cancelled`,
       body: `${name} answers with an error when the TMS cancels this parcel. ${reason} The TMS tries again every 15 minutes, and tells you when ${name} has answered.`,
@@ -761,7 +774,7 @@ class Booking {
     const { companyId, erp } = this.#context;
     const name = courierOf(row);
     const isTold =
-      erp.hasRoomFor(CALLS_TO_TELL_IT + CALLS_TO_KEEP) &&
+      erp.hasRoomFor(CALLS_TO_TELL_IT + this.#callsToKeep) &&
       (await erp.alertCreateFailed({
         title: `Parcel ${row.doNumber}: ${name} answers again`,
         body: `${name} has answered the cancel of this parcel. It is ${how}.`,
@@ -773,7 +786,7 @@ class Booking {
   async #finishAskedCancel(row: DeliveryOrderRow, reason: string): Promise<void> {
     const { inCompany, companyId, erp } = this.#context;
     const isItTold = isItToldOfCancel(row.lastErrorMessage);
-    if (!erp.hasRoomFor(CALLS_TO_CANCEL + (isItTold ? CALLS_TO_TELL_IT : 0) + CALLS_TO_KEEP)) {
+    if (!erp.hasRoomFor(CALLS_TO_CANCEL + (isItTold ? CALLS_TO_TELL_IT : 0) + this.#callsToKeep)) {
       this.#noCallsLeft.add(row.id);
       return;
     }

@@ -1,5 +1,5 @@
 import type { ParcelItem } from '../courier/courier';
-import { isRecord, parsedJson } from '../courier/json';
+import { isRecord, parsedJson, type JsonRecord } from '../courier/json';
 import type { ErpCalls } from './calls';
 
 /** The ERP Worker's internal entrypoint and the key for it (D12). Both stay unset until the ERP side is live. */
@@ -46,9 +46,10 @@ export interface ErpPackingContents {
   soNumbers: string[];
 }
 
-/** One draft DO to make. */
+/** One draft DO to make. `addressSoNumber` is the SO whose address staff picked after they checked that the SOs go to one place, or null when nobody had to (D15). */
 export interface ErpNewDraft {
   warehouseId: string;
+  addressSoNumber: string | null;
   lines: { soItemId: string; qty: number }[];
 }
 
@@ -58,6 +59,20 @@ export interface ErpDraft {
   doId: string;
   doNumber: string;
 }
+
+const ADDRESS_FIELDS = ['customerName', 'phone', 'address1', 'address2', 'city', 'state', 'postcode'] as const;
+
+/** The delivery address on one SO, for staff to compare. */
+export type ErpSoAddress = { soNumber: string } & Record<(typeof ADDRESS_FIELDS)[number], string | null>;
+
+/** The parcel whose SOs have different addresses. `index` is its place in the request. */
+export interface ErpAddressesDiffer {
+  index: number;
+  addresses: ErpSoAddress[];
+}
+
+/** The ERP's answer to new drafts. `addressesDiffer` is null when the ERP declined for another reason. */
+export type ErpDraftsDecision = ErpAnswer<ErpDraft[]> | { ok: false; failure: ErpFailure.DECLINED; message: string; addressesDiffer: ErpAddressesDiffer | null };
 
 /** Words for the ERP's bell. The same `dedupeKey` rings once. */
 export interface ErpAlert {
@@ -72,6 +87,7 @@ const REPLY_TIMEOUT_MS = 10_000;
 const LIST_REPLY_TIMEOUT_MS = 3_000;
 const CHANGE_REPLY_TIMEOUT_MS = 20_000;
 const DECLINED_STATUSES: ReadonlySet<number> = new Set([404, 409]);
+const ADDRESSES_DIFFER = 'addresses_differ';
 const STILL_RUNNING = 'idempotency_in_flight';
 const REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401]);
 const NOT_FOUND_IN_COMPANY = 'not_found_in_company';
@@ -93,6 +109,8 @@ interface ErpRead<T> {
   read: (body: unknown) => T | null;
   whenNotFound: T | null;
 }
+
+type ErpReply<T> = ErpAnswer<T> | { ok: false; failure: ErpFailure.DECLINED; message: string; refusal: JsonRecord };
 
 interface ErpChange<T> {
   path: string;
@@ -185,6 +203,27 @@ function draftsIn(body: unknown): ErpDraft[] | null {
   return drafts.length === list.length ? drafts : null;
 }
 
+function soAddressIn(value: unknown): ErpSoAddress | null {
+  if (!isRecord(value) || typeof value['soNumber'] !== 'string') return null;
+  const textOf = (field: (typeof ADDRESS_FIELDS)[number]): string | null => (typeof value[field] === 'string' ? value[field] : null);
+  return {
+    soNumber: value['soNumber'],
+    customerName: textOf('customerName'),
+    phone: textOf('phone'),
+    address1: textOf('address1'),
+    address2: textOf('address2'),
+    city: textOf('city'),
+    state: textOf('state'),
+    postcode: textOf('postcode'),
+  };
+}
+
+function addressesDifferIn({ error, parcelIndex, addresses }: JsonRecord): ErpAddressesDiffer | null {
+  if (error !== ADDRESSES_DIFFER || typeof parcelIndex !== 'number' || !Array.isArray(addresses)) return null;
+  const read = addresses.map(soAddressIn).filter((address) => address !== null);
+  return read.length === addresses.length ? { index: parcelIndex, addresses: read } : null;
+}
+
 function confirmationsIn(body: unknown): Map<string, string | null> | null {
   const list = isRecord(body) ? body['deliveryOrders'] : null;
   if (!Array.isArray(list)) return null;
@@ -257,9 +296,12 @@ export class ErpClient {
     return this.#get({ path: `${path}?ids=${doIds.join(',')}`, pathForLog: path, timeoutMs: REPLY_TIMEOUT_MS, read: contentsIn, whenNotFound: null });
   }
 
-  createDrafts(parcels: ErpNewDraft[], idempotencyKey: string): Promise<ErpDecision<ErpDraft[]>> {
+  async createDrafts(drafts: ErpNewDraft[], idempotencyKey: string): Promise<ErpDraftsDecision> {
     const path = '/delivery-orders/postage-drafts';
-    return this.#post({ path, pathForLog: path, body: { parcels }, headers: { 'Idempotency-Key': idempotencyKey }, read: draftsIn });
+    const parcels = drafts.map(({ warehouseId, lines, addressSoNumber }) => ({ warehouseId, lines, ...(addressSoNumber === null ? {} : { addressSoNumber }) }));
+    const reply = await this.#send({ path, pathForLog: path, body: { parcels }, headers: { 'Idempotency-Key': idempotencyKey }, read: draftsIn });
+    if (reply.ok || reply.failure !== ErpFailure.DECLINED) return reply;
+    return { ok: false, failure: reply.failure, message: reply.message, addressesDiffer: addressesDifferIn(reply.refusal) };
   }
 
   confirmDos(doIds: string[]): Promise<ErpDecision<Map<string, string | null>>> {
@@ -305,7 +347,12 @@ export class ErpClient {
     return false;
   }
 
-  async #post<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpDecision<T>> {
+  async #post<T>(change: ErpChange<T>): Promise<ErpDecision<T>> {
+    const reply = await this.#send(change);
+    return reply.ok || reply.failure !== ErpFailure.DECLINED ? reply : { ok: false, failure: reply.failure, message: reply.message };
+  }
+
+  async #send<T>({ path, pathForLog, body, headers, read }: ErpChange<T>): Promise<ErpReply<T>> {
     if (!this.#mayCall(pathForLog)) return { ok: false, failure: ErpFailure.NO_ANSWER };
     try {
       const response = await this.#erp.fetch(`${BASE_URL}${path}`, {
@@ -320,7 +367,7 @@ export class ErpClient {
       const reason = isRecord(answer) && typeof answer['error'] === 'string' ? answer['error'] : 'unreadable_answer';
       const message = isRecord(answer) && typeof answer['message'] === 'string' ? answer['message'] : null;
       console.error({ event: 'erp-call-failed', path: pathForLog, status: response.status, reason });
-      if (DECLINED_STATUSES.has(response.status) && message !== null && reason !== STILL_RUNNING) return { ok: false, failure: ErpFailure.DECLINED, message };
+      if (DECLINED_STATUSES.has(response.status) && isRecord(answer) && message !== null && reason !== STILL_RUNNING) return { ok: false, failure: ErpFailure.DECLINED, message, refusal: answer };
       return { ok: false, failure: REFUSED_STATUSES.has(response.status) ? ErpFailure.REFUSED : ErpFailure.NO_ANSWER };
     } catch (error) {
       console.error({ event: 'erp-call-failed', path: pathForLog, status: null, reason: error instanceof Error ? error.message : String(error) });

@@ -255,7 +255,7 @@
         "tags": [
           "Delivery orders"
         ],
-        "description": "One DRAFT DO per parcel, delivery_type POSTAGE, customer and address from the SO. All parcels or none. No stock moves, and a draft uses up no SO quantity. Refused with 409 and nothing created when a line is not an accessory, is not READY, has too few units left, sits in another warehouse, or when the parcel's SOs differ in customer or address, the address is not confirmed or converted, or the name, phone, address or postcode is missing. A repeat with the same Idempotency-Key gets the first answer back with header Idempotent-Replay: true.",
+        "description": "One DRAFT DO per parcel, delivery_type POSTAGE, customer and address from the SO. All parcels or none. No stock moves, and a draft uses up no SO quantity. Refused with 409 and nothing created when a line is not an accessory, is not READY, has too few units left, sits in another warehouse, or when the parcel's SOs differ in customer, or in address without addressSoNumber (addresses_differ), the address is not confirmed or converted, or the name, phone, address or postcode is missing. A repeat with the same Idempotency-Key gets the first answer back with header Idempotent-Replay: true.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CompanyId"
@@ -786,11 +786,85 @@
           "soItemId": {
             "type": "string",
             "format": "uuid"
+          },
+          "parcelIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Endpoint 4: the place in the request of the parcel that was refused."
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoAddress"
+            },
+            "description": "Endpoint 4, addresses_differ only: the address on each SO of the parcel."
           }
         },
         "required": [
           "error",
           "message"
+        ]
+      },
+      "SoAddress": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One SO's delivery address, for staff to compare. Customer data: never logged.",
+        "properties": {
+          "soNumber": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address1": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address2": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postcode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "soNumber",
+          "customerName",
+          "phone",
+          "address1",
+          "address2",
+          "city",
+          "state",
+          "postcode"
         ]
       },
       "PostageDoLine": {
@@ -1036,6 +1110,11 @@
                       "qty"
                     ]
                   }
+                },
+                "addressSoNumber": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Sent only after staff checked that the SOs of this parcel go to one place: the SO whose name, phone and address the DO uses. Without it, SOs with different addresses are refused with addresses_differ."
                 }
               },
               "required": [
@@ -1446,6 +1525,35 @@
                 "value": {
                   "error": "idempotency_key_reused",
                   "message": "This key was used for other parcels"
+                }
+              },
+              "addresses_differ": {
+                "value": {
+                  "error": "addresses_differ",
+                  "message": "The SOs in this parcel have different addresses: SO-2612-0107, SO-2612-0108. Check whether they are the same place.",
+                  "parcelIndex": 0,
+                  "addresses": [
+                    {
+                      "soNumber": "SO-2612-0107",
+                      "customerName": "Test Customer",
+                      "phone": "+60120000001",
+                      "address1": "2 Jalan Contoh",
+                      "address2": null,
+                      "city": "Shah Alam",
+                      "state": "Selangor",
+                      "postcode": "40000"
+                    },
+                    {
+                      "soNumber": "SO-2612-0108",
+                      "customerName": "Test Customer",
+                      "phone": "+60120000001",
+                      "address1": "No. 2, Jln Contoh",
+                      "address2": null,
+                      "city": "Shah Alam",
+                      "state": "Selangor",
+                      "postcode": "40000"
+                    }
+                  ]
                 }
               }
             }

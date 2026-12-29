@@ -15,6 +15,9 @@ export const CONTRACT_SO_DOS = spec.paths['/sales-orders/{soNumber}/postage-deli
 /** The ERP's own example answer of endpoint 4. */
 export const CONTRACT_DRAFTS = spec.paths['/delivery-orders/postage-drafts'].post.responses['201'].content['application/json'].example;
 
+/** The ERP's own example refusal of endpoint 4: two SOs whose addresses are written differently. */
+export const CONTRACT_ADDRESSES_DIFFER = spec.components.responses.CreateConflict.content['application/json'].examples.addresses_differ.value;
+
 /** The ERP's own example answer of endpoint 9: one confirmed, one refused. */
 export const CONTRACT_CONFIRMED = spec.paths['/delivery-orders/postage-confirmed'].post.responses['200'].content['application/json'].example;
 
