@@ -17,7 +17,11 @@ env:
   STAGING_HEALTH_URL: https://houzs-tms-staging.houzs-erp.workers.dev/api/tms/health
 
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

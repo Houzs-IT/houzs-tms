@@ -195,4 +195,13 @@ describe('the staging deploy only changes the staging database (D22)', () => {
     assert.match(workflow, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
     assert.match(workflow, /^ {2}cancel-in-progress: false$/m);
   });
+
+  it('changes nothing until every CI check has passed on the same commit', () => {
+    const [deploy, ci] = ['deploy-staging', 'ci'].map((name) => readFileSync(`.github/workflows/${name}.yml`, 'utf8').replaceAll('\r\n', '\n'));
+    assert.match(deploy, /^ {2}ci:\n {4}uses: \.\/\.github\/workflows\/ci\.yml\n/m);
+    assert.match(deploy, /^ {2}deploy:\n {4}needs: ci\n/m);
+    assert.doesNotMatch(deploy, /always\(\)|failure\(\)|cancelled\(\)|continue-on-error/);
+    assert.match(ci, /^on:\n {2}pull_request:\n {2}workflow_call:\n\n/m);
+    assert.doesNotMatch(ci, /continue-on-error/);
+  });
 });
