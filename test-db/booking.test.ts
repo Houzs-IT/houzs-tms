@@ -10,6 +10,7 @@ import {
   addAttempt,
   addCourierOrder,
   addDraft,
+  addManyDrafts,
   addUncertain,
   attempts,
   BEING_BOOKED,
@@ -129,6 +130,31 @@ describe('POST /api/tms/parcels', () => {
 });
 
 describe('POST /api/tms/parcels/book', () => {
+  describe('when many parcels are booked together (D19)', () => {
+    const sizesOf = (asked: string[][]) => asked.map(({ length }) => length);
+
+    it('has the ERP confirm at most 20 DOs in one call, each DO once', async () => {
+      const doIds = await addManyDrafts(45, () => ({}));
+      const asked: string[][] = [];
+      const erp = erpWith({ confirm: (ids) => (asked.push(ids), null) });
+      const results = await book(erp, doIds);
+      expect([sizesOf(asked), new Set(asked.flat())]).toEqual([[20, 20, 5], new Set(doIds)]);
+      expect(results.map(({ result }) => result)).toEqual(doIds.map(() => 'BOOKED'));
+    });
+
+    it('confirms the others when the ERP does not answer for one group, and that group on the next try', async () => {
+      const doIds = await addManyDrafts(45, () => ({}));
+      const asked: string[][] = [];
+      const erp = erpWith({ confirm: (ids) => (asked.push(ids) === 1 ? noAnswer() : null) });
+      const results = await book(erp, doIds);
+      const inFirstGroup = new Set(asked[0]);
+      expect(inFirstGroup.size).toBe(20);
+      expect(results.map(({ doId, result }) => [doId, result])).toEqual(doIds.map((doId) => [doId, inFirstGroup.has(doId) ? 'ERP_PENDING' : 'BOOKED']));
+      expect(new Set((await finishOnly(erp, doIds, {})).map(({ result }) => result))).toEqual(new Set(['BOOKED']));
+      expect([sizesOf(asked), await courierOrders()]).toMatchObject([[20, 20, 5, 20], { length: 45 }]);
+    });
+  });
+
   it('books the parcel, has the ERP confirm the DO, and keeps the exact order sent', async () => {
     await addDraft(DO_1, {});
     const erp = erpWith({});

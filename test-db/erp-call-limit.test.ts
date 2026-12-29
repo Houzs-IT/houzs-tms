@@ -143,6 +143,17 @@ describe('one run makes no more ERP calls than Cloudflare allows (D19)', { timeo
     expect([await countDos({ status: 'IN_TRANSIT' }), erp.refused()]).toEqual([32, 0]);
   });
 
+  it('keeps enough calls to confirm every new parcel beside many collected ones', async () => {
+    await addBooked(100, ['PENDING_PICKUP']);
+    await owner`UPDATE tms.fake_courier_orders SET history = history || ${owner.json([{ statusCode: 'PICKED_UP', occurredAt: '2026-12-21T01:00:00.000Z' }])} WHERE split_part(order_ref, '-', 2)::int < 35`;
+    const erp = erpBehindServiceBinding({});
+    await runTimer(erp);
+    const collected = await countDos({ status: 'IN_TRANSIT' });
+    expect([await countDos({ status: 'LOADED' }), collected > 0 && collected < 35, erp.refused()]).toEqual([65, true, 0]);
+    await runTimer(erp);
+    expect([await countDos({ status: 'IN_TRANSIT' }), erp.refused()]).toEqual([35, 0]);
+  });
+
   it('keeps the reason of every parcel that must be cancelled, and rings about each in the end', async () => {
     await addBooked(32, ['PENDING_PICKUP']);
     const erp = erpBehindServiceBinding({ confirm: refuseAll });
