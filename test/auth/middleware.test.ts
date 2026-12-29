@@ -59,6 +59,9 @@ describe('requireCourierAccess', () => {
   it.each([
     ['a crew PIN sign-in', 'field', 'field_session_scope'],
     ['a sign-in that must change its password', 'password_change', 'password_change_required'],
+    ['an AI connector sign-in', 'pos_ai', 'pos_ai_session_scope'],
+    ['a sign-in the TMS does not know', 'added_later', 'sign_in_not_supported'],
+    ['a sign-in with an empty origin', '', 'sign_in_not_supported'],
   ])('refuses %s on every endpoint, a wildcard user and the AWB scan included (D8)', async (_label, origin, error) => {
     const loader = { permissions: ['*'], position_capabilities: ['scm.do.load'], origin };
     for (const [path, method] of [['/parcels', 'GET'], ['/settings', 'POST'], ['/scan', 'POST']] as const) {

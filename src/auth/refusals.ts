@@ -16,6 +16,8 @@ export enum AuthErrorCode {
   PASS_NOT_SUPPORTED = 'pass_not_supported',
   FIELD_SESSION_SCOPE = 'field_session_scope',
   PASSWORD_CHANGE_REQUIRED = 'password_change_required',
+  POS_AI_SESSION_SCOPE = 'pos_ai_session_scope',
+  SIGN_IN_NOT_SUPPORTED = 'sign_in_not_supported',
   PICK_A_COMPANY = 'pick_a_company',
   NOT_YOUR_COMPANY = 'not_your_company',
   FORBIDDEN = 'forbidden',
