@@ -41,7 +41,7 @@ A timer runs every 15 minutes and finishes bookings that stopped half way (D19).
 
 ## Deploy to staging
 
-Run the workflow `Deploy (staging)` by hand in GitHub Actions, on `main`. It runs the new migrations on the staging database, then deploys `houzs-tms-staging`, then checks that it answers. It never touches production: it refuses a database that is not the staging one, and it only deploys the staging Worker.
+Every merge to `main` starts the workflow `Deploy (staging)`. To deploy again without a merge, start it by hand in GitHub Actions, on `main`. It runs the new migrations on the staging database, then deploys `houzs-tms-staging`, then checks that it answers. It never touches production: it refuses a database that is not the staging one, and it only deploys the staging Worker.
 
 Before the first run:
 

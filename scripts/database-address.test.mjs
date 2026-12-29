@@ -188,4 +188,11 @@ describe('the staging deploy only changes the staging database (D22)', () => {
     const deploys = workflow.match(/wrangler deploy.*/g);
     assert.ok(deploys.length > 0 && deploys.every((line) => line.includes('--env staging')));
   });
+
+  it('starts by itself on every merge to main, never on another branch, and one at a time', () => {
+    const workflow = readFileSync('.github/workflows/deploy-staging.yml', 'utf8').replaceAll('\r\n', '\n');
+    assert.match(workflow, /^on:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_dispatch:\n\n/m);
+    assert.match(workflow, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+    assert.match(workflow, /^ {2}cancel-in-progress: false$/m);
+  });
 });
