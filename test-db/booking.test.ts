@@ -5,6 +5,7 @@ import { FakeCourier, FakePostcode } from '../src/courier/fake/fake-courier';
 import { inCompany } from '../src/db/client';
 import { releaseTurns } from '../src/db/parcel-turns';
 import { COMPANY_2990, HOUZS } from '../test/auth/passes';
+import { CONTRACT_ADDRESSES_DIFFER } from '../test/erp/fake-erp';
 
 import {
   addAttempt,
@@ -107,13 +108,24 @@ describe('POST /api/tms/parcels', () => {
     expect(json).toMatchObject({ parcels: [{ doId: DO_1, detailsSaved: false }] });
   });
 
-  it.each<[string, () => Response, number, { error: string; message: string }]>([
-    ['goods not in stock', () => problem(409, 'not_ready', 'SO-1: Pillow is not in stock yet.'), 409, { error: 'parcels_refused', message: 'SO-1: Pillow is not in stock yet.' }],
+  it.each<[string, () => Response, number, { error: string; message: string; addressesDiffer?: null }]>([
+    ['goods not in stock', () => problem(409, 'not_ready', 'SO-1: Pillow is not in stock yet.'), 409, { error: 'parcels_refused', message: 'SO-1: Pillow is not in stock yet.', addressesDiffer: null }],
     ['a create still running', () => problem(409, 'idempotency_in_flight', 'x'), 503, { error: 'erp_unavailable', message: 'The ERP did not answer. Please try again.' }],
     ['no answer', noAnswer, 503, { error: 'erp_unavailable', message: 'The ERP did not answer. Please try again.' }],
     ['a refused key', () => problem(401, 'bad_service_token', 'x'), 503, { error: 'erp_refused', message: 'Courier is not available yet, please contact IT.' }],
   ])('on %s from the ERP says so', async (_label, drafts, status, answer) => {
     expect(await call('POST', '/parcels', { erp: erpWith({ drafts }), body: EXAMPLE, key: KEY })).toEqual({ status, json: answer });
+  });
+
+  it('lets staff say that two SOs with different addresses go to one place, and pick the address', async () => {
+    const erp = erpWith({ drafts: () => Response.json(CONTRACT_ADDRESSES_DIFFER, { status: 409 }) });
+    const { json, status } = await call('POST', '/parcels', { erp, body: EXAMPLE, key: KEY });
+    expect({ status, json }).toEqual({ status: 409, json: spec.paths['/parcels'].post.responses['409'].content['application/json'].examples.addresses_differ.value });
+
+    erp.rules.drafts = null;
+    const parcels = EXAMPLE.parcels.map((parcel) => ({ ...parcel, addressSoNumber: 'SO-2612-0108' }));
+    expect((await call('POST', '/parcels', { erp, body: { ...EXAMPLE, parcels }, key: KEY })).status).toBe(201);
+    expect(erp.calls).toMatchObject([{ body: { parcels: [{}] } }, { body: { parcels: [{ addressSoNumber: 'SO-2612-0108' }] } }]);
   });
 
   it('names every problem and asks the ERP nothing', async () => {

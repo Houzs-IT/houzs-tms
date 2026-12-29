@@ -275,6 +275,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - One postage DO can carry goods of several SOs of one customer (owner, 2026-12-23):
   - A DO belongs to every SO that one of its lines comes from. The SO on the DO's header (`so_doc_no`) counts only when no line comes from an SO, or the DO has no lines.
   - The ERP works this out, because the TMS cannot read DO lines (D13). Endpoint 1 gives a DO's SOs in `soNumbers`; endpoint 2 gives an SO's DOs by the same rule.
+  - When the addresses of those SOs are written differently, staff decide whether it is one place (owner, 2026-12-29). The ERP refuses the parcel and lists the addresses, the screen shows them, and staff pick the SO whose name, phone and address the parcel uses. When it is not one place, staff make two parcels. The TMS never compares addresses and never picks one by itself, and it does not log them.
 - Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
 
 ### D16. Snapshot of what was sent to the courier

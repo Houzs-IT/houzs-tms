@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import spec from '../../contracts/erp-internal.openapi.json';
 import { ErpCalls } from '../../src/erp/calls';
 import { ErpFailure, erpClientFrom } from '../../src/erp/client';
-import { CONTRACT_CONFIRMED, CONTRACT_DO_LINES, CONTRACT_DRAFTS, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
+import { CONTRACT_ADDRESSES_DIFFER, CONTRACT_CONFIRMED, CONTRACT_DO_LINES, CONTRACT_DRAFTS, CONTRACT_SO_DOS, CONTRACT_WAREHOUSES, TEST_SERVICE_TOKEN, fakeErp } from './fake-erp';
 
 const CALLER = { companyId: 1, actingUser: '42' };
 
@@ -171,14 +171,45 @@ describe('the ERP client for a booking', () => {
     expect(requests[0]?.headers.get('Idempotency-Key')).toBe('the-key');
   });
 
+  it('names the SO whose address staff picked, and only then', async () => {
+    const { client, requests } = clientOf(() => Response.json(CONTRACT_DRAFTS, { status: 201 }));
+    const parcel = { warehouseId: DO_ID, lines: [{ soItemId: DO_ID, qty: 1 }] };
+    await client.createDrafts(
+      [
+        { ...parcel, addressSoNumber: 'SO-2612-0108' },
+        { ...parcel, addressSoNumber: null },
+      ],
+      'the-key',
+    );
+    expect(await requests[0]?.json()).toEqual({ parcels: [{ ...parcel, addressSoNumber: 'SO-2612-0108' }, parcel] });
+  });
+
+  it('reads the addresses staff must compare, and logs none of them', async () => {
+    const logged = vi.spyOn(console, 'error').mockReturnValue();
+    const { message, parcelIndex: index, addresses } = CONTRACT_ADDRESSES_DIFFER;
+    const answer = await clientOf(() => Response.json(CONTRACT_ADDRESSES_DIFFER, { status: 409 })).client.createDrafts([], 'the-key');
+    expect(answer).toEqual({ ok: false, failure: ErpFailure.DECLINED, message, addressesDiffer: { index, addresses } });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('Contoh');
+    logged.mockRestore();
+  });
+
+  it.each<[string, object]>([
+    ['no list', { addresses: undefined }],
+    ['no parcel', { parcelIndex: undefined }],
+    ['an address without its SO', { addresses: [{ ...CONTRACT_ADDRESSES_DIFFER.addresses[0], soNumber: null }] }],
+  ])('still gives the words of the ERP when the addresses come with %s', async (_label, changes) => {
+    const { client } = clientOf(() => Response.json({ ...CONTRACT_ADDRESSES_DIFFER, ...changes }, { status: 409 }));
+    expect(await quietly(() => client.createDrafts([], 'the-key'))).toEqual({ ok: false, failure: ErpFailure.DECLINED, message: CONTRACT_ADDRESSES_DIFFER.message, addressesDiffer: null });
+  });
+
   it('reads which DOs are confirmed and why the others are not', async () => {
     const answer = await clientOf(() => Response.json(CONTRACT_CONFIRMED)).client.confirmDos([DO_ID]);
     expect(answer).toEqual({ ok: true, value: new Map(CONTRACT_CONFIRMED.deliveryOrders.map(({ doId, refusal }) => [doId, refusal?.message ?? null])) });
   });
 
   it.each<[string, number, string, object]>([
-    ['a rule of the ERP', 409, 'not_ready', { ok: false, failure: ErpFailure.DECLINED, message: 'words' }],
-    ['something not in the company', 404, 'not_found_in_company', { ok: false, failure: ErpFailure.DECLINED, message: 'words' }],
+    ['a rule of the ERP', 409, 'not_ready', { ok: false, failure: ErpFailure.DECLINED, message: 'words', addressesDiffer: null }],
+    ['something not in the company', 404, 'not_found_in_company', { ok: false, failure: ErpFailure.DECLINED, message: 'words', addressesDiffer: null }],
     ['the same request still running', 409, 'idempotency_in_flight', { ok: false, failure: ErpFailure.NO_ANSWER }],
     ['a refused key', 401, 'bad_service_token', { ok: false, failure: ErpFailure.REFUSED }],
     ['an ERP error', 503, 'stock_busy', { ok: false, failure: ErpFailure.NO_ANSWER }],

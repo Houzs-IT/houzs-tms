@@ -53,6 +53,7 @@ When staff are waiting (creating drafts, booking), the TMS does not repeat a cal
    - No stock moves, as the ERP's `asDraft` path already does. A draft uses up no SO quantity (D3).
    - The TMS cannot see stock, item groups or whether an address is confirmed, so the ERP checks them here and refuses with the codes in the contract. The `asDraft` path skips the READY check today; this endpoint must not. `message` is shown to staff, so it names the SO and the item.
    - A confirmed address is one the customer confirmed, or one sent by Convert to postage.
+   - SOs with different addresses are refused with `addresses_differ`, `parcelIndex` and the address on each SO (owner, 2026-12-29). Once staff say it is one place, the TMS sends the parcel again with `addressSoNumber`, the SO whose name, phone and address the DO uses. One parcel is named at a time.
 5. **Postage picked up.**
    - LOADED (Confirmed) to IN_TRANSIT. `dispatched_at` = `pickedUpAt`. No stock moves; endpoint 9 did that.
    - The ERP's customer email goes out here, not at Confirmed (owner, 2026-12-23). Its "will arrive as scheduled above" does not fit a parcel and needs other words.
