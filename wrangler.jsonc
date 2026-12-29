@@ -24,6 +24,7 @@
       "kv_namespaces": [
         { "binding": "SESSION_CACHE", "id": "5f33988b7dc64e96837a1d76eec615e8" }
       ],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "c16c3fe66946441abbfea1218d1a55c6" }],
       "queues": {
         "producers": [{ "binding": "BOOKING_QUEUE", "queue": "houzs-tms-booking-staging" }, { "binding": "STATUS_QUEUE", "queue": "houzs-tms-status-staging" }],
         "consumers": [{ "queue": "houzs-tms-booking-staging", "max_batch_size": 1, "max_retries": 12, "retry_delay": 30 }, { "queue": "houzs-tms-status-staging", "max_batch_size": 1, "max_retries": 12, "retry_delay": 30 }]
