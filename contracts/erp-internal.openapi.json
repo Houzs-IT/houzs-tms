@@ -1383,7 +1383,7 @@
     },
     "responses": {
       "InvalidBody": {
-        "description": "The body or query does not match this contract. Not retried.",
+        "description": "The body, query or headers do not match this contract. Not retried at once; the ERP alerts IT.",
         "content": {
           "application/json": {
             "schema": {
@@ -1401,7 +1401,7 @@
         }
       },
       "BadServiceToken": {
-        "description": "Token missing or wrong. Not retried; IT is alerted.",
+        "description": "Token missing or wrong. Not retried at once; the ERP alerts IT.",
         "content": {
           "application/json": {
             "schema": {
