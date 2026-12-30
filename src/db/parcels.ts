@@ -34,9 +34,9 @@ type CompanyParcels = ReturnType<typeof companyParcels>;
 const PROBLEMS: ReadonlySet<StatusFilter> = new Set(Object.values(ProblemStatus));
 const isProblem = (filter: StatusFilter): filter is ProblemStatus => PROBLEMS.has(filter);
 
-function hasStatus(parcels: CompanyParcels, filter: StatusFilter): SQL | undefined {
+function hasStatus(db: CompanyDatabase, parcels: CompanyParcels, filter: StatusFilter): SQL | undefined {
   if (filter === NOT_BOOKED) return and(isNull(parcels.courierStatus), ne(parcels.doStatus, DoStatus.CANCELLED));
-  if (filter === PICKUP_LATE) return isPickupLate(parcels);
+  if (filter === PICKUP_LATE) return isPickupLate(db, parcels);
   if (isProblem(filter)) {
     const codes = codesOfProblem(filter).map(({ courier, statusCodes }) => and(eq(parcels.courier, courier), inArray(parcels.courierStatusCode, statusCodes)));
     return and(eq(parcels.courierStatus, CourierStatus.PROBLEM), or(...codes));
@@ -47,7 +47,7 @@ function hasStatus(parcels: CompanyParcels, filter: StatusFilter): SQL | undefin
   return eq(parcels.courierStatus, filter);
 }
 
-function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery, searchedSoDoIds: string[]): SQL | undefined {
+function filterFor(db: CompanyDatabase, parcels: CompanyParcels, { search, statuses }: ParcelQuery, searchedSoDoIds: string[]): SQL | undefined {
   const pattern = containing(search);
   return and(
     search === ''
@@ -59,7 +59,7 @@ function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery, s
           ilike(parcels.customerName, pattern),
           searchedSoDoIds.length === 0 ? undefined : inArray(parcels.id, searchedSoDoIds),
         ),
-    or(...statuses.map((status) => hasStatus(parcels, status))),
+    or(...statuses.map((status) => hasStatus(db, parcels, status))),
   );
 }
 
@@ -69,7 +69,7 @@ function filterFor(parcels: CompanyParcels, { search, statuses }: ParcelQuery, s
  */
 export async function findParcels(db: CompanyDatabase, companyId: number, query: ParcelQuery, searchedSoDoIds: string[]): Promise<{ rows: ParcelRow[]; totalSalesOrders: number }> {
   const parcels = companyParcels(db, companyId);
-  const filter = filterFor(parcels, query, searchedSoDoIds);
+  const filter = filterFor(db, parcels, query, searchedSoDoIds);
   const [total] = await db.select({ salesOrders: countDistinct(parcels.groupNumber) }).from(parcels).where(filter).prepare('count_sales_orders').execute();
   const page = db
     .select({ groupNumber: parcels.groupNumber })

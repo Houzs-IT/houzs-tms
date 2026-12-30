@@ -351,7 +351,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
 - A packed parcel that the courier does not collect rings the ERP's bell once for each DO (endpoint 8, `COURIER_PROBLEM`; owner, 2026-12-30).
   - It counts from the end of the booked pickup time, or from the packing when that is later. After 1 day the bell rings. Packing alone does not count, because a parcel can be packed days before its pickup.
-  - A parcel that is cancelled, or that staff asked to cancel, rings nothing. A failed pickup has its own bell (D5).
+  - A parcel that is cancelled, or that staff asked to cancel, rings nothing, and neither does one that the courier has collected by any of its statuses (D5). A failed pickup has its own bell.
   - The status stays PACKED and the DO is not red. The parcel list finds these parcels with the filter `PICKUP_LATE`.
   - `tms.pickup_reminders` remembers which bells rang. One that did not ring is tried again on the next run.
 

@@ -38,7 +38,8 @@ export function codesOfProblem(problem: ProblemStatus): { courier: CourierCode; 
   }));
 }
 
-const COLLECTED_STATUSES: ReadonlySet<CourierStatus> = new Set([CourierStatus.IN_TRANSIT, CourierStatus.DELIVERING, CourierStatus.DELIVERED]);
+/** The statuses of a parcel that left the warehouse with the courier. A problem is not among them, because a failed pickup is one too. */
+export const COLLECTED_STATUSES: ReadonlySet<CourierStatus> = new Set([CourierStatus.IN_TRANSIT, CourierStatus.DELIVERING, CourierStatus.DELIVERED]);
 
 /** Whether a parcel with this status has left the warehouse with the courier. A problem counts, unless it is a failed pickup. */
 export function isCollected(courier: CourierCode, status: CourierStatus | null, statusCode: string | null): boolean {

@@ -73,6 +73,19 @@ describe('a packed parcel the courier has not collected (owner, 2026-12-30)', ()
     expect(late).toHaveLength(isLate ? 1 : 0);
   });
 
+  it.each([
+    ['was collected before', '2001', 'IN_TRANSIT', PACKED.courier_tracking_no, false],
+    ['was damaged on the way', '5002', 'PROBLEM', PACKED.courier_tracking_no, false],
+    ['had a failed pickup before', '5001', 'PROBLEM', PACKED.courier_tracking_no, true],
+    ['had an earlier courier order that was collected', '2001', 'IN_TRANSIT', 'SPXMY000000000009', true],
+  ])('reads all statuses of a parcel that shows Packed again: one that %s (D5)', async (_label, code, status, trackingNo, isLate) => {
+    await addDraft(DO_1, LATE);
+    await owner`INSERT INTO tms.courier_status_events (company_id, delivery_order_id, courier_code, tracking_no, status_code, courier_status, occurred_at, received_at, source, raw, processed_at, notified_at)
+      VALUES (1, ${DO_1}, 'SPX', ${trackingNo}, ${code}, ${status}, ${hoursAgo(28)}, now(), 'WEBHOOK', '{}', now(), now())`;
+    expect(await listed('PICKUP_LATE')).toEqual(isLate ? ['DO-1'] : []);
+    expect((await runTimer()).alerts()).toHaveLength(isLate ? 1 : 0);
+  });
+
   it('tries again on the next run after a bell that did not ring', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await addDraft(DO_1, LATE);
