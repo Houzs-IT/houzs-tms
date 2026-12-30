@@ -67,13 +67,14 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.parcel_turns` | who is working on a DO now, and until when (D24). Deleted when done |
 | `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id, result, when it was sent and when it may be tried next |
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
+| `tms.pickup_reminders` | one row per DO whose bell rang because the courier did not collect the packed parcel in time (D19) |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
 | `tms.tracking_link_sends` | one row per SO of a collected parcel, with the tracking link WhatsApp to the customer: number, message id, result, when it was sent and when it may be tried next (D18) |
 | `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -348,6 +349,11 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - Cancels that wait for the ERP never use up the calls that new parcels need for their confirmation (owner, 2026-12-24).
   - The request is on the DO before the courier hears it: `courier_cancelled_by` and `courier_cancel_reason` are filled, and `courier_cancelled_at` is empty until the courier has cancelled. They are emptied when it is not cancelled.
 - Changes: roadmap decision 18 (every 30 minutes). Requirements section 11 already says hourly.
+- A packed parcel that the courier does not collect rings the ERP's bell once for each DO (endpoint 8, `COURIER_PROBLEM`; owner, 2026-12-30).
+  - It counts from the end of the booked pickup time, or from the packing when that is later. After 1 day the bell rings. Packing alone does not count, because a parcel can be packed days before its pickup.
+  - A parcel that is cancelled, or that staff asked to cancel, rings nothing, and neither does one that the courier has collected by any of its statuses (D5). A failed pickup has its own bell.
+  - The status stays PACKED and the DO is not red. The parcel list finds these parcels with the filter `PICKUP_LATE`.
+  - `tms.pickup_reminders` remembers which bells rang. One that did not ring is tried again on the next run.
 
 ### D20. The TMS repo migrates the `courier_*` columns
 

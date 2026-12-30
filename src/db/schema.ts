@@ -170,6 +170,13 @@ export const feeChecks = tms.table('fee_checks', {
   bellRangAt: instant('bell_rang_at'),
 });
 
+/** When the bell rang about a packed parcel that the courier did not collect in time (D19). */
+export const pickupReminders = tms.table('pickup_reminders', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  bellRangAt: instant('bell_rang_at').notNull(),
+});
+
 /** Who is working on a DO now, and until when (D24). One at a time works on a DO. */
 export const parcelTurns = tms.table('parcel_turns', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),

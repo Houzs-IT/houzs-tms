@@ -44,7 +44,7 @@
             "required": false,
             "style": "form",
             "explode": false,
-            "description": "Comma-separated, in any case. Only parcels with one of these are returned. NOT_BOOKED: no courier order yet, and the DO is not cancelled. CANCELLED: the courier order is cancelled, or the DO was cancelled before it had one. PROBLEM: every parcel with a problem. PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED and RETURNED: that one problem, the same as statusLabel.",
+            "description": "Comma-separated, in any case. Only parcels with one of these are returned. NOT_BOOKED: no courier order yet, and the DO is not cancelled. CANCELLED: the courier order is cancelled, or the DO was cancelled before it had one. PROBLEM: every parcel with a problem. PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED and RETURNED: that one problem, the same as statusLabel. PICKUP_LATE: packed, and still not collected a day after the pickup time ended, or a day after it was packed when that is later. Its status stays PACKED.",
             "schema": {
               "type": "array",
               "items": {
@@ -64,7 +64,8 @@
                   "LOST",
                   "RETURNING",
                   "RETURN_FAILED",
-                  "RETURNED"
+                  "RETURNED",
+                  "PICKUP_LATE"
                 ]
               }
             }
