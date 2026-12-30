@@ -252,6 +252,7 @@ The TMS checks in this order, from the pass only:
   - The setting lasts for one transaction, because Hyperdrive gives the same connection to other requests.
   - `inCompany` in `src/db/client.ts` is the only way to the database, and it needs a company. Queries still filter by `company_id` themselves.
   - A new `tms` table needs the same policy; a database test fails without it.
+- These limits cover tables, not functions in `scm`. That stays as it is (owner, 2026-12-30): the TMS and the ERP share one database, and the TMS calls none of those functions.
 - The migration creates `tms_app` without a password. The owner sets it, so it never enters the code.
 
 ### D14. The TMS will own all DOs, in stages
@@ -565,7 +566,6 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | SPX's route list may not hold the current status yet. The TMS then gives that status the time of the last route, and leaves it out when a message about it is saved already. When the message comes after that, staff see the step twice. Does SPX do this? | test when the SPX key arrives (spx-21) |
 | SPX's pages do not name the unit of the expected delivery days (`edd_min`, `edd_max`). The TMS reads them as Unix seconds, like the other times. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | The ERP's nightly backup and local snapshot do not include the `tms` schema yet (D20). | ERP task, before the first production migration |
-| D13's limits for `tms_app` cover tables, not functions in `scm`. Decide how to close this. | owner, before the first production migration |
 | Does SPX send a message a second time when it got no answer, and is the time in a fee message that of the fee? The TMS takes the fee of the message it received last, so a late repeat could bring an old fee back. | test when the SPX key arrives (spx-21) |
 | SPX's Track Order gives the pickup day as `pickup_time`, which the TMS reads as Unix seconds. Its pages do not say so. Anything else counts as "SPX did not say". | test when the SPX key arrives (spx-21) |
 | Can a parcel be cancelled after Pickup Failed (5001)? SPX's pages say only an order waiting for pickup or drop off can be (13002), and do not name this case. The fake courier refuses it (owner, 2026-12-29), so staff read why and contact SPX. If SPX refuses too, decide what happens to the DO and its stock. | test when the SPX key arrives (spx-21), then owner |
