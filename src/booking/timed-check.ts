@@ -4,6 +4,7 @@ import { findCompanySettings } from '../db/company-settings';
 import { findDeliveryOrders, findUnfinishedDoIds } from '../db/courier-orders';
 import { findLeftPushIds } from '../db/courier-pushes';
 import { ErpCalls } from '../erp/calls';
+import { ringLatePickupBells } from '../packing/late-pickup';
 import { sendWaitingWhatsapps } from '../packing/tell-delivery-man';
 import { MAX_PARCELS } from '../routes/booking-body';
 import { ringHighFeeBells } from '../fees/high-fee';
@@ -74,6 +75,7 @@ async function followParcels(context: BookingContext, run: Run): Promise<void> {
   await logFailure(companyCode, () => finishParcels(context));
   await logFailure(companyCode, () => sendTrackingLinks(context, run.bindings));
   await logFailure(companyCode, () => ringStatusBells(context, null));
+  await logFailure(companyCode, () => ringLatePickupBells(context));
   await ringHighFeeBells(context, null);
 }
 

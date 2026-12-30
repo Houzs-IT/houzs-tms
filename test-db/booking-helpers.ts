@@ -264,7 +264,7 @@ export const addCourierOrder = (orderRef: string, ...statusCodes: string[]) => o
   VALUES (1, ${orderRef}, ${TRACKING_NO}, '50000', 1500, 1500, ${owner.json(statusCodes.map((statusCode, day) => ({ statusCode, occurredAt: MADE_AT.replace('20T', `${String(20 + day)}T`) })))})`;
 
 export async function resetTables(): Promise<void> {
-  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.courier_pushes, tms.courier_scan_log, tms.tracking_link_sends, tms.tracking_links, tms.fee_checks, tms.settings`;
+  await owner`TRUNCATE scm.delivery_orders, tms.courier_settings, tms.courier_create_attempts, tms.fake_courier_orders, tms.courier_status_events, tms.booking_jobs, tms.parcel_turns, tms.courier_pushes, tms.courier_scan_log, tms.tracking_link_sends, tms.tracking_links, tms.fee_checks, tms.pickup_reminders, tms.courier_outages, tms.manual_pickups, tms.settings`;
   queued.length = 0;
   await owner`
     INSERT INTO tms.courier_settings (company_id, warehouse_id, sender_name, sender_phone, sender_address, sender_postcode)

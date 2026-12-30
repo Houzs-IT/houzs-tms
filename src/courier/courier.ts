@@ -50,6 +50,9 @@ export interface CourierFailure {
 /** The result of asking the courier something. Asking changes nothing, so it is never NOT_SURE. */
 export type Answer<T> = { outcome: Outcome.OK; value: T } | { outcome: Outcome.FAILED; failure: CourierFailure };
 
+/** Whether the courier answered at all. A refusal of the question about this parcel is an answer; a courier that is down, that we cannot read or that refuses our login gives none (D19). */
+export const isAnswer = (result: Answer<unknown>): boolean => result.outcome === Outcome.OK || result.failure.kind === CourierErrorKind.DATA;
+
 /** The result of changing something at the courier. */
 export type ActionResult<T> = Answer<T> | { outcome: Outcome.NOT_SURE; failure: CourierFailure };
 

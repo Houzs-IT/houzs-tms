@@ -44,7 +44,7 @@
             "required": false,
             "style": "form",
             "explode": false,
-            "description": "Comma-separated, in any case. Only parcels with one of these are returned. NOT_BOOKED: no courier order yet, and the DO is not cancelled. CANCELLED: the courier order is cancelled, or the DO was cancelled before it had one. PROBLEM: every parcel with a problem. PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED and RETURNED: that one problem, the same as statusLabel.",
+            "description": "Comma-separated, in any case. Only parcels with one of these are returned. NOT_BOOKED: no courier order yet, and the DO is not cancelled. CANCELLED: the courier order is cancelled, or the DO was cancelled before it had one. PROBLEM: every parcel with a problem. PICKUP_FAILED, ON_HOLD, DAMAGED, LOST, RETURNING, RETURN_FAILED and RETURNED: that one problem, the same as statusLabel. PICKUP_LATE: packed, and still not collected a day after the pickup time ended, or a day after it was packed when that is later. Its status stays PACKED.",
             "schema": {
               "type": "array",
               "items": {
@@ -64,7 +64,8 @@
                   "LOST",
                   "RETURNING",
                   "RETURN_FAILED",
-                  "RETURNED"
+                  "RETURNED",
+                  "PICKUP_LATE"
                 ]
               }
             }
@@ -104,6 +105,7 @@
                           "statusLabel": "Pending Pickup",
                           "statusAt": "2026-12-22T03:15:00.000Z",
                           "needsAttention": false,
+                          "canMarkPickedUp": false,
                           "bookedAt": "2026-12-22T03:15:00.000Z",
                           "pickupSlot": { "start": "2026-12-23T02:00:00.000Z", "end": "2026-12-23T11:00:00.000Z" },
                           "weightG": 1500,
@@ -1214,7 +1216,8 @@
           }
         }
       }
-    }
+    },
+    "/parcels/mark-picked-up": { "$ref": "./tms-paths/mark-picked-up.json" }
   },
   "components": {
     "securitySchemes": {
@@ -1321,6 +1324,7 @@
           "statusLabel",
           "statusAt",
           "needsAttention",
+          "canMarkPickedUp",
           "bookedAt",
           "pickupSlot",
           "weightG",
@@ -1375,6 +1379,10 @@
           "needsAttention": {
             "type": "boolean",
             "description": "Show it red. DO not cancelled: status PROBLEM, or the last courier action failed or is not finished. DO cancelled: there is, or may be, a courier order that is not cancelled, so the courier may still come."
+          },
+          "canMarkPickedUp": {
+            "type": "boolean",
+            "description": "Show the button that marks it as picked up: it is packed, and its courier has given no answer for 1 day in a row. Pressing it needs Courier manage."
           },
           "bookedAt": { "type": ["string", "null"], "format": "date-time" },
           "pickupSlot": { "oneOf": [{ "$ref": "#/components/schemas/PickupSlot" }, { "type": "null" }] },

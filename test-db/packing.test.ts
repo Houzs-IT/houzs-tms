@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import spec from '../contracts/tms.openapi.json';
 import { inCompany } from '../src/db/client';
 import { saveLatestStatus } from '../src/db/status-events';
-import { CourierStatus } from '../src/courier/courier';
+import { CourierCode, CourierStatus } from '../src/courier/courier';
+import { isCollected } from '../src/courier/status-label';
 import { DO_1, DO_2, DO_3, HYPERDRIVE, KL, PG, addDraft, addManyDrafts, call, erpWith, noAnswer, owner, resetTables, savedDo, type Erp } from './booking-helpers';
 
 const SPX_NO = 'SPXMY000000000001';
@@ -174,7 +175,7 @@ describe('POST /api/tms/parcels/scan', () => {
 
 describe('what the courier says after the scan (D5)', () => {
   const say = (status: CourierStatus, statusCode: string, at: string | null) =>
-    inCompany(HYPERDRIVE.connectionString, 1, (db) => saveLatestStatus(db, 1, DO_1, { status, statusCode, statusAt: at === null ? null : new Date(at) }));
+    inCompany(HYPERDRIVE.connectionString, 1, (db) => saveLatestStatus(db, 1, DO_1, { status, statusCode, statusAt: at === null ? null : new Date(at), hasParcel: isCollected(CourierCode.SPX, status, statusCode) }));
   const shown = async () => (await savedDo(DO_1))['courier_status'] as string;
 
   it.each([
