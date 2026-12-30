@@ -362,7 +362,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - On a press the TMS asks the courier once more. When it answers, its status is used and nothing is marked.
   - Otherwise the DO becomes IN_TRANSIT at the time of the press, under our own code `MARKED_BY_STAFF`. It is kept as a step with the source MANUAL, and the ERP hears it like any pickup. The tracking link goes to the customer as usual. `tms.manual_pickups` keeps who, when and why.
   - It cannot be undone, so the screen asks staff to confirm.
-  - When the courier is back, its status replaces the mark, also when it is from before the press. Only BOOKED does not: the parcel then stays IN_TRANSIT, and staff check it with the courier.
+  - When the courier is back, a status that shows it has the parcel replaces the mark, also when it is from before the press. From then on the mark is no step any more in what staff and customers see.
+  - BOOKED, or a failed pickup from before the press, does not replace it: the parcel stays IN_TRANSIT, and staff check it with the courier. The bell for the failed pickup still rings.
 
 ### D20. The TMS repo migrates the `courier_*` columns
 

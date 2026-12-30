@@ -3,6 +3,7 @@ import { bookEach } from '../booking/book-each';
 import type { BookingContext } from '../booking/context';
 import { isNewToErp } from '../booking/erp-news';
 import type { BookedDetails, FoundStatus } from '../courier/courier';
+import { isCollected } from '../courier/status-label';
 import { findOpenPush, markPushProcessed, type CourierPushRow } from '../db/courier-pushes';
 import { findDoOfLostOrder, findDoOfOrder, lockAgain, type DeliveryOrderRow } from '../db/courier-orders';
 import { saveFeeOfPush } from '../db/fees';
@@ -26,7 +27,7 @@ async function saveStatus({ inCompany, companyId }: BookingContext, push: Courie
   return inCompany(async (db) => {
     if ((await takeTurns(db, companyId, [doId], holder)).length === 0) return false;
     if (statusCode !== null && occurredAt !== null) {
-      if (status !== null) await saveLatestStatus(db, companyId, doId, { status, statusCode, statusAt: occurredAt });
+      if (status !== null) await saveLatestStatus(db, companyId, doId, { status, statusCode, statusAt: occurredAt, hasParcel: isCollected(courier, status, statusCode) });
       await saveExpectedDelivery(db, companyId, doId, { expected: expectedIn(push), statusAt: occurredAt });
       await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history: stepsIn(push), needsErp: (step) => isNewToErp(doStatus, courier, step), source: EventSource.WEBHOOK });
     }

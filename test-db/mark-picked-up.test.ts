@@ -264,6 +264,7 @@ describe('after the courier is back, its status counts again', () => {
     ['delivered before staff marked it', [step('PICKED_UP', 8), step('DELIVERED', 2)], 'DELIVERED', 'DELIVERED', 'DELIVERED', 1],
     ['on hold since before staff marked it', [step('PICKED_UP', 8), step('ON_HOLD', 2)], 'PROBLEM', 'ON_HOLD', 'IN_TRANSIT', 0],
     ['still waiting for pickup', [], 'IN_TRANSIT', 'MARKED_BY_STAFF', 'IN_TRANSIT', 0],
+    ['one that it failed to collect before staff marked it', [step('PICKUP_FAILED', 5)], 'IN_TRANSIT', 'MARKED_BY_STAFF', 'IN_TRANSIT', 0],
   ])('when the parcel is %s', async (_label, later, status, code, doStatus, deliveredCalls) => {
     await courierSays(step('PENDING_PICKUP', 60), ...later);
     const erp = erpWith({});
@@ -271,5 +272,26 @@ describe('after the courier is back, its status counts again', () => {
     expect(await savedDo(DO_1)).toMatchObject({ courier_status: status, courier_status_code: code, status: doStatus });
     expect(erp.pathsCalled().filter((path) => path.endsWith('/delivered'))).toHaveLength(deliveredCalls);
     expect(await outages()).toEqual([]);
+  });
+
+  it('rings the bell for a failed pickup from before staff marked it, and shows one from after that', async () => {
+    await courierSays(step('PENDING_PICKUP', 60), step('PICKUP_FAILED', 5));
+    const erp = erpWith({});
+    await checkNow(erp);
+    expect(erp.alerts()).toMatchObject([{ kind: 'COURIER_PROBLEM', doId: DO_1 }]);
+    await courierSays(step('PENDING_PICKUP', 60), step('PICKUP_FAILED', 5), step('PICKUP_FAILED', 0));
+    await checkNow(erp);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'PROBLEM', courier_status_code: 'PICKUP_FAILED' });
+  });
+
+  it.each([
+    ['a failed pickup', 'PICKUP_FAILED', 'PROBLEM', 'IN_TRANSIT', 'MARKED_BY_STAFF'],
+    ['a pickup', 'PICKED_UP', 'IN_TRANSIT', 'IN_TRANSIT', 'PICKED_UP'],
+  ])('takes a late message about %s from before staff marked it the same way', async (_label, code, meaning, status, shownCode) => {
+    await owner`INSERT INTO tms.courier_pushes (company_id, courier_code, order_ref, tracking_no, status_code, courier_status, occurred_at, received_at, raw)
+      VALUES (1, 'FAKE', 'DO-1', ${TRACKING_NO}, ${code}, ${meaning}, ${hoursAgo(5)}, now() - interval '20 minutes', '{}')`;
+    await runTimer(erpWith({}));
+    expect(await owner`SELECT id FROM tms.courier_pushes WHERE processed_at IS NULL`).toEqual([]);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_status: status, courier_status_code: shownCode });
   });
 });

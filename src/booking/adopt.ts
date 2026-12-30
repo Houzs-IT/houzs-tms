@@ -82,7 +82,7 @@ export async function saveFoundStatus(
 ): Promise<void> {
   const latest = latestStatus(found);
   const needsErp = (status: FoundStatus) => isNewToErp(doStatus, courier, status);
-  const isShown = await saveLatestStatus(db, companyId, doId, latest);
+  const isShown = await saveLatestStatus(db, companyId, doId, { ...latest, hasParcel: wasCollected(courier, found) });
   await saveExpectedDelivery(db, companyId, doId, { expected: found.expected, statusAt: latest.statusAt });
   await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp, source });
   if (isShown && found.history.some((status) => status.occurredAt === null && needsErp(status))) await saveErpBehind(db, companyId, doId, erpNotUpdated(courier));

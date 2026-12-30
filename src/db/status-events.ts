@@ -114,20 +114,21 @@ export async function markEventsProcessed(db: CompanyDatabase, companyId: number
  * Shows the parcel's latest courier status on its DO, by the courier's own times. An older one never replaces a newer one (D5).
  * CANCELLED always counts. BOOKED without a code is ours, so any courier status replaces it. A status without a time replaces only BOOKED, or another one without a time.
  * PACKED is our word for BOOKED after the AWB scan, so it is replaced by the same statuses, and BOOKED from the courier never hides it.
- * A pickup that a person marked is replaced by any later news of the courier, whatever its time, but not by BOOKED: the courier may not know of the pickup yet (D19).
+ * A pickup that a person marked is replaced by a status that shows the courier has the parcel (`hasParcel`), whatever its time. BOOKED never replaces it, and another status only when it is newer: the courier may not know of the pickup yet (D19).
  * False when the DO keeps the status it has.
  */
 export async function saveLatestStatus(
   db: CompanyDatabase,
   companyId: number,
   doId: string,
-  latest: { status: NonNullable<typeof deliveryOrders.$inferSelect.courierStatus>; statusCode: string | null; statusAt: Date | null },
+  latest: { status: CourierStatus; statusCode: string | null; statusAt: Date | null; hasParcel: boolean },
 ): Promise<boolean> {
   const isBooked = inArray(deliveryOrders.courierStatus, [CourierStatus.BOOKED, CourierStatus.PACKED]);
   const isOurs = and(isNull(deliveryOrders.courierStatusCode), isBooked);
   const isAfterBooked = latest.status === CourierStatus.BOOKED ? undefined : isBooked;
   const isNotNewer = or(isNull(deliveryOrders.courierStatusAt), isOurs, latest.statusAt === null ? isAfterBooked : lte(deliveryOrders.courierStatusAt, latest.statusAt));
-  const isNews = latest.status === CourierStatus.BOOKED ? and(isNotNewer, sql`${deliveryOrders.courierStatusCode} IS DISTINCT FROM ${MARKED_BY_STAFF}`) : or(isNotNewer, eq(deliveryOrders.courierStatusCode, MARKED_BY_STAFF));
+  const isMarked = eq(deliveryOrders.courierStatusCode, MARKED_BY_STAFF);
+  const isNews = latest.status === CourierStatus.BOOKED ? and(isNotNewer, sql`(${isMarked}) IS NOT TRUE`) : or(isNotNewer, latest.hasParcel ? isMarked : undefined);
   const courierStatus = latest.status === CourierStatus.BOOKED ? sql`CASE WHEN ${deliveryOrders.packedAt} IS NULL THEN ${CourierStatus.BOOKED} ELSE ${CourierStatus.PACKED} END::tms.courier_status` : latest.status;
   const shown = await db
     .update(deliveryOrders)

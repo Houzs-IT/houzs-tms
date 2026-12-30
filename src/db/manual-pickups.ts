@@ -16,7 +16,7 @@ export interface ManualPickup {
 export async function saveManualPickup(db: CompanyDatabase, companyId: number, { doId, courier, trackingNo, markedBy, reason }: ManualPickup): Promise<void> {
   const markedAt = new Date();
   const status = CourierStatus.IN_TRANSIT;
-  const isShown = await saveLatestStatus(db, companyId, doId, { status, statusCode: MARKED_BY_STAFF, statusAt: markedAt });
+  const isShown = await saveLatestStatus(db, companyId, doId, { status, statusCode: MARKED_BY_STAFF, statusAt: markedAt, hasParcel: true });
   if (!isShown) throw new Error('the parcel has a later status than now');
   const step = { status, statusCode: MARKED_BY_STAFF, occurredAt: markedAt, isTimeExact: true, raw: {} };
   await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history: [step], needsErp: () => true, source: EventSource.MANUAL });
