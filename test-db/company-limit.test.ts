@@ -47,6 +47,7 @@ const SAMPLES: Record<string, (companyId: number) => Record<string, string | num
   pickup_reminders: () => ({ delivery_order_id: SOME_ID, bell_rang_at: '2026-12-23T00:00:00Z' }),
   courier_outages: () => ({ courier_code: 'FAKE', no_answer_since: '2026-12-23T00:00:00Z' }),
   manual_pickups: () => ({ delivery_order_id: SOME_ID, marked_by: 42, marked_at: '2026-12-23T00:00:00Z', reason: 'x' }),
+  fake_courier_outages: () => ({ until: '2026-12-23T00:00:00Z' }),
   courier_scan_log: () => ({ delivery_order_id: SOME_ID, warehouse_id: SOME_ID, scanned_by: 42 }),
   tracking_links: (id) => ({ id: `${LINK_ID}${String(id)}`, so_doc_no: 'SO-1', code: `code-${String(id)}` }),
   tracking_link_sends: (id) => ({ tracking_link_id: `${LINK_ID}${String(id)}`, delivery_order_id: SOME_ID, whatsapp_phone: '0123456789', whatsapp_status: 'SENT' }),

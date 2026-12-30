@@ -268,6 +268,12 @@ export const fakeCourierOrders = tms.table('fake_courier_orders', {
   history: jsonb('history').$type<{ statusCode: FakeOrder['history'][number]['statusCode']; occurredAt: string }[]>().notNull(),
 });
 
+/** Until when a tester made the fake courier give no answer (D24). */
+export const fakeCourierOutages = tms.table('fake_courier_outages', {
+  companyId: bigint('company_id', { mode: 'number' }).primaryKey(),
+  until: instant('until').notNull(),
+});
+
 /** What a company sets for itself (D4). The columns the code does not use yet are left out. */
 export const settings = tms.table('settings', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),

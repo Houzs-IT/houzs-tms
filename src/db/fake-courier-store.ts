@@ -2,6 +2,7 @@ import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { FindBy } from '../courier/courier';
 import type { FakeOrder, FakeOrderStore, FakeStatusEntry } from '../courier/fake/store';
 import type { InCompany } from './client';
+import { isFakeCourierDown } from './fake-courier-outages';
 import { fakeCourierOrders } from './schema';
 
 const storedEntry = ({ statusCode, occurredAt }: FakeStatusEntry) => ({ statusCode, occurredAt: occurredAt.toISOString() });
@@ -16,6 +17,10 @@ export class PostgresFakeOrderStore implements FakeOrderStore {
   constructor(inCompany: InCompany, companyId: number) {
     this.#inCompany = inCompany;
     this.#companyId = companyId;
+  }
+
+  isDown(): Promise<boolean> {
+    return this.#inCompany((db) => isFakeCourierDown(db, this.#companyId));
   }
 
   add(order: FakeOrder): Promise<boolean> {
