@@ -1,5 +1,5 @@
 import type { ActualFee, BookedDetails, ExpectedDelivery, FoundParcel, FoundStatus, ParcelToPrice, ParcelToShip, PickupSlot, StatusUpdate } from '../courier';
-import { isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
+import { httpsUrlOf, isRecord, numberOf, recordsIn, textOf, type JsonRecord } from '../json';
 import { malaysiaDate } from '../malaysia-time';
 import { phoneDigits } from '../parcel-problems';
 import { SPX_MAX_ITEM_NAME_LENGTH } from './limits';
@@ -106,6 +106,9 @@ export function slotsFrom(data: unknown): SpxSlot[] | null {
   return readable.length === slots.length ? readable.toSorted((a, b) => a.start.getTime() - b.start.getTime()) : null;
 }
 
+/** SPX's own public page of the parcel, or null when it gives no address that people can open safely. */
+export const trackingUrlFrom = (fields: JsonRecord): string | null => httpsUrlOf(fields['tracking_link']);
+
 /** SPX's estimate in sen, or null when it gave none. */
 export function feeEstimateFrom(order: JsonRecord): number | null {
   const ringgit = numberOf(order['estimated_shipping_fee']);
@@ -170,6 +173,7 @@ export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
   if (orderRef === null || trackingNo === null || currentCode === null) return null;
   const booked = bookedDetails(order);
   const expected = expectedDeliveryFrom(isRecord(order['edd_info']) ? order['edd_info'] : {});
+  const trackingUrl = trackingUrlFrom(order);
   const isCurrent = (update: StatusUpdate) => Number(update.statusCode === currentCode);
   const routes: FoundStatus[] = recordsIn(order['routes'])
     .map((route) => statusFrom(route))
@@ -177,7 +181,7 @@ export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
     .toSorted((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || isCurrent(a) - isCurrent(b))
     .map((update) => ({ ...update, isTimeExact: true }));
   const last = routes.at(-1);
-  if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, expected, history: routes };
+  if (last?.statusCode === currentCode) return { orderRef, trackingNo, booked, expected, trackingUrl, history: routes };
   const current: FoundStatus = {
     status: SPX_STATUSES.get(currentCode)?.status ?? null,
     statusCode: currentCode,
@@ -185,5 +189,5 @@ export function foundParcelFrom(order: JsonRecord): FoundParcel | null {
     isTimeExact: false,
     raw: { status: order['status'], status_code: order['status_code'] },
   };
-  return { orderRef, trackingNo, booked, expected, history: [...routes, current] };
+  return { orderRef, trackingNo, booked, expected, trackingUrl, history: [...routes, current] };
 }

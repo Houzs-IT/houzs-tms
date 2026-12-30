@@ -21,6 +21,12 @@ export function textOf(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** An `https` address, or null for anything else. People open it, so no other kind is let through. */
+export function httpsUrlOf(value: unknown): string | null {
+  const url = URL.parse(textOf(value) ?? '');
+  return url?.protocol === 'https:' ? url.href : null;
+}
+
 /** A number field, also when it was sent as text. Missing and unreadable are null. */
 export function numberOf(value: unknown): number | null {
   const text = textOf(value);

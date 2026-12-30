@@ -5,7 +5,7 @@ import { isNewToErp } from '../booking/erp-news';
 import type { BookedDetails, FoundStatus } from '../courier/courier';
 import { isCollected } from '../courier/status-label';
 import { findOpenPush, markPushProcessed, type CourierPushRow } from '../db/courier-pushes';
-import { findDoOfLostOrder, findDoOfOrder, lockAgain, type DeliveryOrderRow } from '../db/courier-orders';
+import { findDoOfLostOrder, findDoOfOrder, lockAgain, saveTrackingUrl, type DeliveryOrderRow } from '../db/courier-orders';
 import { saveFeeOfPush } from '../db/fees';
 import { releaseTurns, takeTurns } from '../db/parcel-turns';
 import { EventSource } from '../db/schema';
@@ -31,6 +31,7 @@ async function saveStatus({ inCompany, companyId }: BookingContext, push: Courie
       await saveExpectedDelivery(db, companyId, doId, { expected: expectedIn(push), statusAt: occurredAt });
       await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history: stepsIn(push), needsErp: (step) => isNewToErp(doStatus, courier, step), source: EventSource.WEBHOOK });
     }
+    await saveTrackingUrl(db, companyId, doId, push.trackingUrl);
     await saveFeeOfPush(db, companyId, doId, push);
     await markPushProcessed(db, companyId, id);
     await releaseTurns(db, companyId, [doId], holder);
@@ -39,14 +40,14 @@ async function saveStatus({ inCompany, companyId }: BookingContext, push: Courie
 }
 
 async function takeLostOrder({ inCompany, companyId }: BookingContext, push: CourierPushRow): Promise<DeliveryOrderRow | null> {
-  const { courier, orderRef, trackingNo } = push;
+  const { courier, orderRef, trackingNo, trackingUrl } = push;
   const lost = await inCompany((db) => findDoOfLostOrder(db, companyId, { courier, orderRef }));
   if (lost === null) return null;
   const doId = lost.id;
   const holder = crypto.randomUUID();
   const taken = await inCompany(async (db) => {
     if ((await takeTurns(db, companyId, [doId], holder)).length === 0) return null;
-    const found = { orderRef, trackingNo, booked: NOT_SAID, expected: expectedIn(push), history: stepsIn(push) };
+    const found = { orderRef, trackingNo, booked: NOT_SAID, expected: expectedIn(push), trackingUrl, history: stepsIn(push) };
     if (await lockAgain(db, companyId, { doId, courier, orderRef })) await adoptOrder(db, companyId, { doId, courier, found, source: EventSource.WEBHOOK });
     await releaseTurns(db, companyId, [doId], holder);
     return findDoOfOrder(db, companyId, { courier, orderRef });

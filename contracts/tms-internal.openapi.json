@@ -87,6 +87,7 @@
                       "doId": "6f1c2a3e-0000-4000-8000-000000000001",
                       "courier": "SPX",
                       "trackingNo": "SPXMY000000000001",
+                      "trackingUrl": "https://courier.example/track/SPXMY000000000001",
                       "status": "IN_TRANSIT",
                       "statusLabel": "In Transit",
                       "customerLabel": "On the way",
@@ -474,6 +475,7 @@
           "doId",
           "courier",
           "trackingNo",
+          "trackingUrl",
           "status",
           "statusLabel",
           "customerLabel",
@@ -499,6 +501,14 @@
           },
           "trackingNo": {
             "type": "string"
+          },
+          "trackingUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "The courier's own public page of this parcel, always https. Null when the courier has not given one, so show no button then."
           },
           "status": {
             "description": "The latest status.",

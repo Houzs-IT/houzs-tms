@@ -111,10 +111,11 @@ export interface CourierOrder extends ParcelToShip {
   pickupSlot: PickupSlot;
 }
 
-/** A booked parcel. */
+/** A booked parcel. `trackingUrl` is the courier's own public page of it, and null when the courier gives none. */
 export interface BookedParcel {
   trackingNo: string;
   feeEstimateSen: number;
+  trackingUrl: string | null;
 }
 
 /** One status from the courier. `status` is null for a code we do not know (D5). */
@@ -147,12 +148,13 @@ export interface ExpectedDelivery {
   to: string;
 }
 
-/** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. `expected` is null when the courier does not say. */
+/** What the courier knows about a parcel. `history` is oldest first and holds at least the current status. `expected` is null when the courier does not say, and so is `trackingUrl`, its own public page of the parcel. */
 export interface FoundParcel {
   orderRef: string;
   trackingNo: string;
   booked: BookedDetails;
   expected: ExpectedDelivery | null;
+  trackingUrl: string | null;
   history: FoundStatus[];
 }
 
@@ -186,6 +188,7 @@ export interface StatusPush {
   trackingNo: string;
   update: StatusUpdate | null;
   expected: ExpectedDelivery | null;
+  trackingUrl: string | null;
   actualFee: ActualFee | null;
 }
 

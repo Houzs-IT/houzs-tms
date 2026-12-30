@@ -56,6 +56,7 @@ export async function readFakePush(request: PushRequest, secret: string): Promis
         raw: body,
       },
       expected: body.expected,
+      trackingUrl: null,
       actualFee: body.feeSen === null ? null : { feeSen: body.feeSen, billedWeightG: body.billedWeightG },
     },
   };

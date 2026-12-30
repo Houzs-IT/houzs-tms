@@ -596,11 +596,25 @@ describe('POST /api/tms/parcels/book', () => {
 
     const findsOrder = (...history: { status: CourierStatus; statusCode: string; occurredAt: Date | null }[]) => {
       const booked = { pickupDate: null, weightG: null, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
-      const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked, expected: null, history: history.map((update) => ({ ...update, isTimeExact: true, raw: {} })) };
+      const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked, expected: null, trackingUrl: 'https://spx.test/track', history: history.map((update) => ({ ...update, isTimeExact: true, raw: {} })) };
       vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementation((_by, ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value } }))));
     };
     const at = (hour: string) => new Date(`2026-12-21T${hour}:00Z`);
     const pending = (occurredAt: Date | null) => ({ status: CourierStatus.BOOKED, statusCode: 'PENDING_PICKUP', occurredAt });
+
+    it("keeps the address of the courier's own page from the booking, and from an order it finds later", async () => {
+      const address = async () => (await savedDo(DO_1))['courier_tracking_url'] as string | null;
+      await addDraft(DO_1, {});
+      vi.spyOn(FakeCourier.prototype, 'createOrders').mockImplementation((orders) =>
+        Promise.resolve(orders.map(({ orderRef }) => ({ id: orderRef, result: { outcome: Outcome.OK, value: { trackingNo: TRACKING_NO, feeEstimateSen: 1, trackingUrl: 'https://spx.test/booked' } } }))),
+      );
+      await bookOne(erpWith({}), DO_1);
+      expect(await address()).toBe('https://spx.test/booked');
+      await owner`UPDATE scm.delivery_orders SET status = 'DRAFT', courier_tracking_no = NULL, courier_tracking_url = NULL, courier_status = NULL`;
+      findsOrder(pending(at('10:00')));
+      await bookOne(erpWith({}), DO_1);
+      expect(await address()).toBe('https://spx.test/track');
+    });
 
     it('cancels the DO when SPX says cancelled, also with a time before that of the status it had', async () => {
       await addBooked({ courier_status_code: 'PENDING_PICKUP', courier_status_at: '2026-12-21T10:05:00Z' });
@@ -828,7 +842,7 @@ describe('POST /api/tms/parcels/book', () => {
       await addDraft(DO_1, {});
       vi.spyOn(FakeCourier.prototype, 'createOrders').mockImplementation(async (orders) => {
         await owner`UPDATE tms.parcel_turns SET holder = ${KEY}`;
-        return orders.map(({ orderRef }) => ({ id: orderRef, result: { outcome: Outcome.OK, value: { trackingNo: TRACKING_NO, feeEstimateSen: 1 } } }));
+        return orders.map(({ orderRef }) => ({ id: orderRef, result: { outcome: Outcome.OK, value: { trackingNo: TRACKING_NO, feeEstimateSen: 1, trackingUrl: null } } }));
       });
       const { job } = await pressBook(erpWith({}), [DO_1], { details: null, settings: {} });
       expect((await deliver(messageOf(job), erpWith({}), {})).retryMessages).toHaveLength(1);
@@ -863,7 +877,7 @@ describe('POST /api/tms/parcels/book', () => {
     vi.spyOn(FakeCourier.prototype, 'createOrders').mockImplementation(async (orders) => {
       asked.resolve(undefined);
       await mayAnswer.promise;
-      return orders.map(({ orderRef }) => ({ id: orderRef, result: orderRef === 'DO-1' ? { outcome: Outcome.FAILED, failure } : { outcome: Outcome.OK, value: { trackingNo: TRACKING_NO, feeEstimateSen: 1 } } }));
+      return orders.map(({ orderRef }) => ({ id: orderRef, result: orderRef === 'DO-1' ? { outcome: Outcome.FAILED, failure } : { outcome: Outcome.OK, value: { trackingNo: TRACKING_NO, feeEstimateSen: 1, trackingUrl: null } } }));
     });
     const booking = book(erpWith({}), [DO_2, DO_1]);
     await asked.promise;

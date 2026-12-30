@@ -28,11 +28,12 @@ async function isKey(authorization: string, key: string): Promise<boolean> {
 }
 
 function parcelJson(parcel: ParcelWithSteps) {
-  const { id, courier, trackingNo, courierStatus, courierStatusCode, bookedAt, etaFrom, etaTo, steps } = parcel;
+  const { id, courier, trackingNo, trackingUrl, courierStatus, courierStatusCode, bookedAt, etaFrom, etaTo, steps } = parcel;
   return {
     doId: id,
     courier: courier === null ? null : shownCourier(courier),
     trackingNo,
+    trackingUrl,
     status: courierStatus,
     statusLabel: courierStatus === null ? null : statusLabel(courier, courierStatus, courierStatusCode),
     customerLabel: courierStatus === null ? null : customerLabel(courierStatus),
