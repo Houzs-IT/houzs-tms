@@ -3,7 +3,7 @@
   "info": {
     "title": "Houzs TMS endpoints for testers",
     "version": "0.1.0",
-    "summary": "Move a test parcel, or make the test courier give no answer, on staging.",
+    "summary": "Move a test parcel, make the test courier give no answer, or get an SO's tracking code, on staging.",
     "description": "Only where a courier is simulated. In production every address here answers 404 (D10, D24 in docs/decisions.md). Sign-in works as in tms.openapi.json.",
     "license": {
       "name": "UNLICENSED",
@@ -30,6 +30,10 @@
     {
       "name": "Test courier",
       "description": "The courier that stands in for the real one."
+    },
+    {
+      "name": "Test tracking links",
+      "description": "Codes for the customer's tracking page."
     }
   ],
   "paths": {
@@ -301,6 +305,149 @@
           }
         }
       }
+    },
+    "/tracking-links": {
+      "post": {
+        "operationId": "getTestTrackingLink",
+        "summary": "An SO's tracking code",
+        "tags": [
+          "Test tracking links"
+        ],
+        "description": "Gives the code of the SO's working link, the same one the ERP gets, and makes it when there is none. It sends no message to anybody. Safe to repeat: the code stays the same. The TMS does not check that the SO exists. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "soNumber"
+                ],
+                "properties": {
+                  "soNumber": {
+                    "type": "string",
+                    "description": "The SO's whole number."
+                  }
+                }
+              },
+              "example": {
+                "soNumber": "HC-SO-2612-107"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingLink"
+                },
+                "example": {
+                  "soNumber": "HC-SO-2612-107",
+                  "code": "q3J8vN2xT0aBcD4eFgH5iw"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The SO number is not valid (invalid_body), or no company is picked or the TMS does not work for it yet (invalid_query).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "soNumber must be a whole SO number."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no courier is simulated here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not_found",
+                  "message": "There is no such endpoint."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -395,6 +542,22 @@
             ],
             "format": "date-time",
             "description": "When the test courier answers again by itself. Null when it answers now."
+          }
+        }
+      },
+      "TrackingLink": {
+        "type": "object",
+        "required": [
+          "soNumber",
+          "code"
+        ],
+        "properties": {
+          "soNumber": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "22 characters. The page's address is the ERP's own page address with /code after it."
           }
         }
       }

@@ -11,7 +11,7 @@ import { findParcelsWithSteps, type ParcelWithSteps } from '../db/parcel-steps';
 import { soNumberOfCode, workingLink } from '../db/tracking-links';
 import { isUuid } from '../erp/client';
 import { wholeSoNumber } from '../erp/so-number';
-import { ApiErrorCode, NOT_AVAILABLE, answerFailure } from './errors';
+import { ApiErrorCode, NOT_AVAILABLE, NO_LINKS_FOR_COMPANY, answerFailure } from './errors';
 
 /** What the ERP's own endpoints of the TMS run with. The key stays unset until the ERP has it too. */
 export interface ErpInternalBindings extends DatabaseBindings {
@@ -79,7 +79,7 @@ erpInternalApp.post('/internal/erp/tracking-links', async (c) => {
   const database = c.env.HYPERDRIVE;
   if (database === undefined) return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
   const companyId = Number(company);
-  if (!c.env.COMPANIES.some(({ id }) => id === companyId)) return c.json({ error: ApiErrorCode.INVALID_QUERY, message: 'The TMS does not work for this company yet, so its links would not open.' }, 400);
+  if (!c.env.COMPANIES.some(({ id }) => id === companyId)) return c.json({ error: ApiErrorCode.INVALID_QUERY, message: NO_LINKS_FOR_COMPANY }, 400);
   const { code } = await inCompany(database.connectionString, companyId, (db) => workingLink(db, companyId, soNumber));
   return c.json({ soNumber, code });
 });
