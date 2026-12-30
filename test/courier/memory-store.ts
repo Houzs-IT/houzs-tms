@@ -3,6 +3,11 @@ import type { FakeOrder, FakeOrderStore, FakeStatusEntry } from '../../src/couri
 
 export class MemoryOrderStore implements FakeOrderStore {
   readonly #orders: FakeOrder[] = [];
+  isSwitchedOff = false;
+
+  isDown(): Promise<boolean> {
+    return Promise.resolve(this.isSwitchedOff);
+  }
 
   add(order: FakeOrder): Promise<boolean> {
     if (this.#orders.some((stored) => stored.orderRef === order.orderRef)) return Promise.resolve(false);

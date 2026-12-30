@@ -18,12 +18,13 @@ export interface FakeOrder {
 }
 
 /**
- * Where the fake courier keeps its orders (D24).
+ * Where the fake courier keeps its orders, and whether a tester made it give no answer now (D24).
  *
  * `add` answers false, and stores nothing, when the order ref is already used.
  * `addStatus` always adds. `addStatusIfUnchanged` checks and adds in one step: it answers false, and stores nothing, when the history no longer has `seenStatuses` entries.
  */
 export interface FakeOrderStore {
+  isDown(): Promise<boolean>;
   add(order: FakeOrder): Promise<boolean>;
   find(by: FindBy, id: string): Promise<FakeOrder | null>;
   addStatus(trackingNo: string, entry: FakeStatusEntry): Promise<void>;

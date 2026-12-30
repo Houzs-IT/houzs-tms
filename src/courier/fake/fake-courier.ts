@@ -96,6 +96,8 @@ const notSure = (reason: CourierFailure): { outcome: Outcome.NOT_SURE; failure: 
 
 const replyLost = () => failure(CourierErrorKind.SYSTEM, 'The courier did not answer in time.', null);
 
+const courierDown = () => failure(CourierErrorKind.SYSTEM, 'The courier cannot be reached.', 'COURIER_DOWN');
+
 const DUPLICATE_REF = failure(CourierErrorKind.SYSTEM, 'The courier already has an order with this reference.', 'DUPLICATE_REF');
 
 const storeFailure = (message: string, error: unknown): CourierFailure => ({
@@ -114,7 +116,7 @@ const unknownParcel = () => failure(CourierErrorKind.DATA, 'The courier has no p
 function refusal(parcel: ParcelToPrice, problems: string[]): CourierFailure | null {
   const trigger = POSTCODE_LOOKUP.get(parcel.recipient.postcode);
   if (trigger === FakePostcode.COURIER_DOWN) {
-    return failure(CourierErrorKind.SYSTEM, 'The courier cannot be reached.', 'COURIER_DOWN');
+    return courierDown();
   }
   const all = trigger === FakePostcode.NOT_COVERED ? [...problems, 'The courier does not deliver to this postcode.'] : problems;
   return all.length === 0 ? null : failure(CourierErrorKind.DATA, all.join(' '), 'INVALID_ORDER');
@@ -142,20 +144,21 @@ export class FakeCourier implements Courier {
     this.#pushSecret = options.pushSecret;
   }
 
-  pickupSlots(): Promise<Answer<PickupSlot[]>> {
-    return Promise.resolve(ok(this.#offeredSlots()));
+  async pickupSlots(): Promise<Answer<PickupSlot[]>> {
+    const outage = await this.#outage();
+    return outage === null ? ok(this.#offeredSlots()) : failed(outage);
   }
 
-  estimateFees(parcels: ParcelToPrice[]): Promise<ParcelResult<Answer<number>>[]> {
-    const results = parcels.map((parcel) => {
-      const refused = refusal(parcel, priceProblems(parcel, FAKE_LIMITS));
+  async estimateFees(parcels: ParcelToPrice[]): Promise<ParcelResult<Answer<number>>[]> {
+    const outage = await this.#outage();
+    return parcels.map((parcel) => {
+      const refused = outage ?? refusal(parcel, priceProblems(parcel, FAKE_LIMITS));
       return { id: parcel.orderRef, result: refused === null ? ok(feeSen(parcel.weightG)) : failed(refused) };
     });
-    return Promise.resolve(results);
   }
 
   createOrders(orders: CourierOrder[]): Promise<ParcelResult<ActionResult<BookedParcel>>[]> {
-    return eachParcel(orders, (order) => order.orderRef, (order) => this.#book(order), mayHaveHappened);
+    return this.#eachUnlessDown(orders, (order) => order.orderRef, (order) => this.#book(order), mayHaveHappened);
   }
 
   findOrders(by: FindBy, ids: string[]): Promise<ParcelResult<Answer<FoundParcel | null>>[]> {
@@ -166,11 +169,11 @@ export class FakeCourier implements Courier {
       const booked = { pickupDate: order.pickupDate, weightG: order.weightG, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
       return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, expected: expectedDelivery(order), trackingUrl: null, history });
     };
-    return eachParcel(ids, (id) => id, lookUp, (error) => failed(couldNotAsk(error)));
+    return this.#eachUnlessDown(ids, (id) => id, lookUp, (error) => failed(couldNotAsk(error)));
   }
 
   cancelOrders(trackingNos: string[]): Promise<ParcelResult<ActionResult<null>>[]> {
-    return eachParcel(trackingNos, (trackingNo) => trackingNo, (trackingNo) => this.#cancel(trackingNo), mayHaveHappened);
+    return this.#eachUnlessDown(trackingNos, (trackingNo) => trackingNo, (trackingNo) => this.#cancel(trackingNo), mayHaveHappened);
   }
 
   async labels(trackingNos: string[]): Promise<Labels> {
@@ -180,7 +183,7 @@ export class FakeCourier implements Courier {
       if (lastKnownCode(order) !== FakeStatusCode.CANCELLED) return ok(order);
       return failed(failure(CourierErrorKind.DATA, 'This parcel is cancelled, so it has no label.', 'CANCELLED'));
     };
-    const results = await eachParcel(trackingNos, (trackingNo) => trackingNo, lookUp, (error) => failed(couldNotAsk(error)));
+    const results = await this.#eachUnlessDown(trackingNos, (trackingNo) => trackingNo, lookUp, (error) => failed(couldNotAsk(error)));
     const printable: FakeOrder[] = [];
     const failures: Labels['failures'] = [];
     for (const { id, result } of results) {
@@ -195,7 +198,7 @@ export class FakeCourier implements Courier {
       const order = await this.#store.find(FindBy.TRACKING_NO, trackingNo);
       return order === null ? failed(unknownParcel()) : ok(actualFee(order));
     };
-    return eachParcel(trackingNos, (trackingNo) => trackingNo, lookUp, (error) => failed(couldNotAsk(error)));
+    return this.#eachUnlessDown(trackingNos, (trackingNo) => trackingNo, lookUp, (error) => failed(couldNotAsk(error)));
   }
 
   readStatusPush(request: PushRequest): Promise<PushReading> {
@@ -219,6 +222,21 @@ export class FakeCourier implements Courier {
       expected: expectedDelivery(order),
     };
     return signedFakePush(JSON.stringify(body), this.#pushSecret);
+  }
+
+  #outage(): Promise<CourierFailure | null> {
+    return this.#store.isDown().then((isDown) => (isDown ? courierDown() : null), couldNotAsk);
+  }
+
+  async #eachUnlessDown<T, R>(
+    parcels: T[],
+    idOf: (parcel: T) => string,
+    ask: (parcel: T) => Promise<R>,
+    whenStoreFails: (error: unknown) => R,
+  ): Promise<ParcelResult<R | ReturnType<typeof failed>>[]> {
+    const outage = await this.#outage();
+    if (outage === null) return eachParcel(parcels, idOf, ask, whenStoreFails);
+    return parcels.map((parcel) => ({ id: idOf(parcel), result: failed(outage) }));
   }
 
   #offeredSlots(): PickupSlot[] {

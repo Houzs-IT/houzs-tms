@@ -75,9 +75,10 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.tracking_link_sends` | one row per SO of a collected parcel, with the tracking link WhatsApp to the customer: number, message id, result, when it was sent and when it may be tried next (D18) |
 | `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
+| `tms.fake_courier_outages` | one row per company whose fake courier gives no answer, and until when (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`, and `courier_tracking_url` on the DO.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages`, `tms.manual_pickups` and `tms.fake_courier_outages`, and `courier_tracking_url` on the DO.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -496,6 +497,10 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - A cancel that meets a pickup answers "failed, too late".
   - Testers can move a fake parcel to any status, including after a cancel.
     - The address is `/api/tms/test/parcels/status` (owner, 2026-12-28). The TMS then works on it like on a real message of the courier: the DO, the ERP and the bell. Where no courier is simulated it answers 404 to everyone. `contracts/tms-test.openapi.json` holds the fields.
+  - Testers can make the fake courier give no answer, to try "mark as picked up" of D19 (owner, 2026-12-30).
+    - The address is `/api/tms/test/courier/outage`. It needs the right to manage couriers, and answers 404 where no courier is simulated.
+    - While it is on, every question to the fake courier fails, for everyone in that company. The TMS counts it as silent for one day already, so the button shows at once.
+    - It ends when a tester switches it off, or by itself after 1 hour. Switching it off also removes the button. When it ends by itself, the button goes with the next status check that gets an answer.
 
 ## Repo
 

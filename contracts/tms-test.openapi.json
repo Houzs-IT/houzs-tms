@@ -3,7 +3,7 @@
   "info": {
     "title": "Houzs TMS endpoints for testers",
     "version": "0.1.0",
-    "summary": "Move a test parcel on staging.",
+    "summary": "Move a test parcel, or make the test courier give no answer, on staging.",
     "description": "Only where a courier is simulated. In production every address here answers 404 (D10, D24 in docs/decisions.md). Sign-in works as in tms.openapi.json.",
     "license": {
       "name": "UNLICENSED",
@@ -26,6 +26,10 @@
     {
       "name": "Test parcels",
       "description": "Parcels that no real courier has."
+    },
+    {
+      "name": "Test courier",
+      "description": "The courier that stands in for the real one."
     }
   ],
   "paths": {
@@ -163,6 +167,140 @@
           }
         }
       }
+    },
+    "/courier/outage": {
+      "post": {
+        "operationId": "setTestCourierOutage",
+        "summary": "Make the test courier give no answer, or answer again",
+        "tags": [
+          "Test courier"
+        ],
+        "description": "While it is down every question to the test courier fails: pickup times, fees, orders, cancels, labels and statuses. It counts as silent for one day already, so packed parcels show canMarkPickedUp at once. It holds for everyone in the company. It ends after 1 hour, or when isDown is sent as false. Sending true again starts a new hour. Test parcels can still be given a status. Needs Courier manage.",
+        "parameters": [
+          {
+            "name": "X-Company-Id",
+            "in": "header",
+            "required": false,
+            "description": "Company ID or code (D9).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestCourierSwitch"
+              },
+              "example": {
+                "isDown": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved. It counts from the next question on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCourierOutage"
+                },
+                "example": {
+                  "isDown": true,
+                  "until": "2026-12-30T06:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "isDown is not true or false, or no company is picked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "invalid_body",
+                  "message": "isDown must be true or false."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The pass is missing or expired. Get a new one and retry once (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "session_expired",
+                  "message": "Your session has expired. Please sign in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the company, or no Courier manage (D10).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "forbidden",
+                  "message": "You do not have access to courier shipments."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found: no courier is simulated here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "not_found",
+                  "message": "There is no such endpoint."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something failed in the TMS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "server_error",
+                  "message": "Something went wrong. Please try again."
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The TMS is not set up yet, or the pass is too old (D8).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "database_not_configured",
+                  "message": "Courier is not available yet, please contact IT."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -226,6 +364,37 @@
               "RETURNED",
               "CANCELLED"
             ]
+          }
+        }
+      },
+      "TestCourierSwitch": {
+        "type": "object",
+        "required": [
+          "isDown"
+        ],
+        "properties": {
+          "isDown": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TestCourierOutage": {
+        "type": "object",
+        "required": [
+          "isDown",
+          "until"
+        ],
+        "properties": {
+          "isDown": {
+            "type": "boolean"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the test courier answers again by itself. Null when it answers now."
           }
         }
       }
