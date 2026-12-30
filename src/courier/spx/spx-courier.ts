@@ -24,7 +24,7 @@ import { parcelProblems, priceProblems } from '../parcel-problems';
 import { SpxClient, type SpxAccount, type SpxReply } from './client';
 import { SpxErrorCode, dataFailure, refusalFrom, systemFailure, type SpxRefusal } from './errors';
 import { SPX_BATCH_SIZE, SPX_LIMITS } from './limits';
-import { actualFeeFrom, feeCheckFields, feeEstimateFrom, foundParcelFrom, orderFields, slotsFrom, type SpxSlot } from './orders';
+import { actualFeeFrom, feeCheckFields, feeEstimateFrom, foundParcelFrom, orderFields, slotsFrom, trackingUrlFrom, type SpxSlot } from './orders';
 import { readSpxPush } from './push';
 import { SPX_CODES_BEFORE_PICKUP, SPX_STATUSES } from './statuses';
 
@@ -223,7 +223,7 @@ export class SpxCourier implements Courier {
       const trackingNo = textOf(answer.entry['tracking_no']);
       const feeEstimateSen = feeEstimateFrom(answer.entry);
       if (trackingNo === null || feeEstimateSen === null) return [ref, notSure(unreadable(answer.entry))];
-      return [ref, ok({ trackingNo, feeEstimateSen })];
+      return [ref, ok({ trackingNo, feeEstimateSen, trackingUrl: trackingUrlFrom(answer.entry) })];
     });
   }
 

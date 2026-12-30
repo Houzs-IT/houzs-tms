@@ -35,8 +35,8 @@ afterEach(() => {
 });
 
 describe("GET /internal/erp/parcel-steps, for the ERP's server only (D10)", () => {
-  it('gives the status, every step in order, the expected days and the tracking number, and nothing about the customer', async () => {
-    await addDraft(DO_1, { ...BOOKED, status: 'IN_TRANSIT', courier_status: 'PROBLEM', courier_status_code: '3001', courier_status_at: '2026-12-22T01:00:00Z', courier_eta_from: '2026-12-23', courier_eta_to: '2026-12-24' });
+  it("gives the status, every step in order, the expected days, the tracking number and the courier's own page, and nothing about the customer", async () => {
+    await addDraft(DO_1, { ...BOOKED, status: 'IN_TRANSIT', courier_status: 'PROBLEM', courier_status_code: '3001', courier_status_at: '2026-12-22T01:00:00Z', courier_eta_from: '2026-12-23', courier_eta_to: '2026-12-24', courier_tracking_url: 'https://spx.test/track' });
     await addStep('3001', 'PROBLEM', '2026-12-22T01:00:00Z');
     await addStep('2001', 'IN_TRANSIT', '2026-12-21T01:00:00Z');
     await addStep('2001', 'IN_TRANSIT', '2026-12-21T05:00:00Z');
@@ -45,6 +45,7 @@ describe("GET /internal/erp/parcel-steps, for the ERP's server only (D10)", () =
         doId: DO_1,
         courier: 'SPX',
         trackingNo: SPX_NO,
+        trackingUrl: 'https://spx.test/track',
         status: 'PROBLEM',
         statusLabel: 'On Hold',
         customerLabel: 'Delivery delayed. Our staff will contact you.',
@@ -64,7 +65,7 @@ describe("GET /internal/erp/parcel-steps, for the ERP's server only (D10)", () =
     await addDraft(DO_1, BOOKED);
     await addStep('9876', null, '2026-12-21T01:00:00Z');
     await addStep('2001', 'IN_TRANSIT', '2026-12-21T01:00:00Z', 'SPXMY000000000002');
-    expect(await parcelsIn(await askTms(DO_1))).toMatchObject([{ status: 'BOOKED', statusLabel: 'Pending Pickup', statusAt: null, expectedDelivery: null, steps: [] }]);
+    expect(await parcelsIn(await askTms(DO_1))).toMatchObject([{ status: 'BOOKED', statusLabel: 'Pending Pickup', statusAt: null, trackingUrl: null, expectedDelivery: null, steps: [] }]);
   });
 
   it('gives the pickup that staff marked only until the courier says itself that it has the parcel (D19)', async () => {

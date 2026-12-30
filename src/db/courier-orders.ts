@@ -296,6 +296,7 @@ export async function claimDrafts(
 /** A courier order that exists. A fee the courier did not say is null. */
 export interface ExistingOrder {
   trackingNo: string;
+  trackingUrl: string | null;
   status: CourierStatus;
   statusCode: string | null;
   statusAt: Date | null;
@@ -316,10 +317,10 @@ export async function saveBooked(
   companyId: number,
   saved: { doId: string; attemptId: string | null; order: ExistingOrder; reply: unknown; erpNotUpdated: string; details: SavedOrderDetails },
 ): Promise<void> {
-  const { trackingNo, status, statusCode, statusAt, bookedAt, feeEstimateSen } = saved.order;
+  const { trackingNo, trackingUrl, status, statusCode, statusAt, bookedAt, feeEstimateSen } = saved.order;
   await db
     .update(deliveryOrders)
-    .set({ trackingNo, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...errorColumns(CourierErrorKind.SYSTEM, saved.erpNotUpdated), ...saved.details })
+    .set({ trackingNo, trackingUrl, courierStatus: status, courierStatusCode: statusCode, courierStatusAt: statusAt, bookedAt, feeEstimateSen, ...errorColumns(CourierErrorKind.SYSTEM, saved.erpNotUpdated), ...saved.details })
     .where(and(oneOf(companyId, saved.doId), isNotNull(deliveryOrders.courierOrderRef), isNull(deliveryOrders.trackingNo)))
     .prepare('save_booked')
     .execute();
@@ -329,6 +330,17 @@ export async function saveBooked(
     .set({ outcome: AttemptOutcome.OK, errorCode: null, errorMessage: null, reply: saved.reply, answeredAt: sql`now()` })
     .where(and(eq(createAttempts.companyId, companyId), eq(createAttempts.id, saved.attemptId)))
     .prepare('attempt_ok')
+    .execute();
+}
+
+/** Keeps the address of the courier's own page of the parcel. A courier that gives none leaves the one that is there. */
+export async function saveTrackingUrl(db: CompanyDatabase, companyId: number, doId: string, trackingUrl: string | null): Promise<void> {
+  if (trackingUrl === null) return;
+  await db
+    .update(deliveryOrders)
+    .set({ trackingUrl })
+    .where(and(oneOf(companyId, doId), sql`${deliveryOrders.trackingUrl} IS DISTINCT FROM ${trackingUrl}`))
+    .prepare('save_tracking_url')
     .execute();
 }
 

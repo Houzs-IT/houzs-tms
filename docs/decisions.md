@@ -45,6 +45,7 @@ TMS-owned columns on `scm.delivery_orders`:
 | `courier_code` | which courier (enum) |
 | `courier_order_ref` | our order ref, max 31 characters, reused on retry |
 | `courier_tracking_no` | unique per courier |
+| `courier_tracking_url` | the courier's own public page of the parcel, as the courier gives it. Only an https address is kept |
 | `courier_status`, `courier_status_code`, `courier_status_at` | our status, the courier's raw code, when |
 | `courier_booked_at` | when the courier order was created |
 | `courier_pickup_slot_start`, `courier_pickup_slot_end` | chosen pickup slot |
@@ -76,7 +77,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`, and `courier_tracking_url` on the DO.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -191,6 +192,7 @@ The TMS checks in this order, from the pass only:
    - They see the status, each step with its time, the expected delivery days and the tracking number. There is no map for a courier.
    - The ERP's server asks the TMS for the steps, with a key of its own, `ERP_SERVICE_TOKEN`. The ERP checks whose SO it is (owner, 2026-12-28).
    - The address is `/internal/erp/parcel-steps`, for up to 20 DOs at once. Only the TMS's `ErpInternalEntrypoint` serves it, which the ERP reaches through a service binding, so it is not on the public address. The answer holds nothing about the customer (owner, 2026-12-28). `contracts/tms-internal.openapi.json` holds the fields.
+   - It gives the address of the courier's own page of each parcel, for the ERP's button (owner, 2026-12-30). The courier sends it with the order and with each status, so the TMS never builds one. It is empty until the courier gives one, and always empty for the fake courier.
 3. Staff need SCM access: `scm.access`, or any SCM page granted.
 4. The capability in the table.
 
