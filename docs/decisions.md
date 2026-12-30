@@ -497,6 +497,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | `SIMULATED_COURIERS` | always none | SPX, until its key arrives |
 
 - Query caching is off on both of the TMS's Hyperdrive configs (owner, 2026-12-23). It is on by default and can give an answer up to 75 seconds old, so a parcel just booked could still show as not booked.
+- The TMS uses at most 10 database connections on staging (owner, 2026-12-29) and 5 on production (owner, 2026-12-30). The limit is set on each Hyperdrive config, on production before the first use.
+  - The ERP and Connect use the same database server, and when its connections run out, all of them stop. With 5, the TMS keeps production under the ERP's warning line, which is 70% of the connections.
+  - When all 5 are in use, the TMS waits for a free one, so many bookings at once take longer. The production shadow run shows whether 5 is enough.
 - The TMS runs beside the database, in Singapore, as the ERP does: `placement` in `wrangler.jsonc` (owner, 2026-12-30). Every step of a booking asks the database, so distance counts many times.
   - Cloudflare places only the public entrypoint, not the queues and the timer. So these hand their work to the TMS itself, over the service binding `SELF`, and wait for the answer. The ERP's internal entrypoint runs where its caller runs, so its part of the work moves to Singapore too.
   - The address is public, so each request carries the time and an HMAC over the time and the body, made with `SESSION_SIGNING_KEY`. There is no new secret.
