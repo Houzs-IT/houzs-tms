@@ -16,7 +16,8 @@ import { findCourierSettings } from '../db/courier-settings';
 import { ErpCalls } from '../erp/calls';
 import { ErpFailure, isUuid, type ErpDraft } from '../erp/client';
 import { estimateFees } from '../fees/estimate';
-import { parcelProblem, readBooking, readCancel, readFeeEstimates, readNewParcels, type NewParcel } from './booking-body';
+import { MarkRefusal, markPickedUp } from '../packing/mark-picked-up';
+import { parcelProblem, readBooking, readCancel, readFeeEstimates, readMarkPickedUp, readNewParcels, type NewParcel } from './booking-body';
 import { erpFailureJson, type ConnectedEnv } from './connections';
 import { ApiErrorCode, NOT_AVAILABLE, errorForLog } from './errors';
 
@@ -41,6 +42,12 @@ const CANCEL_REFUSALS = {
   [CancelRefusal.NO_COURIER_ORDER]: { status: 409, error: ApiErrorCode.NO_COURIER_ORDER, message: 'This parcel has no courier order. Cancel the delivery order in the ERP.' },
   [CancelRefusal.ORDER_NOT_CONFIRMED]: { status: 409, error: ApiErrorCode.PARCEL_BUSY, message: 'The courier has not confirmed this order yet. Please try again in a few minutes.' },
   [CancelRefusal.BUSY]: { status: 409, error: ApiErrorCode.PARCEL_BUSY, message: 'Someone else is working on this parcel. Please try again in a moment.' },
+} as const;
+
+const MARK_REFUSALS = {
+  [MarkRefusal.NOT_FOUND]: { status: 404, error: ApiErrorCode.PARCEL_NOT_FOUND },
+  [MarkRefusal.NOT_ALLOWED]: { status: 409, error: ApiErrorCode.CANNOT_MARK_PICKED_UP },
+  [MarkRefusal.BUSY]: { status: 409, error: ApiErrorCode.PARCEL_BUSY },
 } as const;
 
 const jobJson = ({ id, finishedAt, results }: Pick<BookingJobRow, 'id' | 'finishedAt' | 'results'>) => ({ jobId: id, finishedAt, parcels: results ?? [] });
@@ -152,6 +159,19 @@ bookingRoutes.post('/parcels/cancel', requireCourierAccess(CourierNeed.MANAGE), 
   if (!('refusal' in answer)) return c.json(answer);
   const { status, error, message } = CANCEL_REFUSALS[answer.refusal];
   return c.json({ error, message }, status);
+});
+
+bookingRoutes.post('/parcels/mark-picked-up', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
+  const context = contextOf(c);
+  if ('missing' in context) return c.json({ error: context.missing, message: NOT_AVAILABLE }, 503);
+  const reading = readMarkPickedUp(parsedJson(await c.req.text()));
+  if ('problem' in reading) return c.json({ error: ApiErrorCode.INVALID_BODY, message: reading.problem }, 400);
+  const running = markPickedUp(context, { ...reading, userId: c.get('user').uid });
+  waitUntil(running.catch(() => null));
+  const answer = await running;
+  if (!('refusal' in answer)) return c.json(answer);
+  const { status, error } = MARK_REFUSALS[answer.refusal];
+  return c.json({ error, message: answer.message }, status);
 });
 
 bookingRoutes.get('/parcels/bookings/:jobId', requireCourierAccess(CourierNeed.MANAGE), async (c) => {

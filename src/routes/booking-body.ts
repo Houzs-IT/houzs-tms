@@ -153,13 +153,18 @@ export function readBooking(
   return problems.length > 0 ? { problems } : { newOrder, parcels };
 }
 
-/** Reads the body that cancels a parcel. */
-export function readCancel(body: unknown): { doId: string; reason: string } | { problem: string } {
+function readWithReason(body: unknown, noReason: string): { doId: string; reason: string } | { problem: string } {
   const fields = isRecord(body) ? body : {};
   const doId = idIn(fields['doId']);
   const given = fields['reason'];
   const reason = typeof given === 'string' ? given.trim() : '';
   if (doId === null) return { problem: 'The delivery order id is not valid.' };
-  if (reason === '') return { problem: 'Say why the parcel is cancelled.' };
+  if (reason === '') return { problem: noReason };
   return reason.length > MAX_REASON_LENGTH ? { problem: `The reason can have at most ${String(MAX_REASON_LENGTH)} characters.` } : { doId, reason };
 }
+
+/** Reads the body that cancels a parcel. */
+export const readCancel = (body: unknown) => readWithReason(body, 'Say why the parcel is cancelled.');
+
+/** Reads the body that marks a parcel as picked up. */
+export const readMarkPickedUp = (body: unknown) => readWithReason(body, 'Say how you know that the parcel was collected.');

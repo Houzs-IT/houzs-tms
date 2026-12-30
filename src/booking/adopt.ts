@@ -11,6 +11,9 @@ import { isNewToErp } from './erp-news';
 /** What a DO shows while the courier has its order and the ERP does not know everything yet. */
 export const erpNotUpdated = (code: CourierCode): string => `${COURIER_NAMES[shownCourier(code)]} has this order, but the ERP is not updated yet. The TMS will try again by itself.`;
 
+/** What staff read when the courier has no order with the DO's tracking number. */
+export const hasNoOrder = (code: CourierCode): string => `${COURIER_NAMES[shownCourier(code)]} has no order with this tracking number. Please contact IT.`;
+
 /** The latest status we know the meaning of, under the courier's latest code (D5). */
 export function latestStatus({ history }: FoundParcel): { status: CourierStatus; statusCode: string | null; statusAt: Date | null } {
   const last = history.at(-1);

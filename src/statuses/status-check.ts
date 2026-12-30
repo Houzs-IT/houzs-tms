@@ -1,7 +1,8 @@
 import { saveFoundStatus } from '../booking/adopt';
 import type { BookingContext } from '../booking/context';
-import { FindBy, Outcome, type CourierCode, type FoundParcel } from '../courier/courier';
+import { FindBy, Outcome, isAnswer, type CourierCode, type FoundParcel } from '../courier/courier';
 import { takeStatusCheck } from '../db/company-settings';
+import { forgetOtherOutages, forgetOutage, saveNoAnswer } from '../db/courier-outages';
 import { findOpenParcels, type OpenParcel } from '../db/courier-orders';
 import { releaseTurns, takeTurns } from '../db/parcel-turns';
 import { EventSource } from '../db/schema';
@@ -28,6 +29,8 @@ async function saveOrLog(context: BookingContext, parcel: OpenParcel, found: Fou
 async function checkAt(context: BookingContext, code: CourierCode, parcels: OpenParcel[]): Promise<void> {
   const byNumber = new Map(parcels.map((parcel) => [parcel.trackingNo, parcel]));
   const answers = (await context.couriers.withCode(code)?.findOrders(FindBy.TRACKING_NO, [...byNumber.keys()])) ?? [];
+  const hasAnswered = answers.some(({ result }) => isAnswer(result));
+  await context.inCompany((db) => (hasAnswered ? forgetOutage : saveNoAnswer)(db, context.companyId, code));
   const failures = new Set<string>();
   for (const { id, result } of answers) {
     const parcel = byNumber.get(id);
@@ -40,6 +43,7 @@ async function checkAt(context: BookingContext, code: CourierCode, parcels: Open
 
 /**
  * Asks the couriers about every parcel that is not delivered or cancelled, when it is time (D19), and saves what they say. It makes up for messages that never came.
+ * It remembers since when a courier answers about no parcel at all, because staff may then mark pickups themselves.
  * Then it asks for the fees that are still missing (spx-17).
  * What the ERP must hear about it is left for the rest of the timer's run. A DO that someone is working on is left for the next check, and so is one that cannot be saved.
  */
@@ -47,7 +51,9 @@ export async function checkStatuses(context: BookingContext): Promise<void> {
   const { inCompany, companyId } = context;
   if (!(await inCompany((db) => takeStatusCheck(db, companyId)))) return;
   const parcels = await inCompany((db) => findOpenParcels(db, companyId));
-  for (const code of new Set(parcels.map(({ courier }) => courier))) {
+  const codes = new Set(parcels.map(({ courier }) => courier));
+  await inCompany((db) => forgetOtherOutages(db, companyId, [...codes]));
+  for (const code of codes) {
     await checkAt(
       context,
       code,
