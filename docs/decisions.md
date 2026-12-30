@@ -282,6 +282,11 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - A DO belongs to every SO that one of its lines comes from. The SO on the DO's header (`so_doc_no`) counts only when no line comes from an SO, or the DO has no lines.
   - The ERP works this out, because the TMS cannot read DO lines (D13). Endpoint 1 gives a DO's SOs in `soNumbers`; endpoint 2 gives an SO's DOs by the same rule.
   - When the addresses of those SOs are written differently, staff decide whether it is one place (owner, 2026-12-29). The ERP refuses the parcel and lists the addresses, the screen shows them, and staff pick the SO whose name, phone and address the parcel uses. When it is not one place, staff make two parcels. The TMS never compares addresses and never picks one by itself, and it does not log them.
+- When the ERP refuses a TMS call that only IT can fix, the ERP rings IT's bell itself (owner, 2026-12-30). The TMS cannot ask for that bell: it would use the same key.
+  - Only two answers count: 401, the key is wrong or missing, and 400, the request has the wrong form. A rule of the ERP (404, 409) is for staff to read, and the TMS tries again when the ERP is busy, broken or silent. None of those ring IT.
+  - The same error rings once a day until it is fixed. A wrong key is one error for all calls. A wrong form is one error for each endpoint.
+  - When it works again, no bell says so.
+  - The ERP cannot see a TMS that has no key at all or cannot reach it. So the first production deploy checks that one call to the ERP works.
 - Changes: requirements section 15. Most of its rows become TMS endpoints. The ERP keeps Convert to postage, the Postage Planning lists, release of held stock, and the Connect callback.
 
 ### D16. Snapshot of what was sent to the courier
@@ -566,7 +571,6 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | Can a parcel be cancelled after Pickup Failed (5001)? SPX's pages say only an order waiting for pickup or drop off can be (13002), and do not name this case. The fake courier refuses it (owner, 2026-12-29), so staff read why and contact SPX. If SPX refuses too, decide what happens to the DO and its stock. | test when the SPX key arrives (spx-21), then owner |
 | How long after a "not sure" can SPX still show a new order? The TMS waits one minute. | test when the SPX key arrives (spx-21) |
 | On production, calls to `/api/tms/*` do not reach the TMS yet. They end at the ERP's Worker, which must pass them on over a service binding before its own sign-in check, with `X-Forwarded-Host` kept, as it does on staging since 2026-12-29. SPX's messages to `/api/tms/webhooks/spx` have no sign-in at all. | ERP task, before the first try on production |
-| When the ERP refuses a TMS call (400 or 401), IT should be told (`docs/erp-contract.md`), but the TMS only logs it. The bell alert (D15, endpoint 8) cannot carry this: it uses the same key, so it fails too when the key is wrong. Decide how IT is told. | owner, before the ERP connection is switched on |
 
 ## Build order
 

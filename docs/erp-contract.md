@@ -24,7 +24,7 @@ The ERP builds each endpoint in its own PR (tasks `erp-ep1` to `erp-ep8`). The T
 
 | Answer | The TMS |
 | --- | --- |
-| 400, 401 | does not retry; alerts IT |
+| 400, 401 | does not send the same request again at once, and logs it. Work in the background asks again on its next run. The ERP rings IT (below) |
 | 404, 409 `not_postage`, 409 `wrong_status`, every 409 refusal of endpoint 4, 409 `idempotency_key_reused` | does not retry; shows or logs the reason |
 | 409 `idempotency_in_flight` | asks staff to try again; the screen sends the same key |
 | 5xx or no answer | retries the same request with the same key, backing off |
@@ -82,6 +82,12 @@ The ERP also refuses every status change by staff on a postage DO, the Operation
 | `COURIER_PROBLEM` | users whose position has `scm.do.problems`, as the ERP's delivery-problem alert picks them | required |
 | `UNKNOWN_STATUS_CODE` | IT: the people who get the ERP's background-job failure notices | required |
 | `CREATE_FAILED` | IT, as above. System failures only; data problems show on the screen and alert no one (requirements section 9). | optional |
+
+The ERP also rings IT by itself, without a call to endpoint 8, when it answers 401 or 400 (D15; owner, 2026-12-30):
+
+- To the same people as `CREATE_FAILED`, with the reason and, for a 400, the endpoint in the text. Never the key, an id, a document number or anything else from the request.
+- At most once a day (Malaysia time) for a 401, whatever the endpoint and company, and once a day for each endpoint for a 400.
+- The answer to the TMS stays the same, also when the bell fails.
 
 ## Not in this contract
 
