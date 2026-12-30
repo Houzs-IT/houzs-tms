@@ -7,7 +7,7 @@ const configOf = (env) => unstable_readConfig({ config: 'wrangler.jsonc', env },
 describe('the way to the ERP (D12)', () => {
   it('on staging goes to the staging ERP, to the entrypoint that serves only the TMS, and needs the key', () => {
     const { services, secrets } = configOf('staging');
-    assert.deepEqual(services, [{ binding: 'HOUZS_ERP', service: 'autocount-sync-api-staging', entrypoint: 'TmsInternalEntrypoint' }]);
+    assert.deepEqual(services.filter(({ binding }) => binding === 'HOUZS_ERP'), [{ binding: 'HOUZS_ERP', service: 'autocount-sync-api-staging', entrypoint: 'TmsInternalEntrypoint' }]);
     assert.deepEqual(secrets.required, ['SESSION_SIGNING_KEY', 'TMS_SERVICE_TOKEN']);
   });
 
@@ -63,3 +63,22 @@ for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
     });
   });
 }
+
+describe('the place where the TMS runs (D22)', () => {
+  for (const [name, env] of [['production', undefined], ['staging', 'staging']]) {
+    const { name: worker, placement, services, hyperdrive, queues } = configOf(env);
+
+    it(`is beside the database on ${name}`, () => {
+      assert.deepEqual(placement, { region: 'aws:ap-southeast-1' });
+    });
+
+    it(`is also where the queues and the timer work on ${name}, from the moment it has a database`, () => {
+      const handsOver = (services ?? []).some(({ binding, service, entrypoint }) => binding === 'SELF' && service === worker && entrypoint === undefined);
+      assert.equal(handsOver, hyperdrive.length > 0);
+    });
+
+    it(`gets one message at a time on ${name}, so each has all the calls to the ERP that one run may make (D19)`, () => {
+      assert.deepEqual(queues.consumers.map(({ max_batch_size }) => max_batch_size), [1, 1]);
+    });
+  }
+});

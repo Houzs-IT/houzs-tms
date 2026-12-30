@@ -34,15 +34,6 @@ export async function workOnMessage(bindings: BookingBindings, { companyId, comp
   }
 }
 
-/** Handles a delivery of the queue. A message that cannot be finished yet is delivered again. */
-export async function handleStatusMessages(batch: MessageBatch<StatusMessage>, bindings: BookingBindings): Promise<void> {
-  const calls = new ErpCalls();
-  for (const message of batch.messages) {
-    if (await workOnMessage(bindings, message.body, calls)) message.ack();
-    else message.retry();
-  }
-}
-
 /** Puts a saved message in the queue. When the queue does not take it, it is worked on right away. */
 export async function queueStatus(bindings: BookingBindings & StatusQueueBindings, message: StatusMessage): Promise<void> {
   try {

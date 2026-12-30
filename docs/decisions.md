@@ -147,7 +147,7 @@ When the ERP's DO status is CANCELLED (owner, 2026-12-23):
 
 - Signed-in user: list postage DOs, pickup slots, fee estimate, create orders, cancel, batch AWB, AWB scan, mark picked up (later), settings, and the fake courier tester (only where SPX is simulated, never in production).
 - Courier signature: the webhook.
-- No caller: the cron jobs.
+- No caller: the cron jobs and the queues. They hand their work to `/api/tms/background`, which takes only what the TMS itself signed less than a minute ago (D22).
 - Random code: the public tracking page. The ERP serves it and asks the TMS behind it, so the TMS has no public endpoint for it (owner, 2026-12-28, D21).
 - Convert to postage (spx-22) is an ERP endpoint.
 
@@ -320,7 +320,7 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - Before a job books a DO, it takes the turn of that DO and looks whether staff booked it again since. If so, it leaves the DO to the later booking, so old details never replace new ones, also when the job has been running for minutes. Only the later press counts (owner, 2026-12-24). A DO that already has its answer in the job is not done again. A later press that only answered "This parcel is being booked right now", or that it was booked again after it, left the DO to another booking, so it does not count.
   - DOs that fail together are tried one by one, so one bad DO never stops the others of the same press. Each is in the answer as soon as it is done (owner, 2026-12-24).
   - A booking that fails each time is given up after `booking_retry_minutes`: 60 unless the company chose another time, from 30 minutes to 24 hours (owner, 2026-12-24). It is tried once more, then IT is told, and then the DO is red with "This parcel could not be booked. IT has been told. Please try again later." While IT cannot be told, it is not given up. A DO the courier may have an order for is never called "not booked". When staff booked the DO again in the meantime, its own reason stays.
-  - One run of the Worker (a press, a delivery of the queue or a run of the timer) makes at most 30 calls to the ERP (owner, 2026-12-24). Cloudflare allows 32 Worker invocations in one run, the TMS is one of them, and a later call fails as if the ERP did not answer.
+  - One run of the Worker (a press, a delivery of the queue or a run of the timer) makes at most 30 calls to the ERP (owner, 2026-12-24). Cloudflare allows 32 Worker invocations in one run, and a later call fails as if the ERP did not answer. A queue or the timer is one of them, and the TMS beside the database is another (D22), so 30 is the most.
     - The TMS counts its calls and stops before the limit. A DO it has no calls left for gets no result and is not red for it. It stays with the press that asked for it, never goes back to an earlier one, and staff are not told that it is being booked. The next delivery of the queue, or the next run of the timer, carries on with it.
     - The TMS asks the ERP to confirm at most 20 DOs in one call (endpoint 9), one call after the other (owner, 2026-12-29). The ERP needs about half a second for each DO, and the TMS waits 20 seconds, so 100 DOs in one call would get no answer in time. When a call gets no answer, only its DOs wait for the next try.
     - The timer takes its work in a new order in every run, so work that uses up the calls each time never keeps the rest waiting for good.
@@ -497,6 +497,15 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 | `SIMULATED_COURIERS` | always none | SPX, until its key arrives |
 
 - Query caching is off on both of the TMS's Hyperdrive configs (owner, 2026-12-23). It is on by default and can give an answer up to 75 seconds old, so a parcel just booked could still show as not booked.
+- The TMS uses at most 10 database connections on staging (owner, 2026-12-29) and 5 on production (owner, 2026-12-30). The limit is set on each Hyperdrive config, on production before the first use.
+  - The ERP and Connect use the same database server, and when its connections run out, all of them stop. With 5, the TMS keeps production under the ERP's warning line, which is 70% of the connections.
+  - When all 5 are in use, the TMS waits for a free one, so many bookings at once take longer. The production shadow run shows whether 5 is enough.
+- The TMS runs beside the database, in Singapore, as the ERP does: `placement` in `wrangler.jsonc` (owner, 2026-12-30). Every step of a booking asks the database, so distance counts many times.
+  - Cloudflare places only the public entrypoint, not the queues and the timer. So these hand their work to the TMS itself, over the service binding `SELF`, and wait for the answer. The ERP's internal entrypoint runs where its caller runs, so its part of the work moves to Singapore too.
+  - The address is public, so each request carries the time and an HMAC over the time and the body, made with `SESSION_SIGNING_KEY`. There is no new secret.
+  - Work that cannot be handed over is tried again, like any other message of a queue. Trying again is safe, because each DO has its turn (D24).
+  - The log line `background-work` says where the work ran and how long it took.
+  - `SELF` comes with the database: staging has it, and production gets it together with its Hyperdrive config. A test fails when one is there without the other.
 - CI on every PR: typecheck, tests, migrations on a real Postgres 17, lint, file size (new files at most 2,000 lines), company scope, no prose comments, `courier_*` only on `scm`, migration header (`-- REVERSAL:` or `IRREVERSIBLE - <why>`), secret scan, and every database client wrapped by `egress-tracking`.
 - Merging to the `staging` branch migrates and deploys staging. Merging to `main` deploys nothing (owner, 2026-12-29). Production is a manual run. Migrations run before the Worker deploys, with a separate migration login kept in GitHub secrets.
   - Staging deploys by itself on every merge to `staging` (owner, 2026-12-29). It can also be started by hand, on `staging` only. The CI checks run first, on the merged code, and nothing changes on staging unless all of them pass.
