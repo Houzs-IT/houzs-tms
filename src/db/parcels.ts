@@ -1,8 +1,9 @@
 import { and, asc, countDistinct, desc, eq, getTableColumns, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { CourierStatus, ProblemStatus } from '../courier/courier';
 import { codesOfProblem } from '../courier/status-label';
-import { NOT_BOOKED, type ParcelQuery, type StatusFilter } from '../routes/parcel-query';
+import { NOT_BOOKED, PICKUP_LATE, type ParcelQuery, type StatusFilter } from '../routes/parcel-query';
 import type { CompanyDatabase } from './client';
+import { isPickupLate } from './late-pickups';
 import { DeliveryType, DoStatus, deliveryOrders } from './schema';
 
 export const SALES_ORDERS_PER_PAGE = 50;
@@ -35,6 +36,7 @@ const isProblem = (filter: StatusFilter): filter is ProblemStatus => PROBLEMS.ha
 
 function hasStatus(parcels: CompanyParcels, filter: StatusFilter): SQL | undefined {
   if (filter === NOT_BOOKED) return and(isNull(parcels.courierStatus), ne(parcels.doStatus, DoStatus.CANCELLED));
+  if (filter === PICKUP_LATE) return isPickupLate(parcels);
   if (isProblem(filter)) {
     const codes = codesOfProblem(filter).map(({ courier, statusCodes }) => and(eq(parcels.courier, courier), inArray(parcels.courierStatusCode, statusCodes)));
     return and(eq(parcels.courierStatus, CourierStatus.PROBLEM), or(...codes));
