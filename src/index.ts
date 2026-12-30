@@ -1,7 +1,9 @@
 import { callerPath, withEgressCaller } from '@houzs-it/egress-tracking';
 import { Hono } from 'hono';
-import { handleBookingMessages, type BookingMessage } from './booking/jobs';
-import { runTimedCheck, type TimedCheckBindings } from './booking/timed-check';
+import { BACKGROUND_PATH, doInBackground, handleMessages, type BackgroundBindings } from './background/hand-over';
+import { WorkKind } from './background/work';
+import type { BookingMessage } from './booking/jobs';
+import { backgroundRoutes } from './routes/background';
 import { bookingRoutes } from './routes/booking';
 import { answerFailure } from './routes/errors';
 import { labelRoutes } from './routes/labels';
@@ -10,7 +12,7 @@ import { parcelRoutes } from './routes/parcels';
 import { settingsRoutes } from './routes/settings';
 import { testParcelRoutes } from './routes/test-parcels';
 import { webhookRoutes } from './routes/webhooks';
-import { handleStatusMessages, isStatusBatch, type StatusMessage } from './statuses/queue';
+import { isStatusBatch, type StatusMessage } from './statuses/queue';
 
 export const app = new Hono();
 
@@ -24,6 +26,7 @@ app.route('/api/tms/parcels', packingRoutes);
 app.route('/api/tms/settings', settingsRoutes);
 app.route('/api/tms/webhooks', webhookRoutes);
 app.route('/api/tms/test', testParcelRoutes);
+app.route(BACKGROUND_PATH, backgroundRoutes);
 
 app.onError(answerFailure);
 
@@ -33,7 +36,9 @@ export default {
   fetch: app.fetch,
   queue: (batch, bindings) =>
     isStatusBatch(batch)
-      ? withEgressCaller('queue status', () => handleStatusMessages(batch, bindings))
-      : withEgressCaller('queue booking', () => handleBookingMessages(batch as MessageBatch<BookingMessage>, bindings)),
-  scheduled: (_controller, bindings) => withEgressCaller('cron timed-check', () => runTimedCheck(bindings)),
-} satisfies ExportedHandler<TimedCheckBindings, BookingMessage | StatusMessage>;
+      ? handleMessages(batch, bindings, ({ body: message }) => ({ kind: WorkKind.STATUS, message }))
+      : handleMessages(batch as MessageBatch<BookingMessage>, bindings, ({ body: message, attempts: delivery }) => ({ kind: WorkKind.BOOKING, message, delivery })),
+  scheduled: async (_controller, bindings) => {
+    await doInBackground(bindings, { kind: WorkKind.TIMED_CHECK });
+  },
+} satisfies ExportedHandler<BackgroundBindings, BookingMessage | StatusMessage>;

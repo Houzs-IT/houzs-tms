@@ -3,7 +3,7 @@ import { CourierErrorKind } from '../courier/courier';
 import { answerReadUntil, findBookingJob, findDosBookedAgain, findDosOfEarlierJobs, saveBookingJob, saveJobResults, type BookingJobRow } from '../db/booking-jobs';
 import type { CompanyDatabase } from '../db/client';
 import { findDeliveryOrders, lockDeliveryOrders, saveProblem } from '../db/courier-orders';
-import { ErpCalls } from '../erp/calls';
+import type { ErpCalls } from '../erp/calls';
 import { readBooking } from '../routes/booking-body';
 import { errorForLog } from '../routes/errors';
 import { bookEach, type NotBooked } from './book-each';
@@ -145,20 +145,16 @@ export async function queueBookingJob(
   return { jobId, isQueued: await sendToQueue(queue, { companyId, companyCode, userId, jobId }) };
 }
 
-/** Handles a delivery of the queue. A job that stops half way, or that must wait for a DO, is delivered again and carries on where it stopped. */
-export async function handleBookingMessages(batch: MessageBatch<BookingMessage>, bindings: BookingBindings): Promise<void> {
-  const calls = new ErpCalls();
-  for (const message of batch.messages) {
-    const { jobId, userId, ...company } = message.body;
-    try {
-      const context = bookingContextFor(bindings, { ...company, actor: userId }, calls);
-      if ('missing' in context) throw new Error(`a booking needs a connection that is not set up: ${context.missing}`);
-      const job = await runBookingJob(context, jobId, WhenBusy.TRY_LATER);
-      if (job?.finishedAt === null) message.retry();
-      else message.ack();
-    } catch (error) {
-      console.error({ event: 'booking-job-failed', jobId, delivery: message.attempts, ...forLog(error) });
-      message.retry();
-    }
+/** Works on a job that the queue gave. False when it must be delivered again: it stopped half way, or must wait for a DO, and carries on where it stopped. It never throws. */
+export async function workOnBooking(bindings: BookingBindings, { message, delivery }: { message: BookingMessage; delivery: number }, calls: ErpCalls): Promise<boolean> {
+  const { jobId, userId, ...company } = message;
+  try {
+    const context = bookingContextFor(bindings, { ...company, actor: userId }, calls);
+    if ('missing' in context) throw new Error(`a booking needs a connection that is not set up: ${context.missing}`);
+    const job = await runBookingJob(context, jobId, WhenBusy.TRY_LATER);
+    return job?.finishedAt !== null;
+  } catch (error) {
+    console.error({ event: 'booking-job-failed', jobId, delivery, ...forLog(error) });
+    return false;
   }
 }

@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  "placement": { "region": "aws:ap-southeast-1" },
   "triggers": { "crons": ["*/15 * * * *"] },
   "vars": { "SPX_BASE_URL": "https://spx.com.my", "COMPANIES": [], "ACTIVE_COURIERS": {}, "SIMULATED_COURIERS": [] },
   "secrets": { "required": ["SESSION_SIGNING_KEY"] },
@@ -20,7 +21,7 @@
       "name": "houzs-tms-staging",
       "vars": { "SPX_BASE_URL": "https://test-stable.spx.com.my", "COMPANIES": [{ "id": 1, "code": "HOUZS", "doNumberStart": "HC-" }], "ACTIVE_COURIERS": { "HOUZS": ["SPX"] }, "SIMULATED_COURIERS": ["SPX"] },
       "secrets": { "required": ["SESSION_SIGNING_KEY", "TMS_SERVICE_TOKEN"] },
-      "services": [{ "binding": "HOUZS_ERP", "service": "autocount-sync-api-staging", "entrypoint": "TmsInternalEntrypoint" }],
+      "services": [{ "binding": "HOUZS_ERP", "service": "autocount-sync-api-staging", "entrypoint": "TmsInternalEntrypoint" }, { "binding": "SELF", "service": "houzs-tms-staging" }],
       "kv_namespaces": [
         { "binding": "SESSION_CACHE", "id": "5f33988b7dc64e96837a1d76eec615e8" }
       ],

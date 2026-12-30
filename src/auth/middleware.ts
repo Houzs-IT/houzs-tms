@@ -15,7 +15,8 @@ export interface AuthVariables {
   companyId: number;
 }
 
-const MIN_SIGNING_KEY_LENGTH = 16;
+/** A shorter signing key counts as not set up. */
+export const MIN_SIGNING_KEY_LENGTH = 16;
 
 const NOT_FIXED_BY_A_NEW_PASS: ReadonlySet<PassRefusal> = new Set([PassRefusal.OLD_VERSION, PassRefusal.MALFORMED]);
 

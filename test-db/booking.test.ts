@@ -38,6 +38,7 @@ import {
   noAnswer,
   NOT_YET,
   owner,
+  placedTms,
   pressBook,
   problem,
   queued,
@@ -339,6 +340,17 @@ describe('POST /api/tms/parcels/book', () => {
     await bookOne(erpWith({}), DO_1);
     const { json } = await call('GET', '/parcels', { erp: erpWith({}) });
     expect(json).toMatchObject({ salesOrders: [{ parcels: [{ doId: DO_1, courier: 'SPX' }] }] });
+  });
+
+  it('books beside the database when the queue hands the job over (D22)', async () => {
+    await addDraft(DO_1, {});
+    const erp = erpWith({});
+    const { answers, settings } = placedTms(erp);
+    const { job } = await pressBook(erp, [DO_1], { details: null, settings: {} });
+    const { explicitAcks } = await deliver(messageOf(job), erp, { ...settings, HYPERDRIVE: undefined });
+    expect(answers).toEqual([200]);
+    expect(explicitAcks).toEqual([job.jobId]);
+    expect(await jobOf(job.jobId)).toMatchObject({ parcels: [{ doId: DO_1, result: 'BOOKED' }] });
   });
 
   it('answers at once, and the job has no results until the queue has run it', async () => {
