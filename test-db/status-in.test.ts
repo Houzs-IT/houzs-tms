@@ -78,7 +78,7 @@ beforeEach(async () => {
   history.length = 0;
   vi.spyOn(SpxCourier.prototype, 'actualFees').mockImplementation((ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: null } }))));
   vi.spyOn(SpxCourier.prototype, 'findOrders').mockImplementation((_by, ids) => {
-    return Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: { orderRef: 'HC-DO-1', trackingNo: SPX_NO, booked: NO_DETAILS, expected: null, history: [...history] } } })));
+    return Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value: { orderRef: 'HC-DO-1', trackingNo: SPX_NO, booked: NO_DETAILS, expected: null, trackingUrl: null, history: [...history] } } })));
   });
 });
 
@@ -139,6 +139,14 @@ describe('a new status reaches the DO and the ERP (D5)', () => {
     ]);
     expect(await openPushes()).toEqual([]);
     expect(erp.alerts()).toEqual([]);
+  });
+
+  it("keeps the address of the courier's own page, and a later message without one does not remove it", async () => {
+    await addDraft(DO_1, BOOKED);
+    await receive(erpWith({}), statusOf('2001', 21, { tracking_link: 'https://spx.test/track?no=1' }));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_tracking_url: 'https://spx.test/track?no=1' });
+    await receive(erpWith({}), statusOf('2006', 22));
+    expect(await savedDo(DO_1)).toMatchObject({ courier_status: 'DELIVERING', courier_tracking_url: 'https://spx.test/track?no=1' });
   });
 
   it('does the pickup too when only the delivery arrives', async () => {
@@ -395,6 +403,14 @@ describe('the status check makes up for lost messages (D19)', () => {
   const checked = (minutesAgo: number, every = 60) => owner`INSERT INTO tms.settings (company_id, status_check_minutes, last_status_check_at) VALUES (1, ${every}, now() - make_interval(mins => ${minutesAgo}))
     ON CONFLICT (company_id) DO UPDATE SET status_check_minutes = ${every}, last_status_check_at = excluded.last_status_check_at`;
 
+  it("fills in the address of the courier's own page of a parcel that was booked without one", async () => {
+    await addDraft(DO_1, BOOKED);
+    const step = { status: CourierStatus.BOOKED, statusCode: '1001', occurredAt: new Date(secondsAt(20, 1) * 1_000), isTimeExact: true, raw: {} };
+    spxAnswers({ outcome: Outcome.OK, value: { orderRef: 'HC-DO-1', trackingNo: SPX_NO, booked: NO_DETAILS, expected: null, trackingUrl: 'https://spx.test/track', history: [step] } });
+    await runTimer(erpWith({}), PRODUCTION);
+    expect(await savedDo(DO_1)).toMatchObject({ courier_tracking_url: 'https://spx.test/track' });
+  });
+
   it('asks the courier, saves every step and the expected days, and tells the ERP in the same run', async () => {
     await addDraft(DO_1, FAKE_BOOKED);
     await addCourierOrder('DO-1', 'PENDING_PICKUP', 'PICKED_UP', 'ON_HOLD');
@@ -445,7 +461,7 @@ describe('the status check makes up for lost messages (D19)', () => {
     [CourierStatus.IN_TRANSIT, 'PICKED_UP', 'IN_TRANSIT', ['picked-up']],
     [CourierStatus.DELIVERED, 'DELIVERED', 'DELIVERED', ['picked-up', 'delivered']],
   ])('tells the ERP that a parcel is %s, also when the courier does not say since when', async (status, statusCode, doStatus, steps) => {
-    const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked: NO_DETAILS, expected: null, history: [{ status, statusCode, occurredAt: null, isTimeExact: false, raw: {} }] };
+    const value = { orderRef: 'DO-1', trackingNo: TRACKING_NO, booked: NO_DETAILS, expected: null, trackingUrl: null, history: [{ status, statusCode, occurredAt: null, isTimeExact: false, raw: {} }] };
     vi.spyOn(FakeCourier.prototype, 'findOrders').mockImplementation((_by, ids) => Promise.resolve(ids.map((id) => ({ id, result: { outcome: Outcome.OK, value } }))));
     await addDraft(DO_1, FAKE_BOOKED);
     const erp = erpWith({});
@@ -519,7 +535,7 @@ describe('the status check makes up for lost messages (D19)', () => {
       Promise.resolve(
         ids.map((id) => {
           const step = { status: CourierStatus.IN_TRANSIT, statusCode: 'PICKED_UP', occurredAt: new Date('2026-12-21T01:00:00Z'), isTimeExact: true, raw: { note: id === second ? 'x' : '\u0000' } };
-          return { id, result: { outcome: Outcome.OK, value: { orderRef: 'DO-1', trackingNo: id, booked: NO_DETAILS, expected: null, history: [step] } } };
+          return { id, result: { outcome: Outcome.OK, value: { orderRef: 'DO-1', trackingNo: id, booked: NO_DETAILS, expected: null, trackingUrl: null, history: [step] } } };
         }),
       ),
     );

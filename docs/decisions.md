@@ -45,6 +45,7 @@ TMS-owned columns on `scm.delivery_orders`:
 | `courier_code` | which courier (enum) |
 | `courier_order_ref` | our order ref, max 31 characters, reused on retry |
 | `courier_tracking_no` | unique per courier |
+| `courier_tracking_url` | the courier's own public page of the parcel, as the courier gives it. Only an https address is kept |
 | `courier_status`, `courier_status_code`, `courier_status_at` | our status, the courier's raw code, when |
 | `courier_booked_at` | when the courier order was created |
 | `courier_pickup_slot_start`, `courier_pickup_slot_end` | chosen pickup slot |
@@ -76,7 +77,7 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`, and `courier_tracking_url` on the DO.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -191,6 +192,7 @@ The TMS checks in this order, from the pass only:
    - They see the status, each step with its time, the expected delivery days and the tracking number. There is no map for a courier.
    - The ERP's server asks the TMS for the steps, with a key of its own, `ERP_SERVICE_TOKEN`. The ERP checks whose SO it is (owner, 2026-12-28).
    - The address is `/internal/erp/parcel-steps`, for up to 20 DOs at once. Only the TMS's `ErpInternalEntrypoint` serves it, which the ERP reaches through a service binding, so it is not on the public address. The answer holds nothing about the customer (owner, 2026-12-28). `contracts/tms-internal.openapi.json` holds the fields.
+   - It gives the address of the courier's own page of each parcel, for the ERP's button (owner, 2026-12-30). The courier sends it with the order and with each status, so the TMS never builds one. It is empty until the courier gives one, and always empty for the fake courier.
 3. Staff need SCM access: `scm.access`, or any SCM page granted.
 4. The capability in the table.
 
@@ -315,7 +317,9 @@ All under `/internal/tms/*`, reachable only through the service binding with the
 - A Cloudflare cron fires every 15 minutes. Each run reads the interval from TMS settings (default 60 minutes) and skips if a check is not due.
 - Each company sets the interval itself, from 15 minutes to 24 hours, with `statusCheckMinutes` (owner, 2026-12-28). A check counts as due 5 minutes early, because the cron never fires at the exact second.
 - Each check asks for the status only of parcels not yet DELIVERED or CANCELLED. It asks for missing fees longer (D24). A DO that someone is working on is left for the next check, and so is one that cannot be saved, which is logged.
-- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy. That part is still open: the staging deploy workflow does not start it, so after a deploy the next run of the timer does this work, at most 15 minutes later.
+- Every run, whatever the interval, also finishes bookings that stopped half way (owner, 2026-12-23): a DO the courier has not answered for, a DO with a tracking number that the ERP has not confirmed, and a booking job the queue lost. The same check runs once right after every deploy.
+  - The last step of the staging deploy workflow starts it, with a message in the status queue (owner, 2026-12-30). It uses the Cloudflare token that already deploys, so there is no new secret and no new public address. The token needs the right "Queues Edit". The production deploy must do the same.
+  - It is the same work as a run of the timer, so the courier is asked for statuses only when that is due. A check that could not be done is delivered again by the queue.
   - Nobody is signed in, so `COMPANIES` in `wrangler.jsonc` lists the companies to check, by the ERP's id and code (owner, 2026-12-24). An empty list switches the check off, and production stays empty until go-live. A test fails when a company has a courier switched on but is not in the list.
   - The ERP records these calls as `system:cron`. When the TMS cancels an order here, `courier_cancelled_by` stays empty.
   - A booking job counts as lost after 15 minutes, because the queue stops trying after about 6. It goes back in the queue in the name of the person who pressed the button, with what that person filled in.

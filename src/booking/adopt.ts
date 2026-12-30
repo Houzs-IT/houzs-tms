@@ -3,7 +3,7 @@ import { COURIER_NAMES, shownCourier } from '../courier/company-couriers';
 import { malaysiaDate } from '../courier/malaysia-time';
 import { isCollected } from '../courier/status-label';
 import type { CompanyDatabase } from '../db/client';
-import { closeAttempts, findUncertainAttempts, saveBooked, saveErpBehind, type ExistingOrder, type SavedOrderDetails, type UncertainAttempt } from '../db/courier-orders';
+import { closeAttempts, findUncertainAttempts, saveBooked, saveErpBehind, saveTrackingUrl, type ExistingOrder, type SavedOrderDetails, type UncertainAttempt } from '../db/courier-orders';
 import type { DoStatus, EventSource, SentOrder } from '../db/schema';
 import { saveExpectedDelivery, saveLatestStatus, saveStatusEvents } from '../db/status-events';
 import { isNewToErp } from './erp-news';
@@ -63,7 +63,7 @@ export async function adoptOrder(
   const makers = possibleMakers(found, attempts);
   const isMakerKnown = agreedOn(makers, (request) => ({ ...sentDetails(request), slot: request.pickupSlot })) !== null;
   const maker = attempts.length === 1 ? attempts[0] : attempts.find(({ request }) => isMakerKnown && request === makers[0]);
-  const order: ExistingOrder = { trackingNo, ...latestStatus(found), bookedAt: history[0]?.occurredAt ?? new Date(), feeEstimateSen: null };
+  const order: ExistingOrder = { trackingNo, trackingUrl: found.trackingUrl, ...latestStatus(found), bookedAt: history[0]?.occurredAt ?? new Date(), feeEstimateSen: null };
   await saveBooked(db, companyId, { doId, attemptId: maker?.id ?? null, order, reply: null, erpNotUpdated: erpNotUpdated(courier), details: detailsToKeep(found, makers) });
   await saveExpectedDelivery(db, companyId, doId, { expected: found.expected, statusAt: null });
   await saveStatusEvents(db, companyId, { doId, courier, trackingNo, history, needsErp: ({ status, statusCode }) => isCollected(courier, status, statusCode), source });
@@ -84,6 +84,7 @@ export async function saveFoundStatus(
   const needsErp = (status: FoundStatus) => isNewToErp(doStatus, courier, status);
   const isShown = await saveLatestStatus(db, companyId, doId, { ...latest, hasParcel: wasCollected(courier, found) });
   await saveExpectedDelivery(db, companyId, doId, { expected: found.expected, statusAt: latest.statusAt });
+  await saveTrackingUrl(db, companyId, doId, found.trackingUrl);
   await saveStatusEvents(db, companyId, { doId, courier, trackingNo: found.trackingNo, history: found.history, needsErp, source });
   if (isShown && found.history.some((status) => status.occurredAt === null && needsErp(status))) await saveErpBehind(db, companyId, doId, erpNotUpdated(courier));
 }

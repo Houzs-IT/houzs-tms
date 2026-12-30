@@ -1,7 +1,7 @@
 import { PushOutcome, type PushReading, type PushRequest } from '../courier';
 import { isRecord, parsedJson, textOf } from '../json';
 import { isSignedBySpx, type SpxAccount } from './client';
-import { actualFeeFrom, expectedDeliveryFrom, statusFrom } from './orders';
+import { actualFeeFrom, expectedDeliveryFrom, statusFrom, trackingUrlFrom } from './orders';
 
 /** Reads SPX's tracking message, and its fee message, which has no status. The signature is checked first. */
 export async function readSpxPush(request: PushRequest, account: SpxAccount): Promise<PushReading> {
@@ -14,5 +14,5 @@ export async function readSpxPush(request: PushRequest, account: SpxAccount): Pr
   const hasUnreadableStatus = textOf(body['status_code']) !== null && update === null;
   if (orderRef === null || trackingNo === null || hasUnreadableStatus) return { outcome: PushOutcome.UNREADABLE };
   const actualFee = actualFeeFrom(body['latest_shipping_fee'], body['latest_chargeable_weight']);
-  return { outcome: PushOutcome.ACCEPTED, push: { orderRef, trackingNo, update, expected: expectedDeliveryFrom(body), actualFee } };
+  return { outcome: PushOutcome.ACCEPTED, push: { orderRef, trackingNo, update, expected: expectedDeliveryFrom(body), trackingUrl: trackingUrlFrom(body), actualFee } };
 }

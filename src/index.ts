@@ -12,7 +12,7 @@ import { parcelRoutes } from './routes/parcels';
 import { settingsRoutes } from './routes/settings';
 import { testParcelRoutes } from './routes/test-parcels';
 import { webhookRoutes } from './routes/webhooks';
-import { isStatusBatch, type StatusMessage } from './statuses/queue';
+import { isDeployedMessage, isStatusBatch, type DeployedMessage, type StatusMessage } from './statuses/queue';
 
 export const app = new Hono();
 
@@ -36,9 +36,9 @@ export default {
   fetch: app.fetch,
   queue: (batch, bindings) =>
     isStatusBatch(batch)
-      ? handleMessages(batch, bindings, ({ body: message }) => ({ kind: WorkKind.STATUS, message }))
+      ? handleMessages(batch, bindings, ({ body: message }) => (isDeployedMessage(message) ? { kind: WorkKind.TIMED_CHECK } : { kind: WorkKind.STATUS, message }))
       : handleMessages(batch as MessageBatch<BookingMessage>, bindings, ({ body: message, attempts: delivery }) => ({ kind: WorkKind.BOOKING, message, delivery })),
   scheduled: async (_controller, bindings) => {
     await doInBackground(bindings, { kind: WorkKind.TIMED_CHECK });
   },
-} satisfies ExportedHandler<BackgroundBindings, BookingMessage | StatusMessage>;
+} satisfies ExportedHandler<BackgroundBindings, BookingMessage | StatusMessage | DeployedMessage>;

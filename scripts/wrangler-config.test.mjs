@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { unstable_readConfig } from 'wrangler';
 
@@ -15,6 +16,17 @@ describe('the way to the ERP (D12)', () => {
     const { services, secrets } = configOf(undefined);
     assert.deepEqual(services ?? [], []);
     assert.deepEqual(secrets.required, ['SESSION_SIGNING_KEY']);
+  });
+});
+
+describe('the check right after a staging deploy (D19)', () => {
+  const steps = readFileSync('.github/workflows/deploy-staging.yml', 'utf8').split(/^ {6}- /m);
+
+  it('is the last step, after the new Worker has answered, and sends the message that the Worker knows', () => {
+    const last = steps.at(-1);
+    assert.match(last, /queues\/\$STAGING_STATUS_QUEUE\/messages/);
+    assert.deepEqual(JSON.parse(/--data '([^']+)'/.exec(last)[1]), { body: { isDeployed: true }, content_type: 'json' });
+    assert.match(steps.at(-2), /STAGING_HEALTH_URL/);
   });
 });
 

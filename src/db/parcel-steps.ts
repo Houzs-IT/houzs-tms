@@ -8,6 +8,7 @@ const PARCEL = {
   id: deliveryOrders.id,
   courier: deliveryOrders.courier,
   trackingNo: deliveryOrders.trackingNo,
+  trackingUrl: deliveryOrders.trackingUrl,
   courierStatus: deliveryOrders.courierStatus,
   courierStatusCode: deliveryOrders.courierStatusCode,
   courierStatusAt: deliveryOrders.courierStatusAt,

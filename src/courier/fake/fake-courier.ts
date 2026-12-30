@@ -164,7 +164,7 @@ export class FakeCourier implements Courier {
       if (order === null) return ok(null);
       const history = order.history.map((entry) => ({ ...entry, status: FAKE_STATUSES.get(entry.statusCode)?.status ?? null, isTimeExact: true, raw: entry }));
       const booked = { pickupDate: order.pickupDate, weightG: order.weightG, lengthMm: null, widthMm: null, heightMm: null, declaredValueSen: null };
-      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, expected: expectedDelivery(order), history });
+      return ok({ orderRef: order.orderRef, trackingNo: order.trackingNo, booked, expected: expectedDelivery(order), trackingUrl: null, history });
     };
     return eachParcel(ids, (id) => id, lookUp, (error) => failed(couldNotAsk(error)));
   }
@@ -251,7 +251,7 @@ export class FakeCourier implements Courier {
     });
     if (!added) return notSure(DUPLICATE_REF);
     if (POSTCODE_LOOKUP.get(order.recipient.postcode) === FakePostcode.REPLY_LOST) return notSure(replyLost());
-    return ok({ trackingNo, feeEstimateSen: feeSen(order.weightG) });
+    return ok({ trackingNo, feeEstimateSen: feeSen(order.weightG), trackingUrl: null });
   }
 
   async #cancel(trackingNo: string): Promise<ActionResult<null>> {
