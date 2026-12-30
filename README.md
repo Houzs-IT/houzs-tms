@@ -60,7 +60,7 @@ Names only. Values live in Cloudflare secrets (`wrangler secret put <NAME>`), an
 
 | Name | Used for | Added in |
 | --- | --- | --- |
-| `SESSION_SIGNING_KEY` | Checking the ERP session pass (D8) | the auth PR |
+| `SESSION_SIGNING_KEY` | Checking the ERP session pass (D8), and signing the work the TMS hands to itself (D22) | the auth PR |
 | `MIGRATION_DATABASE_URL` | Running migrations (D20, D22). A GitHub secret, not a Cloudflare one | the staging deploy PR |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Deploying the Worker (D22). GitHub secrets, not Cloudflare ones | the staging deploy PR |
 | `TMS_SERVICE_TOKEN` | Calling the internal ERP endpoints (D12) | the ERP endpoints PR |

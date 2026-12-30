@@ -119,6 +119,17 @@ export async function deliver(message: BookingMessage, erp: Erp, settings: objec
   return getQueueResult(batch, createExecutionContext());
 }
 
+/** The TMS beside the database, as its own service binding reaches it (D22). */
+export function placedTms(erp: Erp) {
+  const answers: number[] = [];
+  const fetchPlaced = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await app.request(new Request(input, init), undefined, { ...env, HYPERDRIVE, ...STAGING, BOOKING_QUEUE: queue, ...erp.bindings });
+    answers.push(response.status);
+    return response;
+  };
+  return { answers, settings: { SELF: { fetch: fetchPlaced } } };
+}
+
 export interface Slot {
   start: string;
   end: string;
