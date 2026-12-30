@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker, { ErpInternalEntrypoint } from '../src/index';
 import { COMPANY_2990 } from '../test/auth/passes';
-import { DO_1, DO_2, DO_3, HYPERDRIVE, STAGING, WATCHED, addDraft, erpWith, noAnswer, owner, queue, resetTables, type ErpRules } from './booking-helpers';
+import { DO_1, DO_2, DO_3, HYPERDRIVE, STAGING, WATCHED, addDraft, call, erpWith, noAnswer, owner, queue, resetTables, type ErpRules } from './booking-helpers';
 
 const KEY = 'test-only-erp-key';
 const SO = 'HC-SO-2612-107';
@@ -260,5 +260,41 @@ describe("/internal/erp/tracking-links, for the ERP's server only (D21)", () => 
     expect((await askTms('/tracking-links', { key: 'wrong', body: { soNumber: SO } })).status).toBe(401);
     for (const body of [{}, { soNumber: 'SO' }, { soNumber: 7 }]) expect((await askTms('/tracking-links', { body })).json).toMatchObject({ error: 'invalid_body' });
     expect((await askTms('/tracking-links', { body: { soNumber: SO }, companyId: 'x' })).status).toBe(400);
+  });
+});
+
+describe('POST /api/tms/test/tracking-links, for testers on staging (D21)', () => {
+  const links = () => owner`SELECT company_id, so_doc_no FROM tms.tracking_links`;
+  const ask = (soNumber: unknown, { settings = {}, ...more }: { settings?: object; companyId?: number; capabilities?: string[] } = {}) =>
+    call('POST', '/test/tracking-links', { erp: erpWith({}), body: { soNumber }, settings: { COMPANIES: [WATCHED], ...ON, ...settings }, ...more });
+
+  it('gives the same code as the ERP gets, which opens the page of that SO, and sends no message', async () => {
+    const { status, json } = await ask(SO.toLowerCase());
+    expect([status, json]).toEqual([200, { soNumber: SO, code: await linkOf(SO) }]);
+    expect(await askTms(`/tracking-links?code=${json['code'] as string}`)).toEqual({ status: 200, json: { companyId: 1, soNumber: SO } });
+    expect((await ask(SO)).json).toEqual(json);
+    expect([sent, await sends()]).toEqual([[], []]);
+  });
+
+  it('answers 404 to everyone where no courier is simulated, as in production, and makes no link', async () => {
+    for (const capabilities of [['scm.access', 'scm.do.courier_manage'], ['*']]) {
+      expect(await ask(SO, { capabilities, settings: { SIMULATED_COURIERS: [] } })).toMatchObject({ status: 404, json: { error: 'not_found' } });
+    }
+    expect(await links()).toEqual([]);
+  });
+
+  it('needs Courier manage', async () => {
+    expect((await ask(SO, { capabilities: ['scm.access', 'scm.do.courier_view'] })).status).toBe(403);
+    expect(await links()).toEqual([]);
+  });
+
+  it('gives no link for a company that the TMS does not work for, because the link would not open', async () => {
+    expect(await ask(SO, { companyId: COMPANY_2990.id })).toMatchObject({ status: 400, json: { error: 'invalid_query' } });
+    expect(await links()).toEqual([]);
+  });
+
+  it.each([['SO'], [7], [null], [undefined]])('answers 400 to the SO number %s', async (soNumber) => {
+    expect(await ask(soNumber)).toMatchObject({ status: 400, json: { error: 'invalid_body' } });
+    expect(await links()).toEqual([]);
   });
 });

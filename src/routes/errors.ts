@@ -26,6 +26,9 @@ export enum ApiErrorCode {
 /** What users see while a connection is not set up. */
 export const NOT_AVAILABLE = 'Courier is not available yet, please contact IT.';
 
+/** Why a company that is not in `COMPANIES` gets no tracking link (D21). */
+export const NO_LINKS_FOR_COMPANY = 'The TMS does not work for this company yet, so its links would not open.';
+
 /** What to log about an error. A failed query's own message is left out, because it holds what the user typed. */
 export function errorForLog(error: Error): { name: string; code: string | null; reason: string } {
   const cause = error.cause instanceof Error ? error.cause : null;
