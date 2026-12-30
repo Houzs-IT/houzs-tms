@@ -501,6 +501,8 @@ All under `/internal/tms/*`, reachable only through the service binding with the
     - The address is `/api/tms/test/courier/outage`. It needs the right to manage couriers, and answers 404 where no courier is simulated.
     - While it is on, every question to the fake courier fails, for everyone in that company. The TMS counts it as silent for one day already, so the button shows at once.
     - It ends when a tester switches it off, or by itself after 1 hour. Switching it off also removes the button. When it ends by itself, the button goes with the next status check that gets an answer.
+  - Testers can get an SO's tracking code, to open the customer's page of D21 while Connect is not set up (owner, 2026-12-30).
+    - The address is `/api/tms/test/tracking-links`. It gives the same code as the ERP gets, and makes it when there is none. It sends no message. It needs the right to manage couriers, and answers 404 where no courier is simulated.
 
 ## Repo
 
