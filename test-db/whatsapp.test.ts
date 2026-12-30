@@ -20,6 +20,9 @@ const BOOKED = {
 };
 const NOT_SENT_YET = { message: 'WhatsApp not sent yet. The TMS keeps trying until SPX collects the parcel.', sentText: null };
 
+const withoutSeparators = (value: unknown) => JSON.stringify(value).replaceAll(/[\s-]/g, '');
+const ID_LIKE_A_PHONE = '00000000-0000-4000-8000-923c34520000';
+
 interface Sent {
   url: string;
   key: string | null;
@@ -88,9 +91,12 @@ describe('the WhatsApp to the delivery man on a scan (D18)', () => {
   });
 
   it('never shows the number or the customer to the wrong side', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(ID_LIKE_A_PHONE);
     await addDraft(DO_1, BOOKED);
-    expect(JSON.stringify((await scan()).json)).not.toContain('5550144');
-    for (const secret of ['Test Customer', 'Jalan Contoh', '345']) expect(JSON.stringify(sent[0]?.body)).not.toContain(secret);
+    expect(withoutSeparators((await scan()).json)).not.toContain('5550144');
+    expect(sent[0]?.body.requestId).toBe(ID_LIKE_A_PHONE);
+    for (const secret of ['Test Customer', 'Jalan Contoh']) expect(JSON.stringify(sent[0]?.body)).not.toContain(secret);
+    expect(withoutSeparators(sent[0]?.body)).not.toContain('3456789');
   });
 
   it('sends no second one when the parcel is scanned again, sent or not', async () => {
