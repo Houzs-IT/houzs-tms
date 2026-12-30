@@ -10,6 +10,14 @@ export interface StatusMessage {
   pushId: string;
 }
 
+/** What the deploy workflow puts in the same queue when a deploy has finished, so the timer's work starts right away (D19). */
+export interface DeployedMessage {
+  isDeployed: true;
+}
+
+/** Whether a message says that a deploy has finished, and not that the courier sent something. */
+export const isDeployedMessage = (message: StatusMessage | DeployedMessage): message is DeployedMessage => 'isDeployed' in message;
+
 /** The queue that works on the courier's messages (D24). */
 export interface StatusQueueBindings {
   STATUS_QUEUE: { send: (message: StatusMessage) => Promise<unknown> };
@@ -19,8 +27,8 @@ const STATUS_QUEUE_NAME = 'houzs-tms-status';
 
 const forLog = (error: unknown) => (error instanceof Error ? errorForLog(error) : { reason: String(error) });
 
-/** Whether this delivery comes from the queue of the courier's messages, on production or staging. */
-export const isStatusBatch = (batch: MessageBatch): batch is MessageBatch<StatusMessage> => batch.queue.startsWith(STATUS_QUEUE_NAME);
+/** Whether this delivery comes from the queue of the courier's messages and finished deploys, on production or staging. */
+export const isStatusBatch = (batch: MessageBatch): batch is MessageBatch<StatusMessage | DeployedMessage> => batch.queue.startsWith(STATUS_QUEUE_NAME);
 
 /** Works on a message right away. False when it must be tried again. It never throws. */
 export async function workOnMessage(bindings: BookingBindings, { companyId, companyCode, pushId }: StatusMessage, calls: ErpCalls): Promise<boolean> {

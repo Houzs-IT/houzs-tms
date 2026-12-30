@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BACKGROUND_PATH, BACKGROUND_SIGNATURE_HEADER, BACKGROUND_TIME_HEADER } from '../../src/background/hand-over';
 import type { BookingMessage } from '../../src/booking/jobs';
 import worker, { app } from '../../src/index';
-import type { StatusMessage } from '../../src/statuses/queue';
+import type { DeployedMessage, StatusMessage } from '../../src/statuses/queue';
 
 const JOB: BookingMessage = { companyId: 1, companyCode: 'HOUZS', userId: 7, jobId: '6f1c2a3e-0000-4000-8000-0000000000aa' };
 const PUSH: StatusMessage = { companyId: 1, companyCode: 'HOUZS', pushId: '6f1c2a3e-0000-4000-8000-0000000000bb' };
@@ -22,8 +22,8 @@ function placedTms(answer: (request: Request) => Response | Promise<Response>) {
 
 const finished = (isFinished: boolean) => () => Response.json({ isFinished }, { headers: { 'cf-placement': 'remote-SIN' } });
 
-async function deliver(queue: string, id: string, body: BookingMessage | StatusMessage, bindings: Parameters<typeof worker.queue>[1]) {
-  const batch = createMessageBatch<BookingMessage | StatusMessage>(queue, [{ id, timestamp: Date.now(), attempts: 1, body }]);
+async function deliver(queue: string, id: string, body: BookingMessage | StatusMessage | DeployedMessage, bindings: Parameters<typeof worker.queue>[1]) {
+  const batch = createMessageBatch<BookingMessage | StatusMessage | DeployedMessage>(queue, [{ id, timestamp: Date.now(), attempts: 1, body }]);
   await worker.queue(batch, bindings);
   return getQueueResult(batch, createExecutionContext());
 }
@@ -60,6 +60,15 @@ describe('work of a queue or the timer (D22)', () => {
     const { retryMessages, explicitAcks } = await deliver('houzs-tms-status', PUSH.pushId, PUSH, placedTms(answer).bindings);
     expect(retryMessages).toMatchObject([{ msgId: PUSH.pushId }]);
     expect(explicitAcks).toEqual([]);
+  });
+
+  it('is a run of the timer when a deploy has just finished, and that run is tried again until it is finished (D19)', async () => {
+    vi.spyOn(console, 'error').mockReturnValue();
+    const { requests, bindings } = placedTms(finished(true));
+    expect((await deliver('houzs-tms-status-staging', 'deploy', { isDeployed: true }, bindings)).explicitAcks).toEqual(['deploy']);
+    expect(await Promise.all(requests.map((request) => request.json()))).toEqual([{ kind: 'TIMED_CHECK' }]);
+    const failed = placedTms(() => new Response(null, { status: 500 }));
+    expect((await deliver('houzs-tms-status-staging', 'deploy', { isDeployed: true }, failed.bindings)).retryMessages).toMatchObject([{ msgId: 'deploy' }]);
   });
 
   it('makes a run of the timer fail when it cannot be handed over, so Cloudflare shows it as failed', async () => {
