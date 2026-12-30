@@ -4,7 +4,8 @@ import { CourierNeed } from '../auth/access';
 import { requireCourierAccess } from '../auth/middleware';
 import type { BookingBindings } from '../booking/context';
 import { parsedJson } from '../courier/json';
-import { companyDatabase } from '../db/client';
+import { companyDatabase, inCompany } from '../db/client';
+import { endFakeOutage, startFakeOutage } from '../db/fake-courier-outages';
 import { isUuid } from '../erp/client';
 import { TEST_STATUS_NAMES, moveTestParcel, testStatusIn } from '../statuses/move-test-parcel';
 import { queueStatus, type StatusQueueBindings } from '../statuses/queue';
@@ -15,7 +16,7 @@ interface TestParcelEnv extends ConnectedEnv {
   Bindings: ConnectedEnv['Bindings'] & BookingBindings & StatusQueueBindings;
 }
 
-/** Testers move a parcel to any status (D10, D24). There is no such endpoint where no courier is simulated, so never in production. */
+/** Testers move a parcel to any status, and make the courier give no answer (D10, D24). There is no such endpoint where no courier is simulated, so never in production. */
 export const testParcelRoutes = new Hono<TestParcelEnv>();
 
 testParcelRoutes.use(async (c, next) => {
@@ -37,4 +38,15 @@ testParcelRoutes.post('/parcels/status', requireCourierAccess(CourierNeed.MANAGE
   const companyCode = c.get('user').companies.find(({ id }) => id === companyId)?.code ?? '';
   waitUntil(queueStatus(c.env, { companyId, companyCode, pushId }));
   return c.json({ doId, status }, 202);
+});
+
+testParcelRoutes.post('/courier/outage', requireCourierAccess(CourierNeed.MANAGE), async (c) => {
+  const body = parsedJson(await c.req.text());
+  const { isDown } = (typeof body === 'object' && body !== null ? body : {}) as { isDown?: unknown };
+  if (typeof isDown !== 'boolean') return c.json({ error: ApiErrorCode.INVALID_BODY, message: 'isDown must be true or false.' }, 400);
+  const database = c.env.HYPERDRIVE;
+  if (database === undefined) return c.json({ error: ApiErrorCode.DATABASE_NOT_CONFIGURED, message: NOT_AVAILABLE }, 503);
+  const companyId = c.get('companyId');
+  const until = await inCompany(database.connectionString, companyId, (db) => (isDown ? startFakeOutage(db, companyId) : endFakeOutage(db, companyId).then(() => null)));
+  return c.json({ isDown, until });
 });

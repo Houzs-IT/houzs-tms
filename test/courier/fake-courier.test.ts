@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CourierErrorKind, CourierStatus, FindBy, Outcome, PushOutcome } from '../../src/courier/courier';
+import { CourierErrorKind, CourierStatus, FindBy, Outcome, PushOutcome, isAnswer } from '../../src/courier/courier';
 import { FakeCourier, FakePostcode } from '../../src/courier/fake/fake-courier';
 import { signedFakePush } from '../../src/courier/fake/push';
 import { FakeStatusCode } from '../../src/courier/fake/statuses';
@@ -253,4 +253,31 @@ describe('FakeCourier', () => {
       expect(reading).toEqual({ outcome: PushOutcome.UNREADABLE });
     },
   );
+});
+
+describe('the fake courier that a tester switched off (D24)', () => {
+  it('gives no answer to any question, and takes no order and no cancel', async () => {
+    const store = new MemoryOrderStore();
+    const courier = fakeCourierWith(store, nineAm);
+    const slot = await firstSlot(courier);
+    const trackingNo = await book(courier, 'KEPT', {});
+    store.isSwitchedOff = true;
+    const refused = orderFor('REFUSED', slot, {});
+    const answers = [
+      await courier.pickupSlots(),
+      onlyResult(await courier.createOrders([refused])),
+      onlyResult(await courier.cancelOrders([trackingNo])),
+      onlyResult(await courier.findOrders(FindBy.TRACKING_NO, [trackingNo])),
+      onlyResult(await courier.actualFees([trackingNo])),
+      onlyResult(await courier.estimateFees([refused])),
+    ];
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ outcome: Outcome.FAILED, failure: { kind: CourierErrorKind.SYSTEM } });
+      if (answer.outcome !== Outcome.NOT_SURE) expect(isAnswer(answer)).toBe(false);
+    }
+    expect(await courier.labels([trackingNo])).toMatchObject({ file: null, failures: [{ trackingNo, failure: { kind: CourierErrorKind.SYSTEM } }] });
+    store.isSwitchedOff = false;
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.ORDER_REF, ['REFUSED'])))).toBeNull();
+    expect(valueOf(onlyResult(await courier.findOrders(FindBy.ORDER_REF, ['KEPT'])))?.history).toHaveLength(1);
+  });
 });
