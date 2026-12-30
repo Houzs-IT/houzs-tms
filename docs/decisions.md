@@ -68,13 +68,15 @@ Schema `tms`. Every table has `id`, `company_id` and `created_at`, and points at
 | `tms.courier_scan_log` | every AWB scan: who, when, warehouse, WhatsApp number, message id, result, when it was sent and when it may be tried next |
 | `tms.courier_settings` | per company and warehouse: sender name, phone, address and postcode, city and state if known, delivery man name and phone |
 | `tms.pickup_reminders` | one row per DO whose bell rang because the courier did not collect the packed parcel in time (D19) |
+| `tms.courier_outages` | one row per courier that gives no answer, and since when. Deleted when it answers (D19) |
+| `tms.manual_pickups` | who marked a parcel as picked up while the courier gave no answer, when and why (D19) |
 | `tms.tracking_links` | one code per SO for the public tracking page (D21) |
 | `tms.tracking_link_sends` | one row per SO of a collected parcel, with the tracking link WhatsApp to the customer: number, message id, result, when it was sent and when it may be tried next (D18) |
 | `tms.settings` | one row per company: status check interval and last check (D19), how long a booking that fails is tried again (D19), how long snapshots are kept (D16) |
 | `tms.fake_courier_orders` | the fake courier's orders (D24) |
 
 - Added by the owner on 2026-12-22, with the migrations: billed weight, who cancelled and when, the sender's postcode, `tms.settings` and `tms.tracking_link_sends`.
-- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`.
+- Added by the owner on 2026-12-23, with background booking: `tms.booking_jobs`, and `answered_at` on the attempts. On 2026-12-24: `tms.parcel_turns`, and `notified_at` on the statuses. On 2026-12-28: `tms.courier_pushes`, and `courier_eta_from` and `courier_eta_to` on the DO, the days between which the courier expects to deliver. On 2026-12-30: `tms.pickup_reminders`, `tms.courier_outages` and `tms.manual_pickups`.
 - An order ref is unique within a company, and an SO has at most one working tracking link.
 
 - Changes: requirements section 14 and task spx-01. The draft names `parcel_weight_g` and `parcel_dims_mm` become `courier_weight_g` and three `_mm` columns. The draft enum `INTERNAL` becomes `LORRY`.
@@ -354,6 +356,14 @@ All under `/internal/tms/*`, reachable only through the service binding with the
   - A parcel that is cancelled, or that staff asked to cancel, rings nothing, and neither does one that the courier has collected by any of its statuses (D5). A failed pickup has its own bell.
   - The status stays PACKED and the DO is not red. The parcel list finds these parcels with the filter `PICKUP_LATE`.
   - `tms.pickup_reminders` remembers which bells rang. One that did not ring is tried again on the next run.
+- Staff can mark a packed parcel as picked up by hand, but only when its courier has given no answer for 1 day in a row (owner, 2026-12-30). `POST /api/tms/parcels/mark-picked-up`, with a reason of at most 500 characters and the same right as a cancel. The parcel list says in `canMarkPickedUp` when to show the button.
+  - Only "picked up" can be set by hand. "Delivered" comes from the courier once it is back.
+  - The status check notices the silence. No answer means that not one parcel of the courier got one: no reply in 30 seconds, a reply we cannot read, an error of the courier's own system, or a refused login. "No such parcel" is an answer. One answer ends the silence, and so does a check with no parcel of that courier left to ask about. A message on the webhook does not end it, because it does not show that the courier answers when we ask.
+  - On a press the TMS asks the courier once more. When it answers, its status is used and nothing is marked.
+  - Otherwise the DO becomes IN_TRANSIT at the time of the press, under our own code `MARKED_BY_STAFF`. It is kept as a step with the source MANUAL, and the ERP hears it like any pickup. The tracking link goes to the customer as usual. `tms.manual_pickups` keeps who, when and why.
+  - It cannot be undone, so the screen asks staff to confirm.
+  - When the courier is back, a status that shows it has the parcel replaces the mark, also when it is from before the press. From then on the mark is no step any more in what staff and customers see.
+  - BOOKED, or a failed pickup from before the press, does not replace it: the parcel stays IN_TRANSIT, and staff check it with the courier. The bell for the failed pickup still rings.
 
 ### D20. The TMS repo migrates the `courier_*` columns
 

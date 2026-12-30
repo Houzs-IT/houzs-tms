@@ -67,6 +67,17 @@ describe("GET /internal/erp/parcel-steps, for the ERP's server only (D10)", () =
     expect(await parcelsIn(await askTms(DO_1))).toMatchObject([{ status: 'BOOKED', statusLabel: 'Pending Pickup', statusAt: null, expectedDelivery: null, steps: [] }]);
   });
 
+  it('gives the pickup that staff marked only until the courier says itself that it has the parcel (D19)', async () => {
+    await addDraft(DO_1, { ...BOOKED, status: 'IN_TRANSIT', courier_status: 'IN_TRANSIT' });
+    const times = async () => (await parcelsIn(await askTms(DO_1))).map(({ steps }) => (steps as { at: string }[]).map(({ at }) => at));
+    await addStep('1001', 'BOOKED', '2026-12-20T01:00:00Z');
+    await addStep('MARKED_BY_STAFF', 'IN_TRANSIT', '2026-12-22T07:00:00Z');
+    expect(await times()).toEqual([['2026-12-20T01:00:00.000Z', '2026-12-22T07:00:00.000Z']]);
+    await addStep('2001', 'IN_TRANSIT', '2026-12-22T00:00:00Z');
+    await addStep('4001', 'DELIVERED', '2026-12-22T05:00:00Z');
+    expect(await times()).toEqual([['2026-12-20T01:00:00.000Z', '2026-12-22T00:00:00.000Z', '2026-12-22T05:00:00.000Z']]);
+  });
+
   it('leaves out a DO of another company, one without a tracking number, one that is no parcel and one that does not exist', async () => {
     await addDraft(DO_1, { ...BOOKED, company_id: 2 });
     await addDraft(DO_2, { courier_code: 'SPX', courier_order_ref: 'DO-2' });

@@ -1,0 +1,164 @@
+{
+  "post": {
+    "operationId": "markParcelPickedUp",
+    "summary": "Mark a packed parcel as picked up while the courier gives no answer",
+    "tags": [
+      "Parcels"
+    ],
+    "description": "One parcel at a time, and only when canMarkPickedUp is true. The TMS asks the courier once more first; when it answers, its status is used instead. Otherwise the parcel becomes In Transit and the ERP is told, as after a pickup that the courier reports. It cannot be undone, so ask staff to confirm. Wait 45 seconds for the answer. A second press changes nothing. Needs Courier manage.",
+    "parameters": [
+      {
+        "name": "X-Company-Id",
+        "in": "header",
+        "required": false,
+        "description": "Company ID or code (D9).",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ],
+    "requestBody": {
+      "required": true,
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "required": [
+              "doId",
+              "reason"
+            ],
+            "properties": {
+              "doId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "How staff know that the courier collected it. Spaces alone do not count."
+              }
+            }
+          },
+          "example": {
+            "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+            "reason": "The SPX driver signed for it."
+          }
+        }
+      }
+    },
+    "responses": {
+      "200": {
+        "description": "The courier was asked once more. Read the result.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "doId",
+                "doNumber",
+                "result",
+                "message"
+              ],
+              "properties": {
+                "doId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "doNumber": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "MARKED",
+                    "COURIER_ANSWERED"
+                  ],
+                  "description": "MARKED: the parcel is In Transit now. COURIER_ANSWERED: the courier answered after all, so its status is used and nothing was marked."
+                },
+                "message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Words for staff. Null when it is marked and the ERP knows it. With MARKED, the text says what the ERP has not accepted yet; the TMS goes on by itself."
+                }
+              }
+            },
+            "example": {
+              "doId": "6f1c2a3e-0000-4000-8000-000000000001",
+              "doNumber": "DO-2612-0042",
+              "result": "MARKED",
+              "message": null
+            }
+          }
+        }
+      },
+      "400": {
+        "description": "The id is not valid, the reason is missing or too long, or no company is picked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "../tms.openapi.json#/components/schemas/Error"
+            },
+            "example": {
+              "error": "invalid_body",
+              "message": "Say how you know that the parcel was collected."
+            }
+          }
+        }
+      },
+      "401": {
+        "$ref": "../tms.openapi.json#/components/responses/SessionExpired"
+      },
+      "403": {
+        "$ref": "../tms.openapi.json#/components/responses/NoCourierAccess"
+      },
+      "404": {
+        "description": "The company has no such postage DO.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "../tms.openapi.json#/components/schemas/Error"
+            },
+            "example": {
+              "error": "parcel_not_found",
+              "message": "This delivery order was not found."
+            }
+          }
+        }
+      },
+      "409": {
+        "description": "Nothing changed. cannot_mark_picked_up: the parcel is not packed, is cancelled or collected already, or its courier has not been silent for 1 day; the message says which. parcel_busy: someone is working on it; try again later.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "../tms.openapi.json#/components/schemas/Error"
+            },
+            "example": {
+              "error": "cannot_mark_picked_up",
+              "message": "This is only possible when SPX has given the TMS no answer for 1 day. Nothing changed."
+            }
+          }
+        }
+      },
+      "500": {
+        "$ref": "../tms.openapi.json#/components/responses/ServerError"
+      },
+      "503": {
+        "description": "The TMS is not set up yet, or the pass is too old (D8). Nothing was marked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "../tms.openapi.json#/components/schemas/Error"
+            },
+            "example": {
+              "error": "erp_not_configured",
+              "message": "Courier is not available yet, please contact IT."
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ export enum ApiErrorCode {
   BOOKING_NOT_FOUND = 'booking_not_found',
   PARCEL_NOT_FOUND = 'parcel_not_found',
   NO_COURIER_ORDER = 'no_courier_order',
+  CANNOT_MARK_PICKED_UP = 'cannot_mark_picked_up',
   PARCEL_BUSY = 'parcel_busy',
   BAD_SIGNATURE = 'bad_signature',
   BAD_SERVICE_TOKEN = 'bad_service_token',

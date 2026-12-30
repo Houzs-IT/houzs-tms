@@ -39,10 +39,10 @@ import {
 import { findCourierSettings } from '../db/courier-settings';
 import { AttemptOutcome, DoStatus, EventSource, type SentOrder } from '../db/schema';
 import { keepTurns, releaseTurns, takeTurns } from '../db/parcel-turns';
-import { findStatusEvents, markEventsProcessed, type StatusEventRow } from '../db/status-events';
+import { MARKED_BY_STAFF, findStatusEvents, markEventsProcessed, type StatusEventRow } from '../db/status-events';
 import { ErpFailure, type ErpAlert, type ErpDecision } from '../erp/client';
 import { NOT_AVAILABLE, errorForLog } from '../routes/errors';
-import { adoptOrder, erpNotUpdated, latestStatus, saveFoundStatus, wasCollected } from './adopt';
+import { adoptOrder, erpNotUpdated, hasNoOrder, latestStatus, saveFoundStatus, wasCollected } from './adopt';
 import { BEING_BOOKED, BOOKED_AGAIN, BookingOutcome, type BookingResult } from './booking-result';
 import {
   CANCEL_NOT_IN_ERP,
@@ -142,7 +142,6 @@ const ORDER_WAS_CANCELLED = 'The courier order was cancelled. Make a new parcel.
 const nameOf = (code: CourierCode) => COURIER_NAMES[shownCourier(code)];
 const courierOf = ({ courier }: DeliveryOrderRow) => (courier === null ? 'The courier' : nameOf(courier));
 const notConfirmedBy = (code: CourierCode) => `${nameOf(code)} has not confirmed this order yet. The TMS will check again by itself.`;
-const hasNoOrder = (code: CourierCode) => `${nameOf(code)} has no order with this tracking number. Please contact IT.`;
 
 const DO_IS_CANCELLED = 'This delivery order is cancelled. Make a new parcel.';
 const NEEDS_SLOT = 'The courier has no order for this parcel. Pick a pickup slot and book it again.';
@@ -185,7 +184,10 @@ const isUnfinished = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
 const hasJustToldUs = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
   events.some((event) => isOfParcel(row, event) && event.source === EventSource.WEBHOOK && Date.now() - event.receivedAt.getTime() < JUST_TOLD_SECONDS * 1_000);
 
-const mustAskCourier = (row: DeliveryOrderRow, events: StatusEventRow[]) => (row.doStatus === DoStatus.DRAFT || row.lastErrorKind !== null) && !hasJustToldUs(row, events);
+const isMarkNewToErp = (row: DeliveryOrderRow, events: StatusEventRow[]) => events.some((event) => isOfParcel(row, event) && event.statusCode === MARKED_BY_STAFF && event.processedAt === null);
+
+const mustAskCourier = (row: DeliveryOrderRow, events: StatusEventRow[]) =>
+  (row.doStatus === DoStatus.DRAFT || row.lastErrorKind !== null) && !hasJustToldUs(row, events) && !isMarkNewToErp(row, events);
 
 const isCancelled = (row: DeliveryOrderRow) => row.courierStatus === CourierStatus.CANCELLED || row.doStatus === DoStatus.CANCELLED;
 

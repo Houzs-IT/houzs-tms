@@ -177,6 +177,23 @@ export const pickupReminders = tms.table('pickup_reminders', {
   bellRangAt: instant('bell_rang_at').notNull(),
 });
 
+/** Since when a courier gives no answer (D19). The row goes when it answers. */
+export const courierOutages = tms.table('courier_outages', {
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  courier: courierCode('courier_code').notNull(),
+  noAnswerSince: instant('no_answer_since').notNull(),
+});
+
+/** Who marked a parcel as collected while its courier gave no answer, when and why (D19). */
+export const manualPickups = tms.table('manual_pickups', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  companyId: bigint('company_id', { mode: 'number' }).notNull(),
+  deliveryOrderId: uuid('delivery_order_id').notNull(),
+  markedBy: bigint('marked_by', { mode: 'number' }).notNull(),
+  markedAt: instant('marked_at').notNull(),
+  reason: text('reason').notNull(),
+});
+
 /** Who is working on a DO now, and until when (D24). One at a time works on a DO. */
 export const parcelTurns = tms.table('parcel_turns', {
   companyId: bigint('company_id', { mode: 'number' }).notNull(),

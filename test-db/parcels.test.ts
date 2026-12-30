@@ -101,6 +101,7 @@ describe('GET /api/tms/parcels', () => {
               statusLabel: 'Pickup Failed',
               statusAt: '2026-12-22T03:00:00.000Z',
               needsAttention: true,
+              canMarkPickedUp: false,
               bookedAt: '2026-12-21T03:00:00.000Z',
               pickupSlot: { start: '2026-12-22T02:00:00.000Z', end: '2026-12-22T11:00:00.000Z' },
               weightG: 1500,

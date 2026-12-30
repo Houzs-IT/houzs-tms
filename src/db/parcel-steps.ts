@@ -1,7 +1,8 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { isCollected } from '../courier/status-label';
 import type { CompanyDatabase } from './client';
 import { DeliveryType, deliveryOrders } from './schema';
-import { findStatusEvents, type StatusEventRow } from './status-events';
+import { MARKED_BY_STAFF, findStatusEvents, type StatusEventRow } from './status-events';
 
 const PARCEL = {
   id: deliveryOrders.id,
@@ -16,7 +17,14 @@ const PARCEL = {
   etaTo: deliveryOrders.etaTo,
 };
 
-/** A DO that has a courier order, with the steps of that order, oldest first. It holds nothing about the customer. */
+const isMark = ({ statusCode }: StatusEventRow) => statusCode === MARKED_BY_STAFF;
+
+function withoutOldMark(steps: StatusEventRow[]): StatusEventRow[] {
+  const isKnownFromCourier = steps.some((step) => !isMark(step) && isCollected(step.courier, step.status, step.statusCode));
+  return isKnownFromCourier ? steps.filter((step) => !isMark(step)) : steps;
+}
+
+/** A DO that has a courier order, with the steps of that order, oldest first. A pickup that staff marked is a step until the courier says itself that it has the parcel (D19). It holds nothing about the customer. */
 export type ParcelWithSteps = Pick<typeof deliveryOrders.$inferSelect, keyof typeof PARCEL> & { steps: StatusEventRow[] };
 
 /** The DOs among these that have a tracking number. Any other id is left out. */
@@ -35,6 +43,6 @@ export async function findParcelsWithSteps(db: CompanyDatabase, companyId: numbe
   );
   return parcels.map((parcel) => ({
     ...parcel,
-    steps: events.filter(({ deliveryOrderId, courier, trackingNo }) => deliveryOrderId === parcel.id && courier === parcel.courier && trackingNo === parcel.trackingNo),
+    steps: withoutOldMark(events.filter(({ deliveryOrderId, courier, trackingNo }) => deliveryOrderId === parcel.id && courier === parcel.courier && trackingNo === parcel.trackingNo)),
   }));
 }

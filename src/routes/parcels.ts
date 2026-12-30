@@ -10,6 +10,7 @@ import { DoStatus } from '../db/schema';
 import { ErpCalls } from '../erp/calls';
 import { erpClientFrom, type ErpBindings } from '../erp/client';
 import { isFeeHigh } from '../fees/high-fee';
+import { findMarkable } from '../packing/mark-picked-up';
 import { ApiErrorCode, NOT_AVAILABLE } from './errors';
 import { readParcelQuery } from './parcel-query';
 import { doIdsOfSearchedSo, soNumbersByDo } from './parcel-sales-orders';
@@ -26,7 +27,12 @@ function needsAttention({ doStatus, courierStatus, lastErrorKind }: ParcelRow): 
 
 type SoNumbersByDo = ReadonlyMap<string, string[]>;
 
-function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
+interface AboutParcels {
+  soNumbers: SoNumbersByDo;
+  markable: ReadonlySet<string>;
+}
+
+function parcelJson(row: ParcelRow, { soNumbers, markable }: AboutParcels) {
   return {
     doId: row.id,
     doNumber: row.doNumber,
@@ -43,6 +49,7 @@ function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
     statusLabel: labelFor(row),
     statusAt: statusTime(row),
     needsAttention: needsAttention(row),
+    canMarkPickedUp: markable.has(row.id),
     bookedAt: row.bookedAt,
     pickupSlot: row.pickupSlotStart === null || row.pickupSlotEnd === null ? null : { start: row.pickupSlotStart, end: row.pickupSlotEnd },
     weightG: row.weightG,
@@ -54,12 +61,12 @@ function parcelJson(row: ParcelRow, soNumbers: SoNumbersByDo) {
   };
 }
 
-function groupedBySalesOrder(rows: ParcelRow[], soNumbers: SoNumbersByDo) {
+function groupedBySalesOrder(rows: ParcelRow[], about: AboutParcels) {
   const groups = new Map<string, { soNumber: string | null; parcels: ReturnType<typeof parcelJson>[] }>();
   for (const row of rows) {
     const group = groups.get(row.groupNumber);
-    if (group === undefined) groups.set(row.groupNumber, { soNumber: row.soNumber, parcels: [parcelJson(row, soNumbers)] });
-    else group.parcels.push(parcelJson(row, soNumbers));
+    if (group === undefined) groups.set(row.groupNumber, { soNumber: row.soNumber, parcels: [parcelJson(row, about)] });
+    else group.parcels.push(parcelJson(row, about));
   }
   return [...groups.values()];
 }
@@ -76,13 +83,16 @@ parcelRoutes.get('/', requireCourierAccess(CourierNeed.VIEW), async (c) => {
   const companyId = c.get('companyId');
   const erp = erpClientFrom(c.env, { companyId, actingUser: String(c.get('user').uid) }, new ErpCalls());
   const searched = await doIdsOfSearchedSo(erp, reading.query.search);
-  const { rows, totalSalesOrders } = await inCompany(database.connectionString, companyId, (db) => findParcels(db, companyId, reading.query, searched.doIds));
+  const { rows, totalSalesOrders, markable } = await inCompany(database.connectionString, companyId, async (db) => {
+    const found = await findParcels(db, companyId, reading.query, searched.doIds);
+    return { ...found, markable: await findMarkable(db, companyId, found.rows) };
+  });
   const soNumbers = await soNumbersByDo(
     erp,
     rows.map(({ id }) => id),
   );
   return c.json({
-    salesOrders: groupedBySalesOrder(rows, soNumbers),
+    salesOrders: groupedBySalesOrder(rows, { soNumbers, markable }),
     page: reading.query.page,
     pageSize: SALES_ORDERS_PER_PAGE,
     totalSalesOrders,
