@@ -7,7 +7,7 @@
   "observability": { "enabled": true },
   "placement": { "region": "aws:ap-southeast-1" },
   "triggers": { "crons": ["*/15 * * * *"] },
-  "vars": { "SPX_BASE_URL": "https://spx.com.my", "COMPANIES": [], "ACTIVE_COURIERS": {}, "SIMULATED_COURIERS": [] },
+  "vars": { "SPX_BASE_URL": "https://spx.com.my", "IT_HUB_URL": "https://support.houzscentury.com", "COMPANIES": [], "ACTIVE_COURIERS": {}, "SIMULATED_COURIERS": [] },
   "secrets": { "required": ["SESSION_SIGNING_KEY"] },
   "kv_namespaces": [
     { "binding": "SESSION_CACHE", "id": "c25f593faf5a46a2b94155eba91083e1" }
