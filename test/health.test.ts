@@ -13,3 +13,11 @@ describe('GET /api/tms/health', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('GET /health/db', () => {
+  it('answers 503 with no latency while the TMS has no database', async () => {
+    const res = await exports.default.fetch('https://tms.test/health/db');
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ ok: false, db_ms: null });
+  });
+});
